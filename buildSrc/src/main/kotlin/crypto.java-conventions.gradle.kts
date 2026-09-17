@@ -1,6 +1,7 @@
 plugins {
     java
     checkstyle
+    jacoco
     id("com.github.spotbugs")
 }
 
@@ -44,8 +45,60 @@ val integrationTest = tasks.register<Test>("integrationTest") {
     }
 }
 
+val jacocoExclusions = listOf(
+    "**/config/**",
+    "**/dto/**",
+    "**/model/**",
+    "**/entity/**",
+    "**/exception/**",
+    "**/constant/**",
+    "**/*Application.*"
+)
+
+jacoco {
+    toolVersion = libs.findVersion("jacoco").get().requiredVersion
+}
+
+val jacocoClassDirectories = sourceSets["main"].output.classesDirs.asFileTree.matching {
+    exclude(jacocoExclusions)
+}
+
+val jacocoMinCoverage = (project.findProperty("jacocoMinCoverage") as? String)?.toBigDecimal() ?: "0.80".toBigDecimal()
+val jacocoMinBranchCoverage = (project.findProperty("jacocoMinBranchCoverage") as? String)?.toBigDecimal() ?: "0.70".toBigDecimal()
+
+val jacocoTestReport = tasks.named<JacocoReport>("jacocoTestReport") {
+    dependsOn(tasks.named("test"))
+    reports {
+        xml.required.set(true)
+        html.required.set(true)
+        csv.required.set(false)
+    }
+    classDirectories.setFrom(jacocoClassDirectories)
+}
+
+val jacocoTestCoverageVerification = tasks.named<JacocoCoverageVerification>("jacocoTestCoverageVerification") {
+    dependsOn(tasks.named("test"))
+    violationRules {
+        rule {
+            element = "BUNDLE"
+            limit {
+                counter = "LINE"
+                value = "COVEREDRATIO"
+                minimum = jacocoMinCoverage
+            }
+            limit {
+                counter = "BRANCH"
+                value = "COVEREDRATIO"
+                minimum = jacocoMinBranchCoverage
+            }
+        }
+    }
+    classDirectories.setFrom(jacocoClassDirectories)
+}
+
 tasks.named("check") {
     dependsOn(integrationTest)
+    dependsOn(jacocoTestReport)
 }
 
 checkstyle {

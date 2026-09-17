@@ -13,6 +13,7 @@ junitJupiter = "5.10.3"
 jackson = "2.17.2"
 checkstyle = "10.18.1"
 spotbugs = "6.0.26"
+jacoco = "0.8.12"
 
 [libraries]
 spring-boot-dependencies = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "springBoot" }
