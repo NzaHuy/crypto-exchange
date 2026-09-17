@@ -1,0 +1,8 @@
+spring:
+  application:
+    name: market-data-service
+  threads:
+    virtual:
+      enabled: true
+server:
+  port: 8084
