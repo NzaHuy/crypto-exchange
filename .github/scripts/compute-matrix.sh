@@ -20,9 +20,15 @@ if [ "$SHARED" = "true" ]; then
   SERVICES=("${ALL_SERVICES[@]}")
 else
   for svc in "${ALL_SERVICES[@]}"; do
-    STATUS=$(echo "$FILTER_JSON" | jq -r --arg s "$svc" '.[$s] // "false"')
-    if [ "$STATUS" = "true" ]; then
+    HAS_FILTER=$(echo "$FILTER_JSON" | jq -r --arg s "$svc" 'has($s)')
+    if [ "$HAS_FILTER" = "false" ]; then
+      echo "::warning::Service '$svc' has a Dockerfile but is not configured in paths-filter! Defaulting to build (fail-safe)."
       SERVICES+=("$svc")
+    else
+      STATUS=$(echo "$FILTER_JSON" | jq -r --arg s "$svc" '.[$s]')
+      if [ "$STATUS" = "true" ]; then
+        SERVICES+=("$svc")
+      fi
     fi
   done
 fi

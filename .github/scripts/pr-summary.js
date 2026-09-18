@@ -100,13 +100,22 @@ ${rows.join('\n')}
  * Main execution handler invoked by actions/github-script
  */
 module.exports = async ({ github, context, core }) => {
-  const detectStatus = process.env.DETECT_STATUS || 'skipped';
-  const secretStatus = process.env.SECRET_STATUS || 'skipped';
-  const lintStatus = process.env.LINT_STATUS || 'skipped';
-  const unitStatus = process.env.UNIT_STATUS || 'skipped';
-  const intStatus = process.env.INT_STATUS || 'skipped';
-  const dockerStatus = process.env.DOCKER_STATUS || 'skipped';
-  const gateStatus = process.env.GATE_STATUS || 'skipped';
+  let needs = {};
+  if (process.env.NEEDS_CONTEXT) {
+    try {
+      needs = JSON.parse(process.env.NEEDS_CONTEXT);
+    } catch (err) {
+      console.warn('Could not parse NEEDS_CONTEXT:', err.message);
+    }
+  }
+
+  const detectStatus = needs['detect-changes']?.result || process.env.DETECT_STATUS || 'skipped';
+  const secretStatus = needs['secret-scan']?.result || process.env.SECRET_STATUS || 'skipped';
+  const lintStatus = needs['code-quality']?.result || process.env.LINT_STATUS || 'skipped';
+  const unitStatus = needs['unit-tests']?.result || process.env.UNIT_STATUS || 'skipped';
+  const intStatus = needs['integration-tests']?.result || process.env.INT_STATUS || 'skipped';
+  const dockerStatus = needs['docker-verify']?.result || process.env.DOCKER_STATUS || 'skipped';
+  const gateStatus = needs['ci-gate']?.result || process.env.GATE_STATUS || 'skipped';
 
   let coverageSection = '';
   if (fs.existsSync('coverage_summary.md')) {
@@ -142,7 +151,7 @@ ${statusIntro}
 | :--- | :---: | :--- |
 | **Detect Changed Services** | ${badge(detectStatus)} | Path-filter matrix discovery |
 | **Secret Detection** | ${badge(secretStatus)} | Gitleaks secret scanner |
-| **Code Quality** | ${badge(lintStatus)} | Checkstyle & SpotBugs verification |
+| **Code Quality** | ${badge(lintStatus)} | Spotless, Checkstyle & SpotBugs verification |
 | **Unit Tests & Coverage** | ${badge(unitStatus)} | JUnit 5 + JaCoCo analysis |
 | **Integration Tests** | ${badge(intStatus)} | Integration test suite |
 | **Docker Verification** | ${badge(dockerStatus)} | Buildx image build verification |
