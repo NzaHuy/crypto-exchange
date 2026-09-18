@@ -27,6 +27,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Path Filters
         id: filter
@@ -38,8 +40,6 @@ jobs:
               - '!docs/**'
               - '!**/*.md'
               - '!*.md'
-              - '!.github/workflows/unblock.yml'
-              - '!.github/scripts/auto-unblock.js'
             shared:
               - 'common/**'
               - 'buildSrc/**'
@@ -52,16 +52,23 @@ jobs:
               - 'lombok.config'
               - '.github/workflows/ci.yml'
               - '.github/scripts/**'
+              - '!**/*.md'
+              - '!docs/**'
             api-gateway:
               - 'api-gateway/**'
+              - '!api-gateway/**/*.md'
             auth-service:
               - 'auth-service/**'
+              - '!auth-service/**/*.md'
             trading-service:
               - 'trading-service/**'
+              - '!trading-service/**/*.md'
             wallet-service:
               - 'wallet-service/**'
+              - '!wallet-service/**/*.md'
             market-data-service:
               - 'market-data-service/**'
+              - '!market-data-service/**/*.md'
 
       - name: Compute Service Matrix
         id: build-matrix
@@ -204,7 +211,7 @@ jobs:
   docker-verify:
     name: Verify Docker (${{ matrix.service }})
     needs: [detect-changes, integration-tests]
-    if: ${{ needs.detect-changes.outputs.has-services == 'true' }}
+    if: ${{ needs.detect-changes.outputs.has-code == 'true' && needs.detect-changes.outputs.has-services == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:

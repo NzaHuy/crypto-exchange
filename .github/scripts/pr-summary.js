@@ -24,32 +24,13 @@ function badge(status) {
 }
 
 /**
- * Parses Gitleaks report (supports both JSON and SARIF format)
- * and returns a formatted security alert Markdown section.
+ * Parses Gitleaks SARIF report and returns a formatted security alert Markdown section.
  */
 function buildGitleaksSection() {
-  const jsonReportPath = 'gitleaks-report.json';
   const sarifReportPath = 'results.sarif';
   let findings = [];
 
-  if (fs.existsSync(jsonReportPath)) {
-    try {
-      const raw = fs.readFileSync(jsonReportPath, 'utf8').trim();
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          findings = parsed.map(f => ({
-            rule: f.RuleID || f.Description || 'secret',
-            file: f.File || 'unknown',
-            line: f.StartLine || '-',
-            pattern: maskSecret(f.Secret || f.Match || '')
-          }));
-        }
-      }
-    } catch (err) {
-      console.error(`Failed to parse ${jsonReportPath}:`, err.message);
-    }
-  } else if (fs.existsSync(sarifReportPath)) {
+  if (fs.existsSync(sarifReportPath)) {
     try {
       const raw = fs.readFileSync(sarifReportPath, 'utf8').trim();
       if (raw) {
@@ -109,13 +90,13 @@ module.exports = async ({ github, context, core }) => {
     }
   }
 
-  const detectStatus = needs['detect-changes']?.result || process.env.DETECT_STATUS || 'skipped';
-  const secretStatus = needs['secret-scan']?.result || process.env.SECRET_STATUS || 'skipped';
-  const lintStatus = needs['code-quality']?.result || process.env.LINT_STATUS || 'skipped';
-  const unitStatus = needs['unit-tests']?.result || process.env.UNIT_STATUS || 'skipped';
-  const intStatus = needs['integration-tests']?.result || process.env.INT_STATUS || 'skipped';
-  const dockerStatus = needs['docker-verify']?.result || process.env.DOCKER_STATUS || 'skipped';
-  const gateStatus = needs['ci-gate']?.result || process.env.GATE_STATUS || 'skipped';
+  const detectStatus = needs['detect-changes']?.result || 'skipped';
+  const secretStatus = needs['secret-scan']?.result || 'skipped';
+  const lintStatus = needs['code-quality']?.result || 'skipped';
+  const unitStatus = needs['unit-tests']?.result || 'skipped';
+  const intStatus = needs['integration-tests']?.result || 'skipped';
+  const dockerStatus = needs['docker-verify']?.result || 'skipped';
+  const gateStatus = needs['ci-gate']?.result || 'skipped';
 
   let coverageSection = '';
   if (fs.existsSync('coverage_summary.md')) {
@@ -131,9 +112,7 @@ module.exports = async ({ github, context, core }) => {
   const commitSha = context.payload.pull_request?.head?.sha?.substring(0, 7) || context.sha.substring(0, 7);
   const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
 
-  const hasError = [detectStatus, secretStatus, lintStatus, unitStatus, intStatus, dockerStatus, gateStatus].some(
-    s => s === 'failure' || s === 'cancelled'
-  ) || Boolean(gitleaksSection);
+  const hasError = gateStatus === 'failure' || gateStatus === 'cancelled' || Boolean(gitleaksSection);
 
   let statusHeader = '## 🚀 CI Pipeline Report';
   let statusIntro = 'All pipeline stages passed successfully.';

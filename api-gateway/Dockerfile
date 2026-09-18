@@ -1,3 +1,7 @@
+# Microservice Dockerfile: kept per-service for independent JVM tuning and container isolation.
+# Usage:
+#   From service dir: docker build -t api-gateway .
+#   From repo root:   docker build -t api-gateway api-gateway
 FROM eclipse-temurin:21-jre-jammy AS builder
 WORKDIR /builder
 ARG JAR_FILE=build/libs/api-gateway.jar

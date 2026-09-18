@@ -1,3 +1,7 @@
+# Microservice Dockerfile: kept per-service for independent JVM tuning and container isolation.
+# Usage:
+#   From service dir: docker build -t auth-service .
+#   From repo root:   docker build -t auth-service auth-service
 FROM eclipse-temurin:21-jre-jammy AS builder
 WORKDIR /builder
 ARG JAR_FILE=build/libs/auth-service.jar
