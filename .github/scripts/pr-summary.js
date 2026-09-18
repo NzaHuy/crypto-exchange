@@ -97,87 +97,6 @@ ${rows.join('\n')}
 }
 
 /**
- * Scans for trivy-report-*.json files and builds a vulnerability advisory section.
- * Reports findings as an advisory warning without failing the build.
- */
-function buildTrivySection() {
-  let files = [];
-  try {
-    files = fs.readdirSync('.').filter(f => f.startsWith('trivy-report-') && f.endsWith('.json'));
-  } catch (e) {
-    return { section: '', count: 0 };
-  }
-
-  if (files.length === 0) {
-    return { section: '', count: 0 };
-  }
-
-  const findings = [];
-
-  for (const file of files) {
-    const serviceName = file.replace(/^trivy-report-/, '').replace(/\.json$/, '');
-    try {
-      const raw = fs.readFileSync(file, 'utf8').trim();
-      if (!raw) continue;
-      const parsed = JSON.parse(raw);
-      const results = parsed.Results || [];
-      for (const res of results) {
-        if (Array.isArray(res.Vulnerabilities)) {
-          for (const v of res.Vulnerabilities) {
-            findings.push({
-              service: serviceName,
-              id: v.VulnerabilityID || 'N/A',
-              pkg: v.PkgName || 'unknown',
-              installed: v.InstalledVersion || '-',
-              fixed: v.FixedVersion || 'None',
-              severity: v.Severity || 'HIGH'
-            });
-          }
-        }
-      }
-    } catch (err) {
-      console.warn(`Could not parse ${file}:`, err.message);
-    }
-  }
-
-  if (findings.length === 0) {
-    return { section: '', count: 0 };
-  }
-
-  findings.sort((a, b) => {
-    if (a.severity === 'CRITICAL' && b.severity !== 'CRITICAL') return -1;
-    if (a.severity !== 'CRITICAL' && b.severity === 'CRITICAL') return 1;
-    return a.service.localeCompare(b.service);
-  });
-
-  const displayFindings = findings.slice(0, 15);
-  const rows = displayFindings.map(f => {
-    const sevBadge = f.severity === 'CRITICAL' ? '🔴 CRITICAL' : '🟠 HIGH';
-    const cveLink = f.id.startsWith('CVE-') || f.id.startsWith('GHSA-')
-      ? `[${f.id}](https://nvd.nist.gov/vuln/detail/${f.id})`
-      : `\`${f.id}\``;
-    return `| \`${f.service}\` | ${cveLink} | \`${f.pkg}\` | \`${f.installed}\` | \`${f.fixed}\` | ${sevBadge} |`;
-  });
-
-  const overflowText = findings.length > 15
-    ? `\n*... and ${findings.length - 15} more vulnerabilities. Full reports attached in job artifacts.*`
-    : '';
-
-  const section = `
-> [!WARNING]
-> ### 🛡️ Container Vulnerability Advisory (Trivy)
-> Trivy detected **${findings.length}** vulnerability(ies) (HIGH/CRITICAL) in built container images.
-> *Note: These advisories do not fail the CI build, but should be addressed before production release.*
->
-> | Service | Vulnerability | Package | Installed | Fixed In | Severity |
-> | :--- | :--- | :--- | :--- | :--- | :---: |
-${rows.join('\n')}${overflowText}
-`;
-
-  return { section, count: findings.length };
-}
-
-/**
  * Main execution handler invoked by actions/github-script
  */
 module.exports = async ({ github, context, core }) => {
@@ -199,7 +118,6 @@ module.exports = async ({ github, context, core }) => {
   }
 
   const gitleaksSection = buildGitleaksSection();
-  const trivyResult = buildTrivySection();
   const marker = '<!-- ci-report -->';
   const commitSha = context.payload.pull_request?.head?.sha?.substring(0, 7) || context.sha.substring(0, 7);
   const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
@@ -208,16 +126,11 @@ module.exports = async ({ github, context, core }) => {
     s => s === 'failure' || s === 'cancelled'
   ) || Boolean(gitleaksSection);
 
-  const hasTrivyAdvisory = trivyResult.count > 0;
-
   let statusHeader = '## 🚀 CI Pipeline Report';
   let statusIntro = 'All pipeline stages passed successfully.';
   if (hasError) {
     statusHeader = '## ❌ CI Pipeline Failed';
     statusIntro = 'One or more verification checks failed. Please review the details below:';
-  } else if (hasTrivyAdvisory) {
-    statusHeader = '## ⚠️ CI Pipeline Passed (with Security Advisories)';
-    statusIntro = 'All pipeline build and test checks passed, but container security scan detected advisory vulnerabilities below:';
   }
 
   const body = `${marker}
@@ -232,10 +145,9 @@ ${statusIntro}
 | **Code Quality** | ${badge(lintStatus)} | Checkstyle & SpotBugs verification |
 | **Unit Tests & Coverage** | ${badge(unitStatus)} | JUnit 5 + JaCoCo analysis |
 | **Integration Tests** | ${badge(intStatus)} | Integration test suite |
-| **Docker Verification** | ${badge(dockerStatus)} | Buildx GHA Cache + Trivy Scan |
+| **Docker Verification** | ${badge(dockerStatus)} | Buildx image build verification |
 | **CI Status Gate** | ${badge(gateStatus)} | Required Branch Protection Gate |
 ${gitleaksSection}
-${trivyResult.section}
 ${coverageSection}
 
 ---
