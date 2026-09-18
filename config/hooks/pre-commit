@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+set -e
+
+# ANSI color codes
+COLOR_INFO="\033[0;36m"    # Cyan
+COLOR_WARN="\033[0;33m"    # Yellow
+COLOR_SUCCESS="\033[0;32m" # Green
+COLOR_RESET="\033[0m"
+
+echo -e "${COLOR_INFO}[pre-commit] Running local quality checks...${COLOR_RESET}"
+
+# 1. Secret scanning on staged files if gitleaks is available
+if command -v gitleaks >/dev/null 2>&1; then
+    echo -e "${COLOR_INFO}[pre-commit] Scanning staged files for secrets (Gitleaks)...${COLOR_RESET}"
+    gitleaks protect --staged --verbose
+else
+    echo -e "${COLOR_WARN}[pre-commit] Gitleaks not found on PATH; skipping local secret scan (CI will enforce it).${COLOR_RESET}"
+fi
+
+# 2. Identify staged Java and Gradle KTS files
+STAGED_CODE_FILES=$(git diff --cached --name-only --diff-filter=ACMR | grep -E '\.(java|kts|gradle)$' || true)
+
+if [ -n "$STAGED_CODE_FILES" ]; then
+    echo -e "${COLOR_INFO}[pre-commit] Formatting staged files with Spotless...${COLOR_RESET}"
+
+    # Check if there are unstaged changes in the working directory
+    HAS_UNSTAGED=$(git diff --name-only | wc -l)
+    STASHED=0
+
+    if [ "$HAS_UNSTAGED" -gt 0 ]; then
+        # Stash unstaged changes to protect partial staging (e.g. git add -p)
+        git stash push --keep-index --quiet -m "pre-commit-auto-stash"
+        STASHED=1
+    fi
+
+    # Ensure stash is restored even if spotless or subsequent commands fail
+    restore_stash() {
+        if [ "$STASHED" -eq 1 ]; then
+            git stash pop --quiet || true
+        fi
+    }
+    trap restore_stash EXIT
+
+    # Apply Spotless formatting to files currently in the index
+    ./gradlew spotlessApply --quiet
+
+    # Re-stage formatted files
+    for FILE in $STAGED_CODE_FILES; do
+        if [ -f "$FILE" ]; then
+            git add "$FILE"
+        fi
+    done
+
+    # Pop stash if it was stashed
+    if [ "$STASHED" -eq 1 ]; then
+        git stash pop --quiet
+        STASHED=0
+    fi
+    trap - EXIT
+fi
+
+echo -e "${COLOR_SUCCESS}[pre-commit] Quality checks passed successfully.${COLOR_RESET}"

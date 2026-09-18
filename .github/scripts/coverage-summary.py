@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Parses JUnit test results and JaCoCo coverage reports across all Gradle submodules.
+Parses JUnit test results (unit & integration) and JaCoCo coverage reports across all Gradle submodules.
 Generates an aggregated Markdown report for GITHUB_STEP_SUMMARY and PR comments.
 """
 import glob
@@ -42,26 +42,36 @@ def collect_test_statistics(modules):
     total_errors = 0
     total_skipped = 0
     total_duration = 0.0
+    processed_files = set()
 
     for module_name in modules:
-        search_pattern = os.path.join(module_name, "build", "test-results", "**", "TEST-*.xml")
-        for xml_file in glob.glob(search_pattern, recursive=True):
-            try:
-                tree = ET.parse(xml_file)
-                root = tree.getroot()
-                # Handles both <testsuite> and <testsuites>
-                suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
-                for suite in suites:
-                    total_tests += int(suite.attrib.get("tests", 0))
-                    total_failures += int(suite.attrib.get("failures", 0))
-                    total_errors += int(suite.attrib.get("errors", 0))
-                    total_skipped += int(suite.attrib.get("skipped", 0))
-                    try:
-                        total_duration += float(suite.attrib.get("time", 0.0))
-                    except ValueError:
-                        pass
-            except Exception as e:
-                print(f"Warning reading test report {xml_file}: {e}")
+        search_patterns = [
+            os.path.join(module_name, "build", "test-results", "**", "TEST-*.xml"),
+            os.path.join("**", module_name, "build", "test-results", "**", "TEST-*.xml"),
+            os.path.join("**", "test-results-*", "**", "TEST-*.xml"),
+        ]
+        for pattern in search_patterns:
+            for xml_file in glob.glob(pattern, recursive=True):
+                abs_path = os.path.abspath(xml_file)
+                if abs_path in processed_files:
+                    continue
+                processed_files.add(abs_path)
+                try:
+                    tree = ET.parse(xml_file)
+                    root = tree.getroot()
+                    # Handles both <testsuite> and <testsuites>
+                    suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
+                    for suite in suites:
+                        total_tests += int(suite.attrib.get("tests", 0))
+                        total_failures += int(suite.attrib.get("failures", 0))
+                        total_errors += int(suite.attrib.get("errors", 0))
+                        total_skipped += int(suite.attrib.get("skipped", 0))
+                        try:
+                            total_duration += float(suite.attrib.get("time", 0.0))
+                        except ValueError:
+                            pass
+                except Exception as e:
+                    print(f"Warning reading test report {xml_file}: {e}")
 
     total_failed = total_failures + total_errors
     total_passed = max(0, total_tests - total_failed - total_skipped)
@@ -85,7 +95,7 @@ def calculate_coverage(counter):
     return percentage, covered, total
 
 
-# 1. Collect JUnit Test Statistics
+# 1. Collect JUnit Test Statistics (Unit + Integration)
 stats = collect_test_statistics(MODULES)
 test_stats_lines = [
     "### 🧪 Test Execution Statistics",
@@ -99,8 +109,19 @@ test_stats_lines = [
 # 2. Collect JaCoCo Coverage Rows
 coverage_rows = []
 for module_name in MODULES:
-    xml_path = os.path.join(module_name, "build", "reports", "jacoco", "test", "jacocoTestReport.xml")
-    if not os.path.exists(xml_path):
+    possible_paths = [
+        os.path.join(module_name, "build", "reports", "jacoco", "test", "jacocoTestReport.xml"),
+        os.path.join("jacoco-coverage-reports", module_name, "build", "reports", "jacoco", "test", "jacocoTestReport.xml"),
+        os.path.join("**", module_name, "build", "reports", "jacoco", "test", "jacocoTestReport.xml"),
+    ]
+    xml_path = None
+    for p in possible_paths:
+        matches = glob.glob(p, recursive=True)
+        if matches:
+            xml_path = matches[0]
+            break
+
+    if not xml_path or not os.path.exists(xml_path):
         coverage_rows.append((module_name, "No tests yet", "-", "⚪ Baseline"))
         continue
 
