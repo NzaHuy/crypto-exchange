@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+set -e
+
+# ANSI color codes
+COLOR_ERROR="\033[0;31m"  # Red
+COLOR_INFO="\033[0;36m"   # Cyan
+COLOR_WARN="\033[0;33m"   # Yellow
+COLOR_SUCCESS="\033[0;32m" # Green
+COLOR_RESET="\033[0m"
+
+echo -e "${COLOR_INFO}[pre-commit] Running local quality checks...${COLOR_RESET}"
+
+# 1. Secret scanning on staged files if gitleaks is available
+if command -v gitleaks >/dev/null 2>&1; then
+    echo -e "${COLOR_INFO}[pre-commit] Scanning staged files for secrets (Gitleaks)...${COLOR_RESET}"
+    gitleaks protect --staged --verbose
+else
+    echo -e "${COLOR_WARN}[pre-commit] Gitleaks not found on PATH; skipping local secret scan (CI will enforce it).${COLOR_RESET}"
+fi
+
+# 2. Identify staged Java and Gradle KTS files
+STAGED_CODE_FILES=$(git diff --cached --name-only --diff-filter=ACMR | grep -E '\.(java|kts|gradle)$' || true)
+
+if [ -n "$STAGED_CODE_FILES" ]; then
+    echo -e "${COLOR_INFO}[pre-commit] Verifying code formatting with Spotless...${COLOR_RESET}"
+
+    # Build regex pattern for staged files to scope spotless check
+    SPOTLESS_PATTERN=$(echo "$STAGED_CODE_FILES" | sed 's/\./\\./g' | tr '\n' '|' | sed 's/|$//')
+
+    if ! ./gradlew spotlessCheck -DspotlessFiles=".*($SPOTLESS_PATTERN)" --quiet; then
+        echo -e "${COLOR_ERROR}[pre-commit] Error: Code formatting violations detected in staged file(s).${COLOR_RESET}"
+        echo -e "${COLOR_INFO}[pre-commit] Please run:${COLOR_RESET}"
+        echo -e "    ./gradlew spotlessApply"
+        echo -e "${COLOR_INFO}[pre-commit] Then stage the formatted files ('git add') and commit again.${COLOR_RESET}"
+        exit 1
+    fi
+fi
+
+echo -e "${COLOR_SUCCESS}[pre-commit] Quality checks passed successfully.${COLOR_RESET}"

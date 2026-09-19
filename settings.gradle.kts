@@ -20,5 +20,5 @@ include(
     "auth-service",
     "trading-service",
     "wallet-service",
-    "market-data-service"
+    "market-data-service",
 )

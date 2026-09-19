@@ -8,18 +8,11 @@
     <property name="severity" value="error"/>
     <property name="fileExtensions" value="java, properties, xml"/>
 
-    <!-- Checks for whitespace -->
-    <module name="FileTabCharacter">
-        <property name="eachLine" value="true"/>
-    </module>
-    <module name="NewlineAtEndOfFile"/>
-
     <module name="TreeWalker">
-        <!-- Imports -->
+        <!-- Imports (Spotless does not ban star imports, Checkstyle enforces this) -->
         <module name="AvoidStarImport"/>
         <module name="IllegalImport"/>
         <module name="RedundantImport"/>
-        <module name="UnusedImports"/>
 
         <!-- Naming Conventions -->
         <module name="PackageName">
@@ -34,25 +27,18 @@
         <module name="InterfaceTypeParameterName"/>
 
         <!-- Modifiers -->
-        <module name="ModifierOrder"/>
         <module name="RedundantModifier"/>
 
-        <!-- Blocks -->
+        <!-- Blocks: Essential AST rule (Spotless preserves single-line ifs without braces; Checkstyle forbids it) -->
         <module name="NeedBraces"/>
-        <module name="LeftCurly"/>
-        <module name="RightCurly"/>
-        <module name="EmptyBlock">
-            <property name="option" value="TEXT"/>
-        </module>
 
-        <!-- Coding -->
+        <!-- Coding & Safety Rules -->
         <module name="EmptyStatement"/>
         <module name="EqualsHashCode"/>
         <module name="SimplifyBooleanExpression"/>
         <module name="SimplifyBooleanReturn"/>
         <module name="StringLiteralEquality"/>
         <module name="MultipleVariableDeclarations"/>
-        <module name="OneStatementPerLine"/>
 
         <!-- Miscellaneous -->
         <module name="ArrayTypeStyle"/>

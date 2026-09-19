@@ -1,0 +1,325 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  detect-changes:
+    name: Detect Changed Services
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      has-code: ${{ steps.filter.outputs.code }}
+      has-services: ${{ steps.build-matrix.outputs.has-services }}
+      services: ${{ steps.build-matrix.outputs.services }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Path Filters
+        id: filter
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            code:
+              - '**'
+              - '!docs/**'
+              - '!**/*.md'
+              - '!*.md'
+            shared:
+              - 'common/**'
+              - 'buildSrc/**'
+              - 'gradle/**'
+              - 'config/**'
+              - '.github/actions/**'
+              - 'build.gradle.kts'
+              - 'settings.gradle.kts'
+              - 'gradle.properties'
+              - 'lombok.config'
+              - '.github/workflows/ci.yml'
+              - '.github/scripts/**'
+              - '!**/*.md'
+              - '!docs/**'
+            api-gateway:
+              - 'api-gateway/**'
+              - '!api-gateway/**/*.md'
+            auth-service:
+              - 'auth-service/**'
+              - '!auth-service/**/*.md'
+            trading-service:
+              - 'trading-service/**'
+              - '!trading-service/**/*.md'
+            wallet-service:
+              - 'wallet-service/**'
+              - '!wallet-service/**/*.md'
+            market-data-service:
+              - 'market-data-service/**'
+              - '!market-data-service/**/*.md'
+
+      - name: Compute Service Matrix
+        id: build-matrix
+        env:
+          SHARED_CHANGED: ${{ steps.filter.outputs.shared }}
+          FILTER_OUTPUTS: ${{ toJSON(steps.filter.outputs) }}
+          BUILD_ALL: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+        run: bash .github/scripts/compute-matrix.sh
+
+  secret-scan:
+    name: Secret Detection
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run Gitleaks Secret Scanner
+        uses: gitleaks/gitleaks-action@v2.3.8
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Upload Gitleaks Report on Failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gitleaks-report
+          path: results.sarif
+          retention-days: 1
+
+  # Stage 1 Fast-Feedback Parallel Gate: Assembles all modules and runs static analysis
+  code-quality:
+    name: Code Quality
+    needs: [detect-changes]
+    if: ${{ needs.detect-changes.outputs.has-code == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 21 & Gradle
+        uses: ./.github/actions/setup-project
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+
+      - name: Assemble All Modules and Run Quality Checks
+        run: ./gradlew assemble spotlessCheck checkstyleMain spotbugsMain --parallel
+
+      - name: Upload Verification Reports on Failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verification-reports-lint
+          path: |
+            **/build/reports/checkstyle/
+            **/build/reports/spotbugs/
+          retention-days: 7
+
+  # Stage 1 Fast-Feedback Parallel Gate: Runs unit tests & JaCoCo coverage in parallel with quality checks
+  unit-tests:
+    name: Unit Tests & Coverage
+    needs: [detect-changes]
+    if: ${{ needs.detect-changes.outputs.has-code == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 21 & Gradle
+        uses: ./.github/actions/setup-project
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+
+      - name: Run Unit Tests & JaCoCo Report
+        run: ./gradlew test jacocoTestReport --parallel
+
+      - name: Generate Code Coverage & Test Summary
+        if: always()
+        run: python3 .github/scripts/coverage-summary.py
+
+      - name: Upload Coverage Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jacoco-coverage-reports
+          path: "**/build/reports/jacoco/test/"
+          retention-days: 14
+
+      - name: Upload Unit Test XML Results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-unit-xml
+          path: "**/build/test-results/test/*.xml"
+          retention-days: 1
+
+      - name: Upload Test Reports on Failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports-unit
+          path: "**/build/reports/tests/test/"
+          retention-days: 7
+
+  integration-tests:
+    name: Integration Tests
+    needs: [detect-changes, secret-scan, code-quality, unit-tests]
+    if: ${{ needs.detect-changes.outputs.has-code == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 21 & Gradle
+        uses: ./.github/actions/setup-project
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+
+      - name: Run Integration Tests
+        run: ./gradlew integrationTest --parallel
+
+      - name: Upload Integration Test XML Results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-integration-xml
+          path: "**/build/test-results/integrationTest/*.xml"
+          retention-days: 1
+
+      - name: Upload Integration Test Reports on Failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports-integration
+          path: "**/build/reports/tests/integrationTest/"
+          retention-days: 7
+
+  docker-verify:
+    name: Verify Docker (${{ matrix.service }})
+    needs: [detect-changes, integration-tests]
+    if: ${{ needs.detect-changes.outputs.has-code == 'true' && needs.detect-changes.outputs.has-services == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        service: ${{ needs.detect-changes.outputs.has-services == 'true' && fromJson(needs.detect-changes.outputs.services) || fromJson('["none"]') }}
+      fail-fast: false
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Docker Image with Buildx Cache
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.service }}/Dockerfile
+          push: false
+          load: false
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=gha,mode=max,scope={0}', matrix.service) || '' }}
+
+  ci-gate:
+    name: CI Status Gate
+    needs: [detect-changes, secret-scan, code-quality, unit-tests, integration-tests, docker-verify]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify Upstream Job Results
+        run: |
+          echo "Evaluating CI pipeline status..."
+          echo "Detect Changes: ${{ needs.detect-changes.result }}"
+          echo "Secret Scan: ${{ needs.secret-scan.result }}"
+          echo "Code Quality: ${{ needs.code-quality.result }}"
+          echo "Unit Tests: ${{ needs.unit-tests.result }}"
+          echo "Integration Tests: ${{ needs.integration-tests.result }}"
+          echo "Docker Verify: ${{ needs.docker-verify.result }}"
+
+          FAILED=0
+          for status in "${{ needs.detect-changes.result }}" "${{ needs.secret-scan.result }}" "${{ needs.code-quality.result }}" "${{ needs.unit-tests.result }}" "${{ needs.integration-tests.result }}"; do
+            if [ "$status" = "failure" ] || [ "$status" = "cancelled" ]; then
+              FAILED=1
+            fi
+          done
+
+          # docker-verify may be skipped if no services changed, but must not fail/cancel if it ran
+          if [ "${{ needs.docker-verify.result }}" = "failure" ] || [ "${{ needs.docker-verify.result }}" = "cancelled" ]; then
+            FAILED=1
+          fi
+
+          if [ $FAILED -ne 0 ]; then
+            echo "CI Status Gate: Upstream check(s) failed or cancelled."
+            exit 1
+          fi
+
+          echo "CI Status Gate: All verification checks passed!"
+
+  pr-summary:
+    name: GitBot PR Summary
+    needs: [detect-changes, secret-scan, code-quality, unit-tests, integration-tests, docker-verify, ci-gate]
+    if: always() && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download Unit Test XMLs
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: test-results-unit-xml
+
+      - name: Download Integration Test XMLs
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: test-results-integration-xml
+
+      - name: Download Coverage Reports
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: jacoco-coverage-reports
+
+      - name: Generate Consolidated Test & Coverage Summary
+        run: python3 .github/scripts/coverage-summary.py
+
+      - name: Download Gitleaks Report
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: gitleaks-report
+
+      - name: Post or Update Sticky PR Comment
+        uses: actions/github-script@v7
+        env:
+          NEEDS_CONTEXT: ${{ toJson(needs) }}
+        with:
+          script: |
+            const postSummary = require('./.github/scripts/pr-summary.js');
+            await postSummary({ github, context, core });

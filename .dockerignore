@@ -1,0 +1,16 @@
+.git
+.gitignore
+.gradle
+**/build/
+**/bin/
+**/out/
+.idea/
+.vscode/
+.agents/
+.claude/
+.gemini/
+.scratch/
+.out-of-scope/
+docs/
+*.md
+LICENSE

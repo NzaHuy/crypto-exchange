@@ -1,7 +1,9 @@
 plugins {
     java
     checkstyle
+    jacoco
     id("com.github.spotbugs")
+    id("com.diffplug.spotless")
 }
 
 val libs = extensions.getByType<VersionCatalogsExtension>().named("libs")
@@ -24,28 +26,71 @@ tasks.withType<Test>().configureEach {
     }
 }
 
-val integrationTestSourceSet = sourceSets.create("integrationTest") {
-    compileClasspath += sourceSets["main"].output
-    runtimeClasspath += output + compileClasspath
-}
+val integrationTestSourceSet =
+    sourceSets.create("integrationTest") {
+        compileClasspath += sourceSets["main"].output
+        runtimeClasspath += output + compileClasspath
+    }
 
 configurations["integrationTestImplementation"].extendsFrom(configurations["testImplementation"])
 configurations["integrationTestRuntimeOnly"].extendsFrom(configurations["testRuntimeOnly"])
 
-val integrationTest = tasks.register<Test>("integrationTest") {
-    description = "Runs integration tests."
-    group = "verification"
-    testClassesDirs = integrationTestSourceSet.output.classesDirs
-    classpath = integrationTestSourceSet.runtimeClasspath
-    useJUnitPlatform()
-    shouldRunAfter(tasks.named("test"))
-    testLogging {
-        events("passed", "skipped", "failed")
+val integrationTest =
+    tasks.register<Test>("integrationTest") {
+        description = "Runs integration tests."
+        group = "verification"
+        testClassesDirs = integrationTestSourceSet.output.classesDirs
+        classpath = integrationTestSourceSet.runtimeClasspath
+        useJUnitPlatform()
+        shouldRunAfter(tasks.named("test"))
+        testLogging {
+            events("passed", "skipped", "failed")
+        }
     }
+
+val jacocoExclusions =
+    listOf(
+        "**/config/**",
+        "**/dto/**",
+        "**/model/**",
+        "**/entity/**",
+        "**/exception/**",
+        "**/constant/**",
+        "**/*Application.*",
+    )
+
+jacoco {
+    toolVersion = libs.findVersion("jacoco").get().requiredVersion
 }
+
+val jacocoClassDirectories =
+    sourceSets["main"].output.classesDirs.asFileTree.matching {
+        exclude(jacocoExclusions)
+    }
+
+val jacocoTestReport =
+    tasks.named<JacocoReport>("jacocoTestReport") {
+        dependsOn(tasks.named("test"))
+        reports {
+            xml.required.set(true)
+            html.required.set(true)
+            csv.required.set(false)
+        }
+        classDirectories.setFrom(jacocoClassDirectories)
+    }
 
 tasks.named("check") {
     dependsOn(integrationTest)
+    dependsOn(jacocoTestReport)
+}
+
+spotless {
+    java {
+        googleJavaFormat(libs.findVersion("googleJavaFormat").get().requiredVersion).aosp()
+        removeUnusedImports()
+        trimTrailingWhitespace()
+        endWithNewline()
+    }
 }
 
 checkstyle {
