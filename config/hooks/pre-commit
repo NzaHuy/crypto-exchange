@@ -2,8 +2,9 @@
 set -e
 
 # ANSI color codes
-COLOR_INFO="\033[0;36m"    # Cyan
-COLOR_WARN="\033[0;33m"    # Yellow
+COLOR_ERROR="\033[0;31m"  # Red
+COLOR_INFO="\033[0;36m"   # Cyan
+COLOR_WARN="\033[0;33m"   # Yellow
 COLOR_SUCCESS="\033[0;32m" # Green
 COLOR_RESET="\033[0m"
 
@@ -21,42 +22,18 @@ fi
 STAGED_CODE_FILES=$(git diff --cached --name-only --diff-filter=ACMR | grep -E '\.(java|kts|gradle)$' || true)
 
 if [ -n "$STAGED_CODE_FILES" ]; then
-    echo -e "${COLOR_INFO}[pre-commit] Formatting staged files with Spotless...${COLOR_RESET}"
+    echo -e "${COLOR_INFO}[pre-commit] Verifying code formatting with Spotless...${COLOR_RESET}"
 
-    # Check if there are unstaged changes in the working directory
-    HAS_UNSTAGED=$(git diff --name-only | wc -l)
-    STASHED=0
+    # Build regex pattern for staged files to scope spotless check
+    SPOTLESS_PATTERN=$(echo "$STAGED_CODE_FILES" | sed 's/\./\\./g' | tr '\n' '|' | sed 's/|$//')
 
-    if [ "$HAS_UNSTAGED" -gt 0 ]; then
-        # Stash unstaged changes to protect partial staging (e.g. git add -p)
-        git stash push --keep-index --quiet -m "pre-commit-auto-stash"
-        STASHED=1
+    if ! ./gradlew spotlessCheck -DspotlessFiles=".*($SPOTLESS_PATTERN)" --quiet; then
+        echo -e "${COLOR_ERROR}[pre-commit] Error: Code formatting violations detected in staged file(s).${COLOR_RESET}"
+        echo -e "${COLOR_INFO}[pre-commit] Please run:${COLOR_RESET}"
+        echo -e "    ./gradlew spotlessApply"
+        echo -e "${COLOR_INFO}[pre-commit] Then stage the formatted files ('git add') and commit again.${COLOR_RESET}"
+        exit 1
     fi
-
-    # Ensure stash is restored even if spotless or subsequent commands fail
-    restore_stash() {
-        if [ "$STASHED" -eq 1 ]; then
-            git stash pop --quiet || true
-        fi
-    }
-    trap restore_stash EXIT
-
-    # Apply Spotless formatting to files currently in the index
-    ./gradlew spotlessApply --quiet
-
-    # Re-stage formatted files
-    for FILE in $STAGED_CODE_FILES; do
-        if [ -f "$FILE" ]; then
-            git add "$FILE"
-        fi
-    done
-
-    # Pop stash if it was stashed
-    if [ "$STASHED" -eq 1 ]; then
-        git stash pop --quiet
-        STASHED=0
-    fi
-    trap - EXIT
 fi
 
 echo -e "${COLOR_SUCCESS}[pre-commit] Quality checks passed successfully.${COLOR_RESET}"
