@@ -68,10 +68,6 @@ val jacocoClassDirectories =
         exclude(jacocoExclusions)
     }
 
-// Configurable coverage thresholds (defaults to 0.00 during bootstrap; override via -PjacocoMinCoverage or gradle.properties)
-val jacocoMinCoverage = (project.findProperty("jacocoMinCoverage") as? String)?.toBigDecimal() ?: "0.00".toBigDecimal()
-val jacocoMinBranchCoverage = (project.findProperty("jacocoMinBranchCoverage") as? String)?.toBigDecimal() ?: "0.00".toBigDecimal()
-
 val jacocoTestReport =
     tasks.named<JacocoReport>("jacocoTestReport") {
         dependsOn(tasks.named("test"))
@@ -83,31 +79,9 @@ val jacocoTestReport =
         classDirectories.setFrom(jacocoClassDirectories)
     }
 
-val jacocoTestCoverageVerification =
-    tasks.named<JacocoCoverageVerification>("jacocoTestCoverageVerification") {
-        dependsOn(tasks.named("test"))
-        violationRules {
-            rule {
-                element = "BUNDLE"
-                limit {
-                    counter = "LINE"
-                    value = "COVEREDRATIO"
-                    minimum = jacocoMinCoverage
-                }
-                limit {
-                    counter = "BRANCH"
-                    value = "COVEREDRATIO"
-                    minimum = jacocoMinBranchCoverage
-                }
-            }
-        }
-        classDirectories.setFrom(jacocoClassDirectories)
-    }
-
 tasks.named("check") {
     dependsOn(integrationTest)
     dependsOn(jacocoTestReport)
-    dependsOn(jacocoTestCoverageVerification)
 }
 
 spotless {

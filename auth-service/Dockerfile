@@ -1,20 +1,32 @@
-# Microservice Dockerfile: kept per-service for independent JVM tuning and container isolation.
-# Usage:
-#   From service dir: docker build -t auth-service .
-#   From repo root:   docker build -t auth-service auth-service
-FROM eclipse-temurin:21-jre-jammy AS builder
-WORKDIR /builder
-ARG JAR_FILE=build/libs/auth-service.jar
-COPY ${JAR_FILE} app.jar
-RUN java -Djarmode=tools -jar app.jar extract --layers --launcher --destination extracted
+# syntax=docker/dockerfile:1
+FROM eclipse-temurin:21-jdk-jammy AS builder
+WORKDIR /workspace
+
+# Copy Gradle build environment
+COPY gradlew settings.gradle.kts build.gradle.kts gradle.properties ./
+COPY gradle/ gradle/
+COPY buildSrc/ buildSrc/
+COPY common/ common/
+
+ARG SERVICE=auth-service
+COPY ${SERVICE}/ ${SERVICE}/
+
+# Compile bootJar with BuildKit cache mount for fast builds
+RUN --mount=type=cache,target=/root/.gradle \
+    ./gradlew :${SERVICE}:bootJar --no-daemon -x test -x spotlessCheck -x checkstyleMain -x spotbugsMain
+
+# Extract Spring Boot layers
+RUN java -Djarmode=tools -jar ${SERVICE}/build/libs/${SERVICE}.jar extract --layers --launcher --destination /workspace/extracted
 
 FROM eclipse-temurin:21-jre-jammy
 WORKDIR /workspace
 RUN groupadd -r spring && useradd -r -g spring spring
 USER spring:spring
-COPY --from=builder /builder/extracted/dependencies/ ./
-COPY --from=builder /builder/extracted/spring-boot-loader/ ./
-COPY --from=builder /builder/extracted/snapshot-dependencies/ ./
-COPY --from=builder /builder/extracted/application/ ./
+
+COPY --from=builder /workspace/extracted/dependencies/ ./
+COPY --from=builder /workspace/extracted/spring-boot-loader/ ./
+COPY --from=builder /workspace/extracted/snapshot-dependencies/ ./
+COPY --from=builder /workspace/extracted/application/ ./
+
 EXPOSE 8081
 ENTRYPOINT ["java", "org.springframework.boot.loader.launch.JarLauncher"]

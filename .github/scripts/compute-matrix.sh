@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Compute changed services matrix for GitHub Actions
 # Inputs via environment variables:
+#   BUILD_ALL: "true" if all services should be built (e.g. main push or workflow_dispatch)
 #   SHARED_CHANGED: "true" if shared code or build files changed
 #   FILTER_OUTPUTS: JSON string of outputs from dorny/paths-filter
 #   GITHUB_OUTPUT: Path to GitHub Actions output file (optional for local testing)
@@ -8,6 +9,7 @@
 set -euo pipefail
 
 SHARED="${SHARED_CHANGED:-false}"
+BUILD_ALL_FLAG="${BUILD_ALL:-false}"
 EMPTY_JSON="{}"
 FILTER_JSON="${FILTER_OUTPUTS:-$EMPTY_JSON}"
 
@@ -15,8 +17,8 @@ FILTER_JSON="${FILTER_OUTPUTS:-$EMPTY_JSON}"
 mapfile -t ALL_SERVICES < <(find . -maxdepth 2 -name Dockerfile -exec dirname {} \; | sed 's|^\./||' | sort)
 SERVICES=()
 
-if [ "$SHARED" = "true" ]; then
-  echo "Shared modules or core configurations changed. Triggering all services."
+if [ "$BUILD_ALL_FLAG" = "true" ] || [ "$SHARED" = "true" ]; then
+  echo "Full verification triggered (BUILD_ALL=$BUILD_ALL_FLAG, SHARED=$SHARED). Triggering all services."
   SERVICES=("${ALL_SERVICES[@]}")
 else
   for svc in "${ALL_SERVICES[@]}"; do

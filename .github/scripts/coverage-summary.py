@@ -44,34 +44,41 @@ def collect_test_statistics(modules):
     total_duration = 0.0
     processed_files = set()
 
+    def process_xml_file(xml_file):
+        nonlocal total_tests, total_failures, total_errors, total_skipped, total_duration
+        abs_path = os.path.abspath(xml_file)
+        if abs_path in processed_files:
+            return
+        processed_files.add(abs_path)
+        try:
+            tree = ET.parse(xml_file)
+            root = tree.getroot()
+            # Handles both <testsuite> and <testsuites>
+            suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
+            for suite in suites:
+                total_tests += int(suite.attrib.get("tests", 0))
+                total_failures += int(suite.attrib.get("failures", 0))
+                total_errors += int(suite.attrib.get("errors", 0))
+                total_skipped += int(suite.attrib.get("skipped", 0))
+                try:
+                    total_duration += float(suite.attrib.get("time", 0.0))
+                except ValueError:
+                    pass
+        except Exception as e:
+            print(f"Warning reading test report {xml_file}: {e}")
+
     for module_name in modules:
         search_patterns = [
             os.path.join(module_name, "build", "test-results", "**", "TEST-*.xml"),
             os.path.join("**", module_name, "build", "test-results", "**", "TEST-*.xml"),
-            os.path.join("**", "test-results-*", "**", "TEST-*.xml"),
         ]
         for pattern in search_patterns:
             for xml_file in glob.glob(pattern, recursive=True):
-                abs_path = os.path.abspath(xml_file)
-                if abs_path in processed_files:
-                    continue
-                processed_files.add(abs_path)
-                try:
-                    tree = ET.parse(xml_file)
-                    root = tree.getroot()
-                    # Handles both <testsuite> and <testsuites>
-                    suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
-                    for suite in suites:
-                        total_tests += int(suite.attrib.get("tests", 0))
-                        total_failures += int(suite.attrib.get("failures", 0))
-                        total_errors += int(suite.attrib.get("errors", 0))
-                        total_skipped += int(suite.attrib.get("skipped", 0))
-                        try:
-                            total_duration += float(suite.attrib.get("time", 0.0))
-                        except ValueError:
-                            pass
-                except Exception as e:
-                    print(f"Warning reading test report {xml_file}: {e}")
+                process_xml_file(xml_file)
+
+    # Scan for downloaded CI test result artifacts once outside the module loop
+    for xml_file in glob.glob(os.path.join("**", "test-results-*", "**", "TEST-*.xml"), recursive=True):
+        process_xml_file(xml_file)
 
     total_failed = total_failures + total_errors
     total_passed = max(0, total_tests - total_failed - total_skipped)
@@ -98,11 +105,11 @@ def calculate_coverage(counter):
 # 1. Collect JUnit Test Statistics (Unit + Integration)
 stats = collect_test_statistics(MODULES)
 test_stats_lines = [
-    "### 🧪 Test Execution Statistics",
+    "### Test Execution Statistics",
     "",
     "| Total Tests | Passed | Failed | Skipped | Duration |",
     "| :---: | :---: | :---: | :---: | :---: |",
-    f"| **{stats['total']}** | {stats['passed']} 🟢 | {stats['failed']} {'❌' if stats['failed'] > 0 else '⚪'} | {stats['skipped']} ⚪ | {stats['duration']:.2f}s ⏱️ |",
+    f"| **{stats['total']}** | {stats['passed']} | {stats['failed']} | {stats['skipped']} | {stats['duration']:.2f}s |",
     "",
 ]
 
@@ -122,7 +129,7 @@ for module_name in MODULES:
             break
 
     if not xml_path or not os.path.exists(xml_path):
-        coverage_rows.append((module_name, "No tests yet", "-", "⚪ Baseline"))
+        coverage_rows.append((module_name, "No tests yet", "-", "Baseline"))
         continue
 
     try:
@@ -141,10 +148,10 @@ for module_name in MODULES:
         if line_result is not None:
             line_pct, covered_lines, total_lines = line_result
             line_str = f"**{line_pct:.1f}%** ({covered_lines}/{total_lines})"
-            status = "🟢" if line_pct >= 80 else ("🟡" if line_pct >= 50 else "🔴")
+            status = "Good" if line_pct >= 80 else ("Acceptable" if line_pct >= 50 else "Low")
         else:
             line_str = "N/A (No classes)"
-            status = "⚪ Baseline"
+            status = "Baseline"
 
         branch_result = calculate_coverage(branch_counter)
         if branch_result is not None:
@@ -155,10 +162,10 @@ for module_name in MODULES:
 
         coverage_rows.append((module_name, line_str, branch_str, status))
     except Exception as e:
-        coverage_rows.append((module_name, "Error parsing", "-", "⚠️ Error"))
+        coverage_rows.append((module_name, "Error parsing", "-", "Error"))
 
 coverage_table_lines = [
-    "### 📊 Code Coverage Summary (JaCoCo)",
+    "### Code Coverage Summary (JaCoCo)",
     "",
     "| Module | Line Coverage | Branch Coverage | Status |",
     "| :--- | :---: | :---: | :---: |",

@@ -16,11 +16,11 @@ function maskSecret(secret) {
  * Formats stage status into an intuitive Markdown badge
  */
 function badge(status) {
-  if (status === 'success') return '✅ Pass';
-  if (status === 'failure') return '❌ Fail';
-  if (status === 'skipped') return '⚪ Skipped';
-  if (status === 'cancelled') return '⛔ Cancelled';
-  return '⚠️ ' + (status || 'Unknown');
+  if (status === 'success') return 'Pass';
+  if (status === 'failure') return 'Fail';
+  if (status === 'skipped') return 'Skipped';
+  if (status === 'cancelled') return 'Cancelled';
+  return status || 'Unknown';
 }
 
 /**
@@ -67,7 +67,7 @@ function buildGitleaksSection() {
 
   return `
 > [!CAUTION]
-> ### 🚨 Security Alert: Potential Secret(s) Detected!
+> ### Security Alert: Potential Secret(s) Detected
 > Gitleaks detected potential secret credential(s) in this pull request.
 > **Please revoke/rotate these credentials immediately** and rewrite your commit history (\`git commit --amend\` or \`git rebase -i\`) before pushing again.
 >
@@ -114,10 +114,10 @@ module.exports = async ({ github, context, core }) => {
 
   const hasError = gateStatus === 'failure' || gateStatus === 'cancelled' || Boolean(gitleaksSection);
 
-  let statusHeader = '## 🚀 CI Pipeline Report';
+  let statusHeader = '## CI Pipeline Report';
   let statusIntro = 'All pipeline stages passed successfully.';
   if (hasError) {
-    statusHeader = '## ❌ CI Pipeline Failed';
+    statusHeader = '## CI Pipeline Failed';
     statusIntro = 'One or more verification checks failed. Please review the details below:';
   }
 

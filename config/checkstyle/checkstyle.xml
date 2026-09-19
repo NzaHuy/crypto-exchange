@@ -12,6 +12,7 @@
         <!-- Imports (Spotless does not ban star imports, Checkstyle enforces this) -->
         <module name="AvoidStarImport"/>
         <module name="IllegalImport"/>
+        <module name="RedundantImport"/>
 
         <!-- Naming Conventions -->
         <module name="PackageName">

@@ -75,6 +75,7 @@ jobs:
         env:
           SHARED_CHANGED: ${{ steps.filter.outputs.shared }}
           FILTER_OUTPUTS: ${{ toJSON(steps.filter.outputs) }}
+          BUILD_ALL: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
         run: bash .github/scripts/compute-matrix.sh
 
   secret-scan:
@@ -100,6 +101,7 @@ jobs:
           path: results.sarif
           retention-days: 1
 
+  # Stage 1 Fast-Feedback Parallel Gate: Assembles all modules and runs static analysis
   code-quality:
     name: Code Quality
     needs: [detect-changes]
@@ -128,6 +130,7 @@ jobs:
             **/build/reports/spotbugs/
           retention-days: 7
 
+  # Stage 1 Fast-Feedback Parallel Gate: Runs unit tests & JaCoCo coverage in parallel with quality checks
   unit-tests:
     name: Unit Tests & Coverage
     needs: [detect-changes]
@@ -222,21 +225,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Java 21 & Gradle
-        uses: ./.github/actions/setup-project
-        with:
-          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
-
-      - name: Build Service BootJar
-        run: ./gradlew :${{ matrix.service }}:bootJar
-
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
       - name: Build Docker Image with Buildx Cache
         uses: docker/build-push-action@v6
         with:
-          context: ${{ matrix.service }}
+          context: .
+          file: ${{ matrix.service }}/Dockerfile
           push: false
           load: false
           cache-from: type=gha,scope=${{ matrix.service }}
@@ -272,11 +268,11 @@ jobs:
           fi
 
           if [ $FAILED -ne 0 ]; then
-            echo "❌ CI Status Gate: Upstream check(s) failed or cancelled."
+            echo "CI Status Gate: Upstream check(s) failed or cancelled."
             exit 1
           fi
 
-          echo "✅ CI Status Gate: All verification checks passed!"
+          echo "CI Status Gate: All verification checks passed!"
 
   pr-summary:
     name: GitBot PR Summary
