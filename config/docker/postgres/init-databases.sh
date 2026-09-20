@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-set -eo pipefail
+set -euo pipefail
+
+POSTGRES_USER="${POSTGRES_USER:-crypto_admin}"
 
 echo "==> Initializing microservices databases..."
 
@@ -12,13 +14,12 @@ run_psql() {
 create_database_if_not_exists() {
     local db=$1
     echo "Checking database: $db"
-    if run_psql "postgres" -lqt | cut -d \| -f 1 | grep -qw "$db"; then
+    if [ "$(run_psql "postgres" -tAc "SELECT 1 FROM pg_database WHERE datname = '$db'")" = "1" ]; then
         echo "Database $db already exists, skipping."
     else
         echo "Creating database: $db"
         run_psql "postgres" <<-EOSQL
             CREATE DATABASE "$db";
-            GRANT ALL PRIVILEGES ON DATABASE "$db" TO "$POSTGRES_USER";
 EOSQL
     fi
 }

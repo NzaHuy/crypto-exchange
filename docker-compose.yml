@@ -16,7 +16,7 @@ services:
       - postgres_data:/var/lib/postgresql/data
       - ./config/docker/postgres/init-databases.sh:/docker-entrypoint-initdb.d/01-init-databases.sh:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-crypto_admin} && psql -U ${POSTGRES_USER:-crypto_admin} -d marketdata_db -c 'SELECT 1;'"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-crypto_admin} && psql -U ${POSTGRES_USER:-crypto_admin} -d marketdata_db -tAc \"SELECT 1 FROM pg_extension WHERE extname = 'timescaledb'\" | grep -q 1"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -80,6 +80,25 @@ services:
     networks:
       - crypto-network
 
+  kafka-init:
+    image: apache/kafka:3.8.0
+    container_name: crypto-kafka-init
+    restart: "no"
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - >
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic trading.order-commands --partitions 6 --replication-factor 1 &&
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic trading.order-events --partitions 6 --replication-factor 1 &&
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic trading.trades --partitions 6 --replication-factor 1 &&
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic marketdata.ticks --partitions 6 --replication-factor 1 &&
+        echo '==> Kafka domain topics initialized successfully.'
+    mem_limit: 256m
+    networks:
+      - crypto-network
+
   kafka-ui:
     image: provectuslabs/kafka-ui:latest
     container_name: crypto-kafka-ui
@@ -89,7 +108,7 @@ services:
     environment:
       KAFKA_CLUSTERS_0_NAME: local-kraft
       KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
-      DYNAMIC_CONFIG_ENABLED: "true"
+      DYNAMIC_CONFIG_ENABLED: "false"
     depends_on:
       kafka:
         condition: service_healthy
