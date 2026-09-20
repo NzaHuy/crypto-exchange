@@ -16,7 +16,12 @@ services:
       - postgres_data:/var/lib/postgresql/data
       - ./config/docker/postgres/init-databases.sh:/docker-entrypoint-initdb.d/01-init-databases.sh:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-crypto_admin} && psql -U ${POSTGRES_USER:-crypto_admin} -d marketdata_db -tAc \"SELECT 1 FROM pg_extension WHERE extname = 'timescaledb'\" | grep -q 1"]
+      test:
+        - "CMD-SHELL"
+        - >
+          pg_isready -U ${POSTGRES_USER:-crypto_admin} &&
+          [ "$$(psql -U ${POSTGRES_USER:-crypto_admin} -d postgres -tAc "SELECT count(*) FROM pg_database WHERE datname IN ('auth_db', 'trading_db', 'wallet_db', 'marketdata_db')")" = "4" ] &&
+          [ "$$(psql -U ${POSTGRES_USER:-crypto_admin} -d marketdata_db -tAc "SELECT 1 FROM pg_extension WHERE extname = 'timescaledb'")" = "1" ]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -59,8 +64,8 @@ services:
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
-      CLUSTER_ID: ${KAFKA_CLUSTER_ID:-${CLUSTER_ID:-4L622nShTUiAnsYPtLgZwQ}}
-      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      CLUSTER_ID: ${KAFKA_CLUSTER_ID:-4L622nShTUiAnsYPtLgZwQ}
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
       KAFKA_NUM_PARTITIONS: 6
       KAFKA_DEFAULT_REPLICATION_FACTOR: 1
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
@@ -72,10 +77,10 @@ services:
       - kafka_data:/var/lib/kafka/data
     healthcheck:
       test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:29092 || exit 1"]
-      interval: 10s
-      timeout: 10s
+      interval: 15s
+      timeout: 8s
       retries: 5
-      start_period: 20s
+      start_period: 25s
     mem_limit: 1024m
     networks:
       - crypto-network
@@ -83,18 +88,32 @@ services:
   kafka-init:
     image: apache/kafka:3.8.0
     container_name: crypto-kafka-init
-    restart: "no"
+    restart: on-failure:3
     depends_on:
       kafka:
         condition: service_healthy
     entrypoint: ["/bin/bash", "-c"]
     command:
       - >
-        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic trading.order-commands --partitions 6 --replication-factor 1 &&
-        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic trading.order-events --partitions 6 --replication-factor 1 &&
-        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic trading.trades --partitions 6 --replication-factor 1 &&
-        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic marketdata.ticks --partitions 6 --replication-factor 1 &&
-        echo '==> Kafka domain topics initialized successfully.'
+        echo "==> Verifying Kafka broker readiness...";
+        until /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --list > /dev/null 2>&1; do
+          sleep 2;
+        done;
+        echo "==> Creating domain and DLQ topics...";
+        TOPICS=(
+          "trading.order-commands"
+          "trading.order-events"
+          "trading.trades"
+          "marketdata.ticks"
+          "trading.order-commands.DLQ"
+          "trading.order-events.DLQ"
+          "trading.trades.DLQ"
+          "marketdata.ticks.DLQ"
+        );
+        for topic in "$${TOPICS[@]}"; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic "$$topic" --partitions 6 --replication-factor 1;
+        done;
+        echo '==> Kafka domain and DLQ topics initialized successfully.'
     mem_limit: 256m
     networks:
       - crypto-network
