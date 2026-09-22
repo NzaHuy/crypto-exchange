@@ -11,7 +11,7 @@ attempts=0
 until /opt/kafka/bin/kafka-topics.sh --bootstrap-server "${KAFKA_BOOTSTRAP_SERVER}" --list > /dev/null 2>&1; do
     attempts=$((attempts + 1))
     if [ "${attempts}" -ge "${MAX_ATTEMPTS}" ]; then
-        echo "ERROR: Kafka broker at ${KAFKA_BOOTSTRAP_SERVER} did not become ready within $((MAX_ATTEMPTS * 2)) seconds." >&2
+        echo "ERROR: Kafka broker at ${KAFKA_BOOTSTRAP_SERVER} did not become ready after ${MAX_ATTEMPTS} attempts." >&2
         echo "Last connection error output:" >&2
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server "${KAFKA_BOOTSTRAP_SERVER}" --list >&2 || true
         exit 1
