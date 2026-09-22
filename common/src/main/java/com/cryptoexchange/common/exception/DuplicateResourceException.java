@@ -11,7 +11,7 @@ import com.cryptoexchange.common.enums.ErrorCode;
 public class DuplicateResourceException extends BusinessException {
 
     public DuplicateResourceException(String message) {
-        super(ErrorCode.USER_ALREADY_EXISTS, message);
+        super(ErrorCode.DUPLICATE_RESOURCE, message);
     }
 
     public DuplicateResourceException(ErrorCode errorCode, String message) {

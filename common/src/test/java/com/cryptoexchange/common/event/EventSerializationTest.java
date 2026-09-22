@@ -110,7 +110,8 @@ class EventSerializationTest {
                         OrderType.LIMIT,
                         new BigDecimal("3500.25000000"),
                         new BigDecimal("2.00000000"),
-                        TimeInForce.GTC);
+                        TimeInForce.GTC,
+                        null);
 
         String json = objectMapper.writeValueAsString(event);
         JsonNode node = objectMapper.readTree(json);
@@ -126,6 +127,32 @@ class EventSerializationTest {
     }
 
     @Test
+    @DisplayName("OrderRejectedEvent accepts ErrorCode enum in type-safe constructor")
+    void shouldConstructOrderRejectedEventWithErrorCode() throws Exception {
+        UUID eventId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+
+        OrderRejectedEvent event =
+                new OrderRejectedEvent(
+                        eventId,
+                        Instant.now(),
+                        "trace-rej",
+                        orderId,
+                        userId,
+                        "BTC_USDT",
+                        com.cryptoexchange.common.enums.ErrorCode.CIRCUIT_BREAKER_TRIGGERED,
+                        "Price deviated by 12%");
+
+        assertThat(event.reasonCode()).isEqualTo("CIRCUIT_BREAKER_TRIGGERED");
+        assertThat(event.reasonMessage()).isEqualTo("Price deviated by 12%");
+
+        String json = objectMapper.writeValueAsString(event);
+        OrderRejectedEvent deserialized = objectMapper.readValue(json, OrderRejectedEvent.class);
+        assertThat(deserialized).isEqualTo(event);
+    }
+
+    @Test
     @DisplayName("Java 21 pattern matching exhaustively evaluates sealed DomainEvent types")
     void shouldExhaustivelyMatchAllDomainEvents() {
         DomainEvent event =
@@ -136,6 +163,8 @@ class EventSerializationTest {
                         UUID.randomUUID(),
                         UUID.randomUUID(),
                         "BTC_USDT",
+                        OrderSide.BUY,
+                        new BigDecimal("65000.00000000"),
                         new BigDecimal("0.25000000"),
                         "User requested");
 

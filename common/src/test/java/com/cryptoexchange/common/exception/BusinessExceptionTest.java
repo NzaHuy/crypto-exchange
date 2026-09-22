@@ -43,8 +43,8 @@ class BusinessExceptionTest {
     @Test
     @DisplayName("DuplicateResourceException maps to 409 Conflict")
     void shouldMapDuplicateResourceTo409() {
-        DuplicateResourceException ex = new DuplicateResourceException("User already exists");
-        assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.USER_ALREADY_EXISTS);
+        DuplicateResourceException ex = new DuplicateResourceException("Resource already exists");
+        assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.DUPLICATE_RESOURCE);
         assertThat(ex.getHttpStatus()).isEqualTo(409);
     }
 }

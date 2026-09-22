@@ -1,8 +1,10 @@
 package com.cryptoexchange.common.event;
 
+import com.cryptoexchange.common.enums.ErrorCode;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import java.time.Instant;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -27,4 +29,37 @@ public record OrderRejectedEvent(
         @NotBlank String symbol,
         @NotBlank String reasonCode,
         String reasonMessage)
-        implements DomainEvent {}
+        implements DomainEvent {
+
+    /**
+     * Type-safe convenience constructor accepting an {@link ErrorCode} enum.
+     *
+     * @param eventId event UUID
+     * @param timestamp event instant
+     * @param traceId trace correlation ID
+     * @param orderId order UUID
+     * @param userId user UUID
+     * @param symbol trading pair symbol
+     * @param errorCode domain error code
+     * @param reasonMessage human-readable reason message
+     */
+    public OrderRejectedEvent(
+            UUID eventId,
+            Instant timestamp,
+            String traceId,
+            UUID orderId,
+            UUID userId,
+            String symbol,
+            ErrorCode errorCode,
+            String reasonMessage) {
+        this(
+                eventId,
+                timestamp,
+                traceId,
+                orderId,
+                userId,
+                symbol,
+                Objects.requireNonNull(errorCode, "errorCode must not be null").name(),
+                reasonMessage);
+    }
+}

@@ -103,4 +103,18 @@ class ApiResponseTest {
 
         assertThat(response.errors()).containsExactly(err);
     }
+
+    @Test
+    @DisplayName("ApiErrorResponse includes empty errors array in JSON when no field errors exist")
+    void shouldSerializeEmptyErrorsArrayWhenNoError() throws Exception {
+        ApiErrorResponse response =
+                ApiErrorResponse.of(
+                        ErrorCode.INSUFFICIENT_BALANCE, null, "/api/v1/orders", "trace-789");
+        String json = objectMapper.writeValueAsString(response);
+        JsonNode node = objectMapper.readTree(json);
+
+        assertThat(node.has("errors")).isTrue();
+        assertThat(node.get("errors").isArray()).isTrue();
+        assertThat(node.get("errors").isEmpty()).isTrue();
+    }
 }

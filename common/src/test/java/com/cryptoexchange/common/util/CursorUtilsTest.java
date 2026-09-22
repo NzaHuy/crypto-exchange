@@ -34,6 +34,9 @@ class CursorUtilsTest {
         assertThat(decoded).isNotNull();
         assertThat(decoded.timestamp()).isEqualTo(originalTs);
         assertThat(decoded.id()).isEqualTo(originalId);
+
+        Instant extractedTs = CursorUtils.decodeTimestamp(cursor);
+        assertThat(extractedTs).isEqualTo(originalTs);
     }
 
     @Test

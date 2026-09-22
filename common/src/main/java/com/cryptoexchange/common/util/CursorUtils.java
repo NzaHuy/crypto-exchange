@@ -62,24 +62,12 @@ public final class CursorUtils {
      * @throws IllegalArgumentException if cursor is malformed
      */
     public static Instant decodeTimestamp(String cursor) {
-        if (cursor == null || cursor.isBlank()) {
-            return null;
-        }
-        try {
-            byte[] decoded = DECODER.decode(cursor.trim());
-            String raw = new String(decoded, StandardCharsets.UTF_8);
-            // Handle numeric epoch millis or ISO-8601 string
-            if (raw.contains("-")) {
-                return Instant.parse(raw);
-            }
-            return Instant.ofEpochMilli(Long.parseLong(raw));
-        } catch (Exception e) {
-            throw new IllegalArgumentException("Invalid cursor format: " + cursor, e);
-        }
+        DecodedCursor decoded = decode(cursor);
+        return decoded == null ? null : decoded.timestamp();
     }
 
     /**
-     * Decodes a composite cursor token into a {@link DecodedCursor}.
+     * Decodes a composite or timestamp cursor token into a {@link DecodedCursor}.
      *
      * @param cursor base64 cursor token
      * @return DecodedCursor containing timestamp and optional ID, or null if cursor is empty
@@ -90,8 +78,8 @@ public final class CursorUtils {
             return null;
         }
         try {
-            byte[] decoded = DECODER.decode(cursor.trim());
-            String raw = new String(decoded, StandardCharsets.UTF_8);
+            byte[] decodedBytes = DECODER.decode(cursor.trim());
+            String raw = new String(decodedBytes, StandardCharsets.UTF_8);
             if (raw.contains(DELIMITER)) {
                 String[] parts = raw.split(DELIMITER, 2);
                 Instant ts = Instant.ofEpochMilli(Long.parseLong(parts[0]));
@@ -99,12 +87,12 @@ public final class CursorUtils {
                 return new DecodedCursor(ts, id);
             }
             Instant ts =
-                    raw.contains("-")
+                    raw.contains("T")
                             ? Instant.parse(raw)
                             : Instant.ofEpochMilli(Long.parseLong(raw));
             return new DecodedCursor(ts, null);
         } catch (Exception e) {
-            throw new IllegalArgumentException("Invalid composite cursor format: " + cursor, e);
+            throw new IllegalArgumentException("Invalid cursor format: " + cursor, e);
         }
     }
 }

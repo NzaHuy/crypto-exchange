@@ -26,6 +26,7 @@ import java.util.UUID;
  * @param price limit price; null for MARKET orders
  * @param quantity total order quantity
  * @param timeInForce GTC, IOC, or FOK
+ * @param stopPrice activation trigger price for STOP_LIMIT orders; null otherwise
  */
 public record OrderAcceptedEvent(
         @NotNull UUID eventId,
@@ -39,5 +40,6 @@ public record OrderAcceptedEvent(
         @NotNull OrderType type,
         @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal price,
         @NotNull @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal quantity,
-        @NotNull TimeInForce timeInForce)
+        @NotNull TimeInForce timeInForce,
+        @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal stopPrice)
         implements DomainEvent {}
