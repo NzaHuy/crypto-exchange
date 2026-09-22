@@ -24,7 +24,7 @@ public record ApiErrorResponse(
         Instant timestamp,
         String path,
         String traceId,
-        List<ValidationError> errors) {
+        @JsonInclude(JsonInclude.Include.NON_EMPTY) List<ValidationError> errors) {
 
     /** Compact constructor ensuring defensive immutability for the errors list. */
     public ApiErrorResponse {

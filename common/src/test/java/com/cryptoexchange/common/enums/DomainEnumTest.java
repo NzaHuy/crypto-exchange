@@ -18,6 +18,8 @@ class DomainEnumTest {
         assertThat(OrderStatus.PENDING_NEW.isTerminal()).isFalse();
         assertThat(OrderStatus.NEW.isTerminal()).isFalse();
         assertThat(OrderStatus.PARTIALLY_FILLED.isTerminal()).isFalse();
+        assertThat(OrderStatus.UNTRIGGERED.isTerminal()).isFalse();
+        assertThat(OrderStatus.TRIGGERED.isTerminal()).isFalse();
     }
 
     @Test
@@ -25,8 +27,10 @@ class DomainEnumTest {
     void shouldIdentifyActiveOrderStates() {
         assertThat(OrderStatus.NEW.isActive()).isTrue();
         assertThat(OrderStatus.PARTIALLY_FILLED.isActive()).isTrue();
+        assertThat(OrderStatus.UNTRIGGERED.isActive()).isTrue();
 
         assertThat(OrderStatus.PENDING_NEW.isActive()).isFalse();
+        assertThat(OrderStatus.TRIGGERED.isActive()).isFalse();
         assertThat(OrderStatus.FILLED.isActive()).isFalse();
         assertThat(OrderStatus.CANCELLED.isActive()).isFalse();
         assertThat(OrderStatus.EXPIRED.isActive()).isFalse();
@@ -61,5 +65,8 @@ class DomainEnumTest {
 
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> CandleInterval.fromCode("invalid"))
                 .isInstanceOf(IllegalArgumentException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> CandleInterval.fromCode(null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Interval code must not be null");
     }
 }

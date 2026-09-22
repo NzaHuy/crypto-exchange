@@ -95,6 +95,112 @@ class EventSerializationTest {
     }
 
     @Test
+    @DisplayName("TradeExecutedEvent enforces participant invariants and helper methods")
+    void shouldEnforceParticipantInvariants() {
+        TradeParticipant makerBuy =
+                new TradeParticipant(
+                        UUID.randomUUID(),
+                        UUID.randomUUID(),
+                        OrderSide.BUY,
+                        new BigDecimal("0.00010000"),
+                        "BTC",
+                        OrderStatus.FILLED,
+                        new BigDecimal("0.50000000"));
+        TradeParticipant makerBuy2 =
+                new TradeParticipant(
+                        UUID.randomUUID(),
+                        UUID.randomUUID(),
+                        OrderSide.BUY,
+                        new BigDecimal("0.00010000"),
+                        "BTC",
+                        OrderStatus.FILLED,
+                        new BigDecimal("0.50000000"));
+        TradeParticipant takerSell =
+                new TradeParticipant(
+                        UUID.randomUUID(),
+                        UUID.randomUUID(),
+                        OrderSide.SELL,
+                        new BigDecimal("32.50000000"),
+                        "USDT",
+                        OrderStatus.PARTIALLY_FILLED,
+                        new BigDecimal("0.50000000"));
+
+        assertThat(makerBuy.isBuy()).isTrue();
+        assertThat(makerBuy.isSell()).isFalse();
+        assertThat(takerSell.isBuy()).isFalse();
+        assertThat(takerSell.isSell()).isTrue();
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () ->
+                                new TradeExecutedEvent(
+                                        UUID.randomUUID(),
+                                        Instant.now(),
+                                        "trace",
+                                        UUID.randomUUID(),
+                                        "BTC_USDT",
+                                        new BigDecimal("65000.00"),
+                                        new BigDecimal("0.50"),
+                                        1L,
+                                        makerBuy,
+                                        makerBuy2))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("opposing order sides");
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () ->
+                                new TradeExecutedEvent(
+                                        UUID.randomUUID(),
+                                        Instant.now(),
+                                        "trace",
+                                        UUID.randomUUID(),
+                                        "BTC_USDT",
+                                        new BigDecimal("65000.00"),
+                                        new BigDecimal("0.50"),
+                                        1L,
+                                        null,
+                                        takerSell))
+                .isInstanceOf(NullPointerException.class);
+    }
+
+    @Test
+    @DisplayName("OrderTriggeredEvent serializes zero-lookup payload and preserves status")
+    void shouldSerializeOrderTriggeredEvent() throws Exception {
+        UUID eventId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        Instant now = Instant.parse("2026-09-22T10:15:30.00Z");
+
+        OrderTriggeredEvent event =
+                new OrderTriggeredEvent(
+                        eventId,
+                        now,
+                        "trace-trig",
+                        orderId,
+                        userId,
+                        "BTC_USDT",
+                        OrderSide.BUY,
+                        new BigDecimal("1.50000000"),
+                        new BigDecimal("64000.00000000"),
+                        new BigDecimal("64500.00000000"));
+
+        assertThat(event.status()).isEqualTo(OrderStatus.NEW);
+        assertThat(event.side()).isEqualTo(OrderSide.BUY);
+        assertThat(event.quantity()).isEqualTo(new BigDecimal("1.50000000"));
+
+        String json = objectMapper.writeValueAsString(event);
+        JsonNode node = objectMapper.readTree(json);
+
+        assertThat(node.get("stopPrice").asText()).isEqualTo("64000.00000000");
+        assertThat(node.get("limitPrice").asText()).isEqualTo("64500.00000000");
+        assertThat(node.get("quantity").asText()).isEqualTo("1.50000000");
+        assertThat(node.get("side").asText()).isEqualTo("BUY");
+        assertThat(node.get("status").asText()).isEqualTo("NEW");
+
+        OrderTriggeredEvent deserialized = objectMapper.readValue(json, OrderTriggeredEvent.class);
+        assertThat(deserialized).isEqualTo(event);
+    }
+
+    @Test
     @DisplayName("OrderAcceptedEvent serializes and deserializes successfully")
     void shouldSerializeAndDeserializeOrderAcceptedEvent() throws Exception {
         UUID eventId = UUID.randomUUID();

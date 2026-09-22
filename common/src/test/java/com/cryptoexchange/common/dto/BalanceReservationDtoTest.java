@@ -1,0 +1,95 @@
+package com.cryptoexchange.common.dto;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import java.math.BigDecimal;
+import java.util.UUID;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+class BalanceReservationDtoTest {
+
+    private final ObjectMapper objectMapper =
+            new ObjectMapper().registerModule(new JavaTimeModule());
+
+    @Test
+    @DisplayName("ReserveBalanceRequest and Response serialize BigDecimal amounts as strings")
+    void shouldSerializeReserveBalanceDtos() throws Exception {
+        UUID userId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        UUID reservationId = UUID.randomUUID();
+
+        ReserveBalanceRequest request =
+                new ReserveBalanceRequest(userId, orderId, "USDT", new BigDecimal("1000.50000000"));
+
+        String reqJson = objectMapper.writeValueAsString(request);
+        JsonNode reqNode = objectMapper.readTree(reqJson);
+        assertThat(reqNode.get("amount").isTextual()).isTrue();
+        assertThat(reqNode.get("amount").asText()).isEqualTo("1000.50000000");
+
+        ReserveBalanceRequest deserializedReq =
+                objectMapper.readValue(reqJson, ReserveBalanceRequest.class);
+        assertThat(deserializedReq).isEqualTo(request);
+
+        ReserveBalanceResponse response =
+                new ReserveBalanceResponse(
+                        reservationId,
+                        userId,
+                        orderId,
+                        "USDT",
+                        new BigDecimal("1000.50000000"),
+                        new BigDecimal("8999.50000000"));
+
+        String respJson = objectMapper.writeValueAsString(response);
+        JsonNode respNode = objectMapper.readTree(respJson);
+        assertThat(respNode.get("reservedAmount").isTextual()).isTrue();
+        assertThat(respNode.get("reservedAmount").asText()).isEqualTo("1000.50000000");
+        assertThat(respNode.get("remainingAvailable").isTextual()).isTrue();
+        assertThat(respNode.get("remainingAvailable").asText()).isEqualTo("8999.50000000");
+
+        ReserveBalanceResponse deserializedResp =
+                objectMapper.readValue(respJson, ReserveBalanceResponse.class);
+        assertThat(deserializedResp).isEqualTo(response);
+    }
+
+    @Test
+    @DisplayName("ReleaseBalanceRequest and Response serialize BigDecimal amounts as strings")
+    void shouldSerializeReleaseBalanceDtos() throws Exception {
+        UUID userId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+
+        ReleaseBalanceRequest request =
+                new ReleaseBalanceRequest(userId, orderId, "BTC", new BigDecimal("0.75000000"));
+
+        String reqJson = objectMapper.writeValueAsString(request);
+        JsonNode reqNode = objectMapper.readTree(reqJson);
+        assertThat(reqNode.get("amount").isTextual()).isTrue();
+        assertThat(reqNode.get("amount").asText()).isEqualTo("0.75000000");
+
+        ReleaseBalanceRequest deserializedReq =
+                objectMapper.readValue(reqJson, ReleaseBalanceRequest.class);
+        assertThat(deserializedReq).isEqualTo(request);
+
+        ReleaseBalanceResponse response =
+                new ReleaseBalanceResponse(
+                        userId,
+                        orderId,
+                        "BTC",
+                        new BigDecimal("0.75000000"),
+                        new BigDecimal("2.25000000"));
+
+        String respJson = objectMapper.writeValueAsString(response);
+        JsonNode respNode = objectMapper.readTree(respJson);
+        assertThat(respNode.get("releasedAmount").isTextual()).isTrue();
+        assertThat(respNode.get("releasedAmount").asText()).isEqualTo("0.75000000");
+        assertThat(respNode.get("availableBalance").isTextual()).isTrue();
+        assertThat(respNode.get("availableBalance").asText()).isEqualTo("2.25000000");
+
+        ReleaseBalanceResponse deserializedResp =
+                objectMapper.readValue(respJson, ReleaseBalanceResponse.class);
+        assertThat(deserializedResp).isEqualTo(response);
+    }
+}

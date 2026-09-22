@@ -13,7 +13,9 @@ public enum OrderStatus {
     FILLED,
     CANCELLED,
     EXPIRED,
-    REJECTED;
+    REJECTED,
+    UNTRIGGERED,
+    TRIGGERED;
 
     /**
      * Checks if the order has reached a terminal (immutable) state.
@@ -25,11 +27,11 @@ public enum OrderStatus {
     }
 
     /**
-     * Checks if the order is active and resting on the order book.
+     * Checks if the order is active and resting on the order book or stop order heap.
      *
      * @return true if the order can participate in matching or be cancelled.
      */
     public boolean isActive() {
-        return this == NEW || this == PARTIALLY_FILLED;
+        return this == NEW || this == PARTIALLY_FILLED || this == UNTRIGGERED;
     }
 }

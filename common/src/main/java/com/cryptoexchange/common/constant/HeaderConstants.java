@@ -12,6 +12,9 @@ public final class HeaderConstants {
     /** Distributed tracing identifier header propagated across HTTP calls. */
     public static final String X_TRACE_ID = "X-Trace-Id";
 
+    /** Standard W3C distributed tracing context propagation header. */
+    public static final String TRACEPARENT = "traceparent";
+
     /** Standard HTTP Authorization header. */
     public static final String AUTHORIZATION = "Authorization";
 

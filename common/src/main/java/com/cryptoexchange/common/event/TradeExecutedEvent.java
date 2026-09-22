@@ -1,6 +1,5 @@
 package com.cryptoexchange.common.event;
 
-import com.cryptoexchange.common.enums.OrderSide;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -8,6 +7,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -42,12 +42,27 @@ public record TradeExecutedEvent(
         implements DomainEvent {
 
     /**
+     * Compact constructor validating participant invariants.
+     *
+     * @throws NullPointerException if maker or taker is null
+     * @throws IllegalArgumentException if maker and taker have identical order sides
+     */
+    public TradeExecutedEvent {
+        Objects.requireNonNull(maker, "maker participant must not be null");
+        Objects.requireNonNull(taker, "taker participant must not be null");
+        if (maker.side() == taker.side()) {
+            throw new IllegalArgumentException(
+                    "Maker and taker participants must have opposing order sides");
+        }
+    }
+
+    /**
      * Resolves the buyer participant in this trade.
      *
      * @return participant with side BUY
      */
     public TradeParticipant buyer() {
-        return maker.side() == OrderSide.BUY ? maker : taker;
+        return maker.isBuy() ? maker : taker;
     }
 
     /**
@@ -56,6 +71,6 @@ public record TradeExecutedEvent(
      * @return participant with side SELL
      */
     public TradeParticipant seller() {
-        return maker.side() == OrderSide.SELL ? maker : taker;
+        return maker.isSell() ? maker : taker;
     }
 }

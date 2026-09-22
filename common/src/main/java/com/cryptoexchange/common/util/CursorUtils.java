@@ -1,6 +1,7 @@
 package com.cryptoexchange.common.util;
 
 import java.nio.charset.StandardCharsets;
+import java.time.DateTimeException;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.Objects;
@@ -89,7 +90,7 @@ public final class CursorUtils {
             }
             Instant ts = Instant.ofEpochMilli(Long.parseLong(raw));
             return new DecodedCursor(ts, null);
-        } catch (Exception e) {
+        } catch (IllegalArgumentException | DateTimeException e) {
             throw new IllegalArgumentException("Invalid cursor format: " + cursor, e);
         }
     }

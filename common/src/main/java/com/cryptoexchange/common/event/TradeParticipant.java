@@ -3,6 +3,7 @@ package com.cryptoexchange.common.event;
 import com.cryptoexchange.common.enums.OrderSide;
 import com.cryptoexchange.common.enums.OrderStatus;
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.PositiveOrZero;
@@ -31,4 +32,25 @@ public record TradeParticipant(
         @NotBlank String feeAsset,
         @NotNull OrderStatus status,
         @NotNull @PositiveOrZero @JsonFormat(shape = JsonFormat.Shape.STRING)
-                BigDecimal cumulativeFilledQuantity) {}
+                BigDecimal cumulativeFilledQuantity) {
+
+    /**
+     * Checks if this participant was on the BUY side of the trade.
+     *
+     * @return true if side is BUY
+     */
+    @JsonIgnore
+    public boolean isBuy() {
+        return side == OrderSide.BUY;
+    }
+
+    /**
+     * Checks if this participant was on the SELL side of the trade.
+     *
+     * @return true if side is SELL
+     */
+    @JsonIgnore
+    public boolean isSell() {
+        return side == OrderSide.SELL;
+    }
+}

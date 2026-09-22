@@ -2,7 +2,6 @@ package com.cryptoexchange.common.enums;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonValue;
-import java.util.Objects;
 
 /**
  * Standardized candlestick timeframe intervals supported across REST, Kafka, and WebSocket streams.
@@ -40,7 +39,9 @@ public enum CandleInterval {
      */
     @JsonCreator
     public static CandleInterval fromCode(String code) {
-        Objects.requireNonNull(code, "interval code must not be null");
+        if (code == null) {
+            throw new IllegalArgumentException("Interval code must not be null");
+        }
         for (CandleInterval interval : values()) {
             if (interval.code.equalsIgnoreCase(code.trim())) {
                 return interval;
