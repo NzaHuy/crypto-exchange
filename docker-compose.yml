@@ -8,6 +8,7 @@ services:
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-crypto_admin}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-crypto_secret}
+      PGUSER: ${POSTGRES_USER:-crypto_admin}
       PGPASSWORD: ${POSTGRES_PASSWORD:-crypto_secret}
       POSTGRES_DB: postgres
       TS_TELEMETRY: "off"
@@ -20,9 +21,9 @@ services:
       test:
         - "CMD-SHELL"
         - >
-          pg_isready -U ${POSTGRES_USER:-crypto_admin} -d postgres &&
-          [ "$$(psql -U ${POSTGRES_USER:-crypto_admin} -d postgres -tAc "SELECT count(*) FROM pg_database WHERE datname IN ('auth_db', 'trading_db', 'wallet_db', 'marketdata_db')")" = "4" ] &&
-          [ "$$(psql -U ${POSTGRES_USER:-crypto_admin} -d marketdata_db -tAc "SELECT 1 FROM pg_extension WHERE extname = 'timescaledb'")" = "1" ]
+          pg_isready -d postgres &&
+          [ "$$(psql -d postgres -tAc "SELECT count(*) FROM pg_database WHERE datname IN ('auth_db', 'trading_db', 'wallet_db', 'marketdata_db')" 2>/dev/null)" = "4" ] &&
+          [ "$$(psql -d marketdata_db -tAc "SELECT 1 FROM pg_extension WHERE extname = 'timescaledb'" 2>/dev/null)" = "1" ]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -73,6 +74,7 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
       KAFKA_HEAP_OPTS: "-Xmx512M -Xms512M"
     volumes:
       - kafka_data:/var/lib/kafka/data
@@ -95,6 +97,7 @@ services:
         condition: service_healthy
     environment:
       KAFKA_BOOTSTRAP_SERVER: kafka:29092
+      KAFKA_HEAP_OPTS: "-Xmx128M -Xms128M"
       PARTITIONS: 6
       REPLICATION_FACTOR: 1
     volumes:
