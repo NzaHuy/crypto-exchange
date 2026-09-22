@@ -1,5 +1,6 @@
 package com.cryptoexchange.common.event;
 
+import com.cryptoexchange.common.enums.CandleInterval;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -31,7 +32,7 @@ public record CandleUpdateEvent(
         @NotNull Instant timestamp,
         String traceId,
         @NotBlank String symbol,
-        @NotBlank String interval,
+        @NotNull CandleInterval interval,
         @NotNull Instant openTime,
         @NotNull Instant closeTime,
         @NotNull @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal open,

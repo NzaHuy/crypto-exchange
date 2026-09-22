@@ -45,4 +45,21 @@ class DomainEnumTest {
         assertThat(ErrorCode.USER_ALREADY_EXISTS.getHttpStatus()).isEqualTo(409);
         assertThat(ErrorCode.RATE_LIMIT_EXCEEDED.getHttpStatus()).isEqualTo(429);
     }
+
+    @Test
+    @DisplayName("CandleInterval correctly parses from code and formats to JSON code")
+    void shouldVerifyCandleIntervalCodes() {
+        assertThat(CandleInterval.ONE_MINUTE.getCode()).isEqualTo("1m");
+        assertThat(CandleInterval.FIVE_MINUTES.getCode()).isEqualTo("5m");
+        assertThat(CandleInterval.FIFTEEN_MINUTES.getCode()).isEqualTo("15m");
+        assertThat(CandleInterval.ONE_HOUR.getCode()).isEqualTo("1h");
+        assertThat(CandleInterval.FOUR_HOURS.getCode()).isEqualTo("4h");
+        assertThat(CandleInterval.ONE_DAY.getCode()).isEqualTo("1d");
+
+        assertThat(CandleInterval.fromCode("1m")).isEqualTo(CandleInterval.ONE_MINUTE);
+        assertThat(CandleInterval.fromCode("1h")).isEqualTo(CandleInterval.ONE_HOUR);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> CandleInterval.fromCode("invalid"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
 }

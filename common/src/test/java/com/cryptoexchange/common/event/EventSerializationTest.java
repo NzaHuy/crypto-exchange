@@ -197,7 +197,7 @@ class EventSerializationTest {
                         Instant.now(),
                         "trace-candle",
                         "BTC_USDT",
-                        "1m",
+                        com.cryptoexchange.common.enums.CandleInterval.ONE_MINUTE,
                         Instant.parse("2026-09-22T10:00:00Z"),
                         Instant.parse("2026-09-22T10:01:00Z"),
                         new BigDecimal("64900.00000000"),
@@ -211,11 +211,14 @@ class EventSerializationTest {
         JsonNode candleNode = objectMapper.readTree(candleJson);
         assertThat(candleNode.get("close").isTextual()).isTrue();
         assertThat(candleNode.get("close").asText()).isEqualTo("65050.00000000");
+        assertThat(candleNode.get("interval").asText()).isEqualTo("1m");
         assertThat(candleNode.get("isClosed").asBoolean()).isTrue();
 
         CandleUpdateEvent deserializedCandle =
                 objectMapper.readValue(candleJson, CandleUpdateEvent.class);
         assertThat(deserializedCandle.isClosed()).isTrue();
+        assertThat(deserializedCandle.interval())
+                .isEqualTo(com.cryptoexchange.common.enums.CandleInterval.ONE_MINUTE);
     }
 
     @Test
