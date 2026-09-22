@@ -24,6 +24,7 @@ import java.util.UUID;
  * @param low lowest price of the interval
  * @param close closing (latest) price of the interval
  * @param volume trading volume during interval in base asset
+ * @param isClosed true if this OHLCV bar is finalized/closed; false if currently forming
  */
 public record CandleUpdateEvent(
         @NotNull UUID eventId,
@@ -37,5 +38,6 @@ public record CandleUpdateEvent(
         @NotNull @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal high,
         @NotNull @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal low,
         @NotNull @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal close,
-        @NotNull @PositiveOrZero @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal volume)
+        @NotNull @PositiveOrZero @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal volume,
+        boolean isClosed)
         implements DomainEvent {}

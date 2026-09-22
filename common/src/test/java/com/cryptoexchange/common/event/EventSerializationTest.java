@@ -73,6 +73,9 @@ class EventSerializationTest {
                         maker,
                         taker);
 
+        assertThat(event.buyer()).isEqualTo(taker);
+        assertThat(event.seller()).isEqualTo(maker);
+
         String json = objectMapper.writeValueAsString(event);
         JsonNode node = objectMapper.readTree(json);
 
@@ -87,6 +90,8 @@ class EventSerializationTest {
 
         TradeExecutedEvent deserialized = objectMapper.readValue(json, TradeExecutedEvent.class);
         assertThat(deserialized).isEqualTo(event);
+        assertThat(deserialized.buyer().side()).isEqualTo(OrderSide.BUY);
+        assertThat(deserialized.seller().side()).isEqualTo(OrderSide.SELL);
     }
 
     @Test
@@ -199,12 +204,18 @@ class EventSerializationTest {
                         new BigDecimal("65100.00000000"),
                         new BigDecimal("64850.00000000"),
                         new BigDecimal("65050.00000000"),
-                        new BigDecimal("12.50000000"));
+                        new BigDecimal("12.50000000"),
+                        true);
 
         String candleJson = objectMapper.writeValueAsString(candle);
         JsonNode candleNode = objectMapper.readTree(candleJson);
         assertThat(candleNode.get("close").isTextual()).isTrue();
         assertThat(candleNode.get("close").asText()).isEqualTo("65050.00000000");
+        assertThat(candleNode.get("isClosed").asBoolean()).isTrue();
+
+        CandleUpdateEvent deserializedCandle =
+                objectMapper.readValue(candleJson, CandleUpdateEvent.class);
+        assertThat(deserializedCandle.isClosed()).isTrue();
     }
 
     @Test

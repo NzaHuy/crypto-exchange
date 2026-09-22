@@ -18,6 +18,15 @@ public final class HeaderConstants {
     /** Standard prefix for Bearer tokens in Authorization header. */
     public static final String BEARER_PREFIX = "Bearer ";
 
+    /** Rate limit maximum requests quota header returned by API Gateway. */
+    public static final String X_RATE_LIMIT_LIMIT = "X-RateLimit-Limit";
+
+    /** Rate limit remaining requests quota header returned by API Gateway. */
+    public static final String X_RATE_LIMIT_REMAINING = "X-RateLimit-Remaining";
+
+    /** Rate limit reset epoch timestamp/seconds header returned by API Gateway. */
+    public static final String X_RATE_LIMIT_RESET = "X-RateLimit-Reset";
+
     private HeaderConstants() {
         // Prevent instantiation of constant utility class
     }

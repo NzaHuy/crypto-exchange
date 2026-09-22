@@ -7,7 +7,6 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -40,47 +39,4 @@ public record OrderRejectedEvent(
         @NotNull @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal quantity,
         @NotNull ErrorCode reasonCode,
         String reasonMessage)
-        implements DomainEvent {
-
-    /**
-     * Convenience constructor accepting string reasonCode.
-     *
-     * @param eventId event UUID
-     * @param timestamp event instant
-     * @param traceId trace correlation ID
-     * @param orderId order UUID
-     * @param userId user UUID
-     * @param symbol trading pair symbol
-     * @param side BUY or SELL
-     * @param price order price
-     * @param quantity order quantity
-     * @param reasonCode string representation of domain error code
-     * @param reasonMessage human-readable reason message
-     */
-    public OrderRejectedEvent(
-            UUID eventId,
-            Instant timestamp,
-            String traceId,
-            UUID orderId,
-            UUID userId,
-            String symbol,
-            OrderSide side,
-            BigDecimal price,
-            BigDecimal quantity,
-            String reasonCode,
-            String reasonMessage) {
-        this(
-                eventId,
-                timestamp,
-                traceId,
-                orderId,
-                userId,
-                symbol,
-                side,
-                price,
-                quantity,
-                ErrorCode.valueOf(
-                        Objects.requireNonNull(reasonCode, "reasonCode must not be null")),
-                reasonMessage);
-    }
-}
+        implements DomainEvent {}

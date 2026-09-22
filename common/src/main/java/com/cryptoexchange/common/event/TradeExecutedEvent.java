@@ -1,5 +1,6 @@
 package com.cryptoexchange.common.event;
 
+import com.cryptoexchange.common.enums.OrderSide;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -38,4 +39,23 @@ public record TradeExecutedEvent(
         long tradeSequence,
         @NotNull @Valid TradeParticipant maker,
         @NotNull @Valid TradeParticipant taker)
-        implements DomainEvent {}
+        implements DomainEvent {
+
+    /**
+     * Resolves the buyer participant in this trade.
+     *
+     * @return participant with side BUY
+     */
+    public TradeParticipant buyer() {
+        return maker.side() == OrderSide.BUY ? maker : taker;
+    }
+
+    /**
+     * Resolves the seller participant in this trade.
+     *
+     * @return participant with side SELL
+     */
+    public TradeParticipant seller() {
+        return maker.side() == OrderSide.SELL ? maker : taker;
+    }
+}
