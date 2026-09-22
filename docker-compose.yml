@@ -8,6 +8,7 @@ services:
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-crypto_admin}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-crypto_secret}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-crypto_secret}
       POSTGRES_DB: postgres
       TS_TELEMETRY: "off"
     ports:
@@ -19,9 +20,9 @@ services:
       test:
         - "CMD-SHELL"
         - >
-          pg_isready -U ${POSTGRES_USER:-crypto_admin} &&
-          [ "$$(PGPASSWORD="${POSTGRES_PASSWORD:-crypto_secret}" psql -U ${POSTGRES_USER:-crypto_admin} -d postgres -tAc "SELECT count(*) FROM pg_database WHERE datname IN ('auth_db', 'trading_db', 'wallet_db', 'marketdata_db')")" = "4" ] &&
-          [ "$$(PGPASSWORD="${POSTGRES_PASSWORD:-crypto_secret}" psql -U ${POSTGRES_USER:-crypto_admin} -d marketdata_db -tAc "SELECT 1 FROM pg_extension WHERE extname = 'timescaledb'")" = "1" ]
+          pg_isready -U ${POSTGRES_USER:-crypto_admin} -d postgres &&
+          [ "$$(psql -U ${POSTGRES_USER:-crypto_admin} -d postgres -tAc "SELECT count(*) FROM pg_database WHERE datname IN ('auth_db', 'trading_db', 'wallet_db', 'marketdata_db')")" = "4" ] &&
+          [ "$$(psql -U ${POSTGRES_USER:-crypto_admin} -d marketdata_db -tAc "SELECT 1 FROM pg_extension WHERE extname = 'timescaledb'")" = "1" ]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -92,6 +93,9 @@ services:
     depends_on:
       kafka:
         condition: service_healthy
+    environment:
+      PARTITIONS: 6
+      REPLICATION_FACTOR: 1
     entrypoint: ["/bin/bash", "-c"]
     command:
       - >
@@ -107,15 +111,15 @@ services:
           sleep 2;
         done;
         echo "==> Creating domain and DLT topics...";
-        DOMAIN_TOPICS=(
-          "trading.order-commands"
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic trading.order-commands --partitions "$${PARTITIONS:-6}" --replication-factor "$${REPLICATION_FACTOR:-1}";
+        EDA_TOPICS=(
           "trading.order-events"
           "trading.trades"
           "marketdata.ticks"
         );
-        for topic in "$${DOMAIN_TOPICS[@]}"; do
+        for topic in "$${EDA_TOPICS[@]}"; do
           for t in "$$topic" "$$topic.DLT"; do
-            /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic "$$t" --partitions 6 --replication-factor 1;
+            /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic "$$t" --partitions "$${PARTITIONS:-6}" --replication-factor "$${REPLICATION_FACTOR:-1}";
           done;
         done;
         echo '==> Kafka domain and DLT topics initialized successfully.'
