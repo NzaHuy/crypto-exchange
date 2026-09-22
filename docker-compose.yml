@@ -20,8 +20,8 @@ services:
         - "CMD-SHELL"
         - >
           pg_isready -U ${POSTGRES_USER:-crypto_admin} &&
-          [ "$$(psql -U ${POSTGRES_USER:-crypto_admin} -d postgres -tAc "SELECT count(*) FROM pg_database WHERE datname IN ('auth_db', 'trading_db', 'wallet_db', 'marketdata_db')")" = "4" ] &&
-          [ "$$(psql -U ${POSTGRES_USER:-crypto_admin} -d marketdata_db -tAc "SELECT 1 FROM pg_extension WHERE extname = 'timescaledb'")" = "1" ]
+          [ "$$(PGPASSWORD="${POSTGRES_PASSWORD:-crypto_secret}" psql -U ${POSTGRES_USER:-crypto_admin} -d postgres -tAc "SELECT count(*) FROM pg_database WHERE datname IN ('auth_db', 'trading_db', 'wallet_db', 'marketdata_db')")" = "4" ] &&
+          [ "$$(PGPASSWORD="${POSTGRES_PASSWORD:-crypto_secret}" psql -U ${POSTGRES_USER:-crypto_admin} -d marketdata_db -tAc "SELECT 1 FROM pg_extension WHERE extname = 'timescaledb'")" = "1" ]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -96,24 +96,29 @@ services:
     command:
       - >
         echo "==> Verifying Kafka broker readiness...";
+        attempts=0;
+        max_attempts=30;
         until /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --list > /dev/null 2>&1; do
+          attempts=$$((attempts + 1));
+          if [ "$$attempts" -ge "$$max_attempts" ]; then
+            echo "ERROR: Kafka broker did not become ready within $$((max_attempts * 2)) seconds" >&2;
+            exit 1;
+          fi;
           sleep 2;
         done;
-        echo "==> Creating domain and DLQ topics...";
-        TOPICS=(
+        echo "==> Creating domain and DLT topics...";
+        DOMAIN_TOPICS=(
           "trading.order-commands"
           "trading.order-events"
           "trading.trades"
           "marketdata.ticks"
-          "trading.order-commands.DLQ"
-          "trading.order-events.DLQ"
-          "trading.trades.DLQ"
-          "marketdata.ticks.DLQ"
         );
-        for topic in "$${TOPICS[@]}"; do
-          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic "$$topic" --partitions 6 --replication-factor 1;
+        for topic in "$${DOMAIN_TOPICS[@]}"; do
+          for t in "$$topic" "$$topic.DLT"; do
+            /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic "$$t" --partitions 6 --replication-factor 1;
+          done;
         done;
-        echo '==> Kafka domain and DLQ topics initialized successfully.'
+        echo '==> Kafka domain and DLT topics initialized successfully.'
     mem_limit: 256m
     networks:
       - crypto-network
