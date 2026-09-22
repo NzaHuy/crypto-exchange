@@ -16,4 +16,12 @@ public class ResourceNotFoundException extends BusinessException {
     public ResourceNotFoundException(String resourceName, Object id) {
         super(ErrorCode.RESOURCE_NOT_FOUND, "%s not found with id: %s".formatted(resourceName, id));
     }
+
+    public ResourceNotFoundException(ErrorCode errorCode, String message) {
+        super(errorCode, message);
+    }
+
+    public ResourceNotFoundException(ErrorCode errorCode, String resourceName, Object id) {
+        super(errorCode, "%s not found with id: %s".formatted(resourceName, id));
+    }
 }

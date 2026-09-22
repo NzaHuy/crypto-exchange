@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonFormat;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.PositiveOrZero;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
@@ -33,6 +34,7 @@ public record TickerUpdateEvent(
         @NotNull @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal priceChangePercent,
         @NotNull @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal highPrice,
         @NotNull @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal lowPrice,
-        @NotNull @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal volume,
-        @NotNull @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal quoteVolume)
+        @NotNull @PositiveOrZero @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal volume,
+        @NotNull @PositiveOrZero @JsonFormat(shape = JsonFormat.Shape.STRING)
+                BigDecimal quoteVolume)
         implements DomainEvent {}

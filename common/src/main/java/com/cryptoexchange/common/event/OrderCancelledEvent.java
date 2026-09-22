@@ -22,7 +22,7 @@ import java.util.UUID;
  * @param symbol trading pair symbol
  * @param side BUY or SELL
  * @param price order price
- * @param unfilledQuantity remaining unfilled quantity to be released in wallet
+ * @param remainingQuantity remaining unfilled quantity to be released in wallet
  * @param reason human-readable reason for cancellation
  */
 public record OrderCancelledEvent(
@@ -34,6 +34,6 @@ public record OrderCancelledEvent(
         @NotBlank String symbol,
         @NotNull OrderSide side,
         @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal price,
-        @NotNull @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal unfilledQuantity,
+        @NotNull @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal remainingQuantity,
         String reason)
         implements DomainEvent {}

@@ -121,9 +121,11 @@ class EventSerializationTest {
         assertThat(node.get("side").asText()).isEqualTo("BUY");
         assertThat(node.get("type").asText()).isEqualTo("LIMIT");
         assertThat(node.get("timeInForce").asText()).isEqualTo("GTC");
+        assertThat(node.get("status").asText()).isEqualTo("NEW");
 
         OrderAcceptedEvent deserialized = objectMapper.readValue(json, OrderAcceptedEvent.class);
         assertThat(deserialized).isEqualTo(event);
+        assertThat(deserialized.status()).isEqualTo(OrderStatus.NEW);
     }
 
     @Test
@@ -150,10 +152,14 @@ class EventSerializationTest {
         assertThat(event.side()).isEqualTo(OrderSide.BUY);
         assertThat(event.price()).isEqualTo(new BigDecimal("70000.00000000"));
         assertThat(event.quantity()).isEqualTo(new BigDecimal("1.50000000"));
-        assertThat(event.reasonCode()).isEqualTo("CIRCUIT_BREAKER_TRIGGERED");
+        assertThat(event.reasonCode())
+                .isEqualTo(com.cryptoexchange.common.enums.ErrorCode.CIRCUIT_BREAKER_TRIGGERED);
         assertThat(event.reasonMessage()).isEqualTo("Price deviated by 12%");
 
         String json = objectMapper.writeValueAsString(event);
+        JsonNode node = objectMapper.readTree(json);
+        assertThat(node.get("reasonCode").asText()).isEqualTo("CIRCUIT_BREAKER_TRIGGERED");
+
         OrderRejectedEvent deserialized = objectMapper.readValue(json, OrderRejectedEvent.class);
         assertThat(deserialized).isEqualTo(event);
     }
@@ -234,5 +240,58 @@ class EventSerializationTest {
         assertThat(event.eventId()).isNotNull();
         assertThat(event.timestamp()).isNotNull();
         assertThat(event.traceId()).isEqualTo("trace-1");
+    }
+
+    @Test
+    @DisplayName("OrderCancelledEvent and OrderExpiredEvent serialize remainingQuantity as string")
+    void shouldSerializeOrderTerminationEventsWithRemainingQuantity() throws Exception {
+        UUID eventId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        Instant now = Instant.parse("2026-09-22T10:15:30.00Z");
+
+        OrderCancelledEvent cancelled =
+                new OrderCancelledEvent(
+                        eventId,
+                        now,
+                        "trace-cancel",
+                        orderId,
+                        userId,
+                        "BTC_USDT",
+                        OrderSide.SELL,
+                        new BigDecimal("65000.00000000"),
+                        new BigDecimal("0.75000000"),
+                        "User requested");
+
+        String cancelledJson = objectMapper.writeValueAsString(cancelled);
+        JsonNode cancelledNode = objectMapper.readTree(cancelledJson);
+        assertThat(cancelledNode.get("remainingQuantity").isTextual()).isTrue();
+        assertThat(cancelledNode.get("remainingQuantity").asText()).isEqualTo("0.75000000");
+
+        OrderCancelledEvent deserializedCancelled =
+                objectMapper.readValue(cancelledJson, OrderCancelledEvent.class);
+        assertThat(deserializedCancelled.remainingQuantity())
+                .isEqualTo(new BigDecimal("0.75000000"));
+
+        OrderExpiredEvent expired =
+                new OrderExpiredEvent(
+                        eventId,
+                        now,
+                        "trace-expire",
+                        orderId,
+                        userId,
+                        "BTC_USDT",
+                        OrderSide.BUY,
+                        new BigDecimal("64000.00000000"),
+                        new BigDecimal("1.25000000"));
+
+        String expiredJson = objectMapper.writeValueAsString(expired);
+        JsonNode expiredNode = objectMapper.readTree(expiredJson);
+        assertThat(expiredNode.get("remainingQuantity").isTextual()).isTrue();
+        assertThat(expiredNode.get("remainingQuantity").asText()).isEqualTo("1.25000000");
+
+        OrderExpiredEvent deserializedExpired =
+                objectMapper.readValue(expiredJson, OrderExpiredEvent.class);
+        assertThat(deserializedExpired.remainingQuantity()).isEqualTo(new BigDecimal("1.25000000"));
     }
 }

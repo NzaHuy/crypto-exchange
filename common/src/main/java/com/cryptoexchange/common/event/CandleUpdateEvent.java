@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonFormat;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.PositiveOrZero;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
@@ -36,5 +37,5 @@ public record CandleUpdateEvent(
         @NotNull @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal high,
         @NotNull @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal low,
         @NotNull @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal close,
-        @NotNull @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal volume)
+        @NotNull @PositiveOrZero @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal volume)
         implements DomainEvent {}

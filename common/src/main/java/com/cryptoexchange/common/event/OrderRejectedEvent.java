@@ -38,12 +38,12 @@ public record OrderRejectedEvent(
         @NotNull OrderSide side,
         @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal price,
         @NotNull @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal quantity,
-        @NotBlank String reasonCode,
+        @NotNull ErrorCode reasonCode,
         String reasonMessage)
         implements DomainEvent {
 
     /**
-     * Type-safe convenience constructor accepting an {@link ErrorCode} enum.
+     * Convenience constructor accepting string reasonCode.
      *
      * @param eventId event UUID
      * @param timestamp event instant
@@ -54,7 +54,7 @@ public record OrderRejectedEvent(
      * @param side BUY or SELL
      * @param price order price
      * @param quantity order quantity
-     * @param errorCode domain error code
+     * @param reasonCode string representation of domain error code
      * @param reasonMessage human-readable reason message
      */
     public OrderRejectedEvent(
@@ -67,7 +67,7 @@ public record OrderRejectedEvent(
             OrderSide side,
             BigDecimal price,
             BigDecimal quantity,
-            ErrorCode errorCode,
+            String reasonCode,
             String reasonMessage) {
         this(
                 eventId,
@@ -79,7 +79,8 @@ public record OrderRejectedEvent(
                 side,
                 price,
                 quantity,
-                Objects.requireNonNull(errorCode, "errorCode must not be null").name(),
+                ErrorCode.valueOf(
+                        Objects.requireNonNull(reasonCode, "reasonCode must not be null")),
                 reasonMessage);
     }
 }

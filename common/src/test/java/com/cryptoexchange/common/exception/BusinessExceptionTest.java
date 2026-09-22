@@ -29,6 +29,23 @@ class BusinessExceptionTest {
     }
 
     @Test
+    @DisplayName("ResourceNotFoundException supports granular ErrorCode")
+    void shouldSupportGranularErrorCode() {
+        ResourceNotFoundException ex1 =
+                new ResourceNotFoundException(ErrorCode.ORDER_NOT_FOUND, "Order", "ord-456");
+        assertThat(ex1.getErrorCode()).isEqualTo(ErrorCode.ORDER_NOT_FOUND);
+        assertThat(ex1.getHttpStatus()).isEqualTo(404);
+        assertThat(ex1.getMessage()).contains("Order not found with id: ord-456");
+
+        ResourceNotFoundException ex2 =
+                new ResourceNotFoundException(
+                        ErrorCode.WALLET_NOT_FOUND, "Wallet missing for user");
+        assertThat(ex2.getErrorCode()).isEqualTo(ErrorCode.WALLET_NOT_FOUND);
+        assertThat(ex2.getHttpStatus()).isEqualTo(404);
+        assertThat(ex2.getMessage()).isEqualTo("Wallet missing for user");
+    }
+
+    @Test
     @DisplayName("InsufficientBalanceException formats asset, required, and available amounts")
     void shouldFormatInsufficientBalanceMessage() {
         InsufficientBalanceException ex =

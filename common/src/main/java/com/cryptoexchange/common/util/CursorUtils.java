@@ -87,10 +87,7 @@ public final class CursorUtils {
                 UUID id = UUID.fromString(parts[1]);
                 return new DecodedCursor(ts, id);
             }
-            Instant ts =
-                    raw.contains("T")
-                            ? Instant.parse(raw)
-                            : Instant.ofEpochMilli(Long.parseLong(raw));
+            Instant ts = Instant.ofEpochMilli(Long.parseLong(raw));
             return new DecodedCursor(ts, null);
         } catch (Exception e) {
             throw new IllegalArgumentException("Invalid cursor format: " + cursor, e);

@@ -22,18 +22,19 @@ class CursorUtilsTest {
     }
 
     @Test
-    @DisplayName("decodeTimestamp should decode legacy ISO-8601 string cursor successfully")
-    void shouldDecodeLegacyIsoStringCursor() {
-        Instant original = Instant.parse("2026-09-22T10:15:30.123Z");
-        String legacyCursor =
+    @DisplayName(
+            "decodeTimestamp should throw IllegalArgumentException for non-numeric timestamp cursor")
+    void shouldThrowForNonNumericTimestampCursor() {
+        String nonNumericCursor =
                 java.util.Base64.getUrlEncoder()
                         .withoutPadding()
                         .encodeToString(
-                                original.toString()
+                                "2026-09-22T10:15:30.123Z"
                                         .getBytes(java.nio.charset.StandardCharsets.UTF_8));
 
-        Instant decoded = CursorUtils.decodeTimestamp(legacyCursor);
-        assertThat(decoded).isEqualTo(original);
+        assertThatThrownBy(() -> CursorUtils.decodeTimestamp(nonNumericCursor))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Invalid cursor format");
     }
 
     @Test

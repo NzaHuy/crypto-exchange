@@ -1,6 +1,7 @@
 package com.cryptoexchange.common.event;
 
 import com.cryptoexchange.common.enums.OrderSide;
+import com.cryptoexchange.common.enums.OrderStatus;
 import com.cryptoexchange.common.enums.OrderType;
 import com.cryptoexchange.common.enums.TimeInForce;
 import com.fasterxml.jackson.annotation.JsonFormat;
@@ -27,6 +28,7 @@ import java.util.UUID;
  * @param quantity total order quantity
  * @param timeInForce GTC, IOC, or FOK
  * @param stopPrice activation trigger price for STOP_LIMIT orders; null otherwise
+ * @param status order lifecycle status (typically NEW)
  */
 public record OrderAcceptedEvent(
         @NotNull UUID eventId,
@@ -41,5 +43,39 @@ public record OrderAcceptedEvent(
         @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal price,
         @NotNull @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal quantity,
         @NotNull TimeInForce timeInForce,
-        @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal stopPrice)
-        implements DomainEvent {}
+        @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal stopPrice,
+        @NotNull OrderStatus status)
+        implements DomainEvent {
+
+    /** Convenience constructor defaulting {@code status} to {@link OrderStatus#NEW}. */
+    public OrderAcceptedEvent(
+            UUID eventId,
+            Instant timestamp,
+            String traceId,
+            UUID orderId,
+            UUID userId,
+            String clientOrderId,
+            String symbol,
+            OrderSide side,
+            OrderType type,
+            BigDecimal price,
+            BigDecimal quantity,
+            TimeInForce timeInForce,
+            BigDecimal stopPrice) {
+        this(
+                eventId,
+                timestamp,
+                traceId,
+                orderId,
+                userId,
+                clientOrderId,
+                symbol,
+                side,
+                type,
+                price,
+                quantity,
+                timeInForce,
+                stopPrice,
+                OrderStatus.NEW);
+    }
+}
