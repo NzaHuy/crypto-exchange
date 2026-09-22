@@ -53,6 +53,19 @@ class ApiResponseTest {
     }
 
     @Test
+    @DisplayName(
+            "PaginationMeta serializes nextCursor as null on terminal page without dropping key")
+    void shouldSerializeNextCursorAsNullOnTerminalPage() throws Exception {
+        PaginationMeta meta = new PaginationMeta(null, false);
+        String json = objectMapper.writeValueAsString(meta);
+        JsonNode node = objectMapper.readTree(json);
+
+        assertThat(node.has("nextCursor")).isTrue();
+        assertThat(node.get("nextCursor").isNull()).isTrue();
+        assertThat(node.get("hasMore").asBoolean()).isFalse();
+    }
+
+    @Test
     @DisplayName("ApiErrorResponse complies with RFC 7807 problem details specification")
     void shouldSerializeApiErrorResponseProperly() throws Exception {
         List<ValidationError> errors =

@@ -9,12 +9,15 @@ import java.util.UUID;
  * <p>Enables Java 21 compile-time exhaustiveness checking in pattern matching switches.
  */
 public sealed interface DomainEvent
-        permits OrderAcceptedEvent,
+        permits OrderPlacedEvent,
+                OrderAcceptedEvent,
                 OrderCancelledEvent,
                 OrderRejectedEvent,
                 OrderExpiredEvent,
                 OrderTriggeredEvent,
-                TradeExecutedEvent {
+                TradeExecutedEvent,
+                TickerUpdateEvent,
+                CandleUpdateEvent {
 
     /**
      * Unique identifier for this event, used for consumer deduplication (idempotency).

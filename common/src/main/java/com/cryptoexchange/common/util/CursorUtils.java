@@ -37,7 +37,8 @@ public final class CursorUtils {
      */
     public static String encode(Instant timestamp) {
         Objects.requireNonNull(timestamp, "timestamp must not be null");
-        return ENCODER.encodeToString(timestamp.toString().getBytes(StandardCharsets.UTF_8));
+        return ENCODER.encodeToString(
+                String.valueOf(timestamp.toEpochMilli()).getBytes(StandardCharsets.UTF_8));
     }
 
     /**

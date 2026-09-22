@@ -11,13 +11,28 @@ import org.junit.jupiter.api.Test;
 class CursorUtilsTest {
 
     @Test
-    @DisplayName("encode and decodeTimestamp should roundtrip successfully for ISO string")
+    @DisplayName("encode and decodeTimestamp should roundtrip successfully for epoch millis")
     void shouldRoundtripTimestamp() {
         Instant original = Instant.parse("2026-09-22T10:15:30.123Z");
         String cursor = CursorUtils.encode(original);
 
         assertThat(cursor).isNotBlank();
         Instant decoded = CursorUtils.decodeTimestamp(cursor);
+        assertThat(decoded).isEqualTo(original);
+    }
+
+    @Test
+    @DisplayName("decodeTimestamp should decode legacy ISO-8601 string cursor successfully")
+    void shouldDecodeLegacyIsoStringCursor() {
+        Instant original = Instant.parse("2026-09-22T10:15:30.123Z");
+        String legacyCursor =
+                java.util.Base64.getUrlEncoder()
+                        .withoutPadding()
+                        .encodeToString(
+                                original.toString()
+                                        .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+        Instant decoded = CursorUtils.decodeTimestamp(legacyCursor);
         assertThat(decoded).isEqualTo(original);
     }
 

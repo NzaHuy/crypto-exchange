@@ -141,15 +141,64 @@ class EventSerializationTest {
                         orderId,
                         userId,
                         "BTC_USDT",
+                        OrderSide.BUY,
+                        new BigDecimal("70000.00000000"),
+                        new BigDecimal("1.50000000"),
                         com.cryptoexchange.common.enums.ErrorCode.CIRCUIT_BREAKER_TRIGGERED,
                         "Price deviated by 12%");
 
+        assertThat(event.side()).isEqualTo(OrderSide.BUY);
+        assertThat(event.price()).isEqualTo(new BigDecimal("70000.00000000"));
+        assertThat(event.quantity()).isEqualTo(new BigDecimal("1.50000000"));
         assertThat(event.reasonCode()).isEqualTo("CIRCUIT_BREAKER_TRIGGERED");
         assertThat(event.reasonMessage()).isEqualTo("Price deviated by 12%");
 
         String json = objectMapper.writeValueAsString(event);
         OrderRejectedEvent deserialized = objectMapper.readValue(json, OrderRejectedEvent.class);
         assertThat(deserialized).isEqualTo(event);
+    }
+
+    @Test
+    @DisplayName("TickerUpdateEvent and CandleUpdateEvent serialize prices as strings")
+    void shouldSerializeMarketDataEvents() throws Exception {
+        TickerUpdateEvent ticker =
+                new TickerUpdateEvent(
+                        UUID.randomUUID(),
+                        Instant.now(),
+                        "trace-tick",
+                        "BTC_USDT",
+                        new BigDecimal("65000.50000000"),
+                        new BigDecimal("1200.50000000"),
+                        new BigDecimal("1.88"),
+                        new BigDecimal("66000.00000000"),
+                        new BigDecimal("63500.00000000"),
+                        new BigDecimal("1540.25000000"),
+                        new BigDecimal("100116250.00"));
+
+        String tickerJson = objectMapper.writeValueAsString(ticker);
+        JsonNode tickerNode = objectMapper.readTree(tickerJson);
+        assertThat(tickerNode.get("lastPrice").isTextual()).isTrue();
+        assertThat(tickerNode.get("lastPrice").asText()).isEqualTo("65000.50000000");
+
+        CandleUpdateEvent candle =
+                new CandleUpdateEvent(
+                        UUID.randomUUID(),
+                        Instant.now(),
+                        "trace-candle",
+                        "BTC_USDT",
+                        "1m",
+                        Instant.parse("2026-09-22T10:00:00Z"),
+                        Instant.parse("2026-09-22T10:01:00Z"),
+                        new BigDecimal("64900.00000000"),
+                        new BigDecimal("65100.00000000"),
+                        new BigDecimal("64850.00000000"),
+                        new BigDecimal("65050.00000000"),
+                        new BigDecimal("12.50000000"));
+
+        String candleJson = objectMapper.writeValueAsString(candle);
+        JsonNode candleNode = objectMapper.readTree(candleJson);
+        assertThat(candleNode.get("close").isTextual()).isTrue();
+        assertThat(candleNode.get("close").asText()).isEqualTo("65050.00000000");
     }
 
     @Test
@@ -170,12 +219,15 @@ class EventSerializationTest {
 
         String eventType =
                 switch (event) {
+                    case OrderPlacedEvent ignored -> "ORDER_PLACED";
                     case OrderAcceptedEvent ignored -> "ORDER_ACCEPTED";
                     case OrderCancelledEvent ignored -> "ORDER_CANCELLED";
                     case OrderRejectedEvent ignored -> "ORDER_REJECTED";
                     case OrderExpiredEvent ignored -> "ORDER_EXPIRED";
                     case OrderTriggeredEvent ignored -> "ORDER_TRIGGERED";
                     case TradeExecutedEvent ignored -> "TRADE_EXECUTED";
+                    case TickerUpdateEvent ignored -> "TICKER_UPDATE";
+                    case CandleUpdateEvent ignored -> "CANDLE_UPDATE";
                 };
 
         assertThat(eventType).isEqualTo("ORDER_CANCELLED");
