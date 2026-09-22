@@ -1,0 +1,146 @@
+name: crypto-exchange
+
+services:
+  postgres:
+    image: timescale/timescaledb:2.16.1-pg16
+    container_name: crypto-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-crypto_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-crypto_secret}
+      PGUSER: ${POSTGRES_USER:-crypto_admin}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-crypto_secret}
+      POSTGRES_DB: postgres
+      TS_TELEMETRY: "off"
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./config/docker/postgres/init-databases.sh:/docker-entrypoint-initdb.d/01-init-databases.sh:ro
+    healthcheck:
+      test:
+        - "CMD-SHELL"
+        - >
+          pg_isready -d postgres &&
+          [ "$$(psql -d postgres -tAc "SELECT count(*) FROM pg_database WHERE datname IN ('auth_db', 'trading_db', 'wallet_db', 'marketdata_db')")" = "4" ] &&
+          [ "$$(psql -d marketdata_db -tAc "SELECT 1 FROM pg_extension WHERE extname = 'timescaledb'")" = "1" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    mem_limit: 1024m
+    networks:
+      - crypto-network
+
+  redis:
+    image: redis:7.2-alpine
+    container_name: crypto-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    mem_limit: 256m
+    networks:
+      - crypto-network
+
+  kafka:
+    image: apache/kafka:3.8.0
+    container_name: crypto-kafka
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${KAFKA_EXTERNAL_PORT:-9092}:9092"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: INTERNAL://0.0.0.0:29092,EXTERNAL://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:29092,EXTERNAL://127.0.0.1:${KAFKA_EXTERNAL_PORT:-9092}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      CLUSTER_ID: ${KAFKA_CLUSTER_ID:-4L622nShTUiAnsYPtLgZwQ}
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_NUM_PARTITIONS: 6
+      KAFKA_DEFAULT_REPLICATION_FACTOR: 1
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: "-Xmx512M -Xms512M"
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "KAFKA_HEAP_OPTS='-Xms32m -Xmx64m' /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server kafka:29092 || exit 1"]
+      interval: 15s
+      timeout: 8s
+      retries: 5
+      start_period: 25s
+    mem_limit: 1024m
+    networks:
+      - crypto-network
+
+  kafka-init:
+    image: apache/kafka:3.8.0
+    container_name: crypto-kafka-init
+    restart: on-failure:3
+    depends_on:
+      kafka:
+        condition: service_healthy
+    environment:
+      KAFKA_BOOTSTRAP_SERVER: kafka:29092
+      KAFKA_HEAP_OPTS: "-Xmx128M -Xms128M"
+      PARTITIONS: 6
+      REPLICATION_FACTOR: 1
+    volumes:
+      - ./config/docker/kafka/init-topics.sh:/init-topics.sh:ro
+    entrypoint: ["/bin/bash", "/init-topics.sh"]
+    mem_limit: 256m
+    networks:
+      - crypto-network
+
+  kafka-ui:
+    image: provectuslabs/kafka-ui:v0.7.2
+    container_name: crypto-kafka-ui
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${KAFKA_UI_PORT:-8085}:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local-kraft
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
+      DYNAMIC_CONFIG_ENABLED: "false"
+    depends_on:
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:8080/actuator/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    profiles:
+      - tools
+    mem_limit: 512m
+    networks:
+      - crypto-network
+
+networks:
+  crypto-network:
+    name: crypto-network
+    driver: bridge
+
+volumes:
+  postgres_data:
+    name: crypto_postgres_data
+  redis_data:
+    name: crypto_redis_data
+  kafka_data:
+    name: crypto_kafka_data
