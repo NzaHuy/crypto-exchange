@@ -1,0 +1,34 @@
+package com.cryptoexchange.common.event;
+
+import com.cryptoexchange.common.enums.OrderSide;
+import com.cryptoexchange.common.enums.OrderStatus;
+import com.fasterxml.jackson.annotation.JsonFormat;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.PositiveOrZero;
+import java.math.BigDecimal;
+import java.util.UUID;
+
+/**
+ * Execution snapshot of one side (maker or taker) in a matched trade.
+ *
+ * <p>Carries all state necessary for Wallet settlement and Trading DB synchronization without
+ * secondary database lookups.
+ *
+ * @param orderId ID of the participating order
+ * @param userId ID of the order owner
+ * @param side BUY or SELL
+ * @param fee transaction fee assessed on this participant
+ * @param feeAsset asset currency in which fee is charged
+ * @param status updated order lifecycle status (typically PARTIALLY_FILLED or FILLED)
+ * @param cumulativeFilledQuantity total volume of the order filled to date including this match
+ */
+public record TradeParticipant(
+        @NotNull UUID orderId,
+        @NotNull UUID userId,
+        @NotNull OrderSide side,
+        @NotNull @PositiveOrZero @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal fee,
+        @NotBlank String feeAsset,
+        @NotNull OrderStatus status,
+        @NotNull @PositiveOrZero @JsonFormat(shape = JsonFormat.Shape.STRING)
+                BigDecimal cumulativeFilledQuantity) {}

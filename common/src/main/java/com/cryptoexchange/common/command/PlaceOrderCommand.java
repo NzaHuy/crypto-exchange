@@ -1,0 +1,44 @@
+package com.cryptoexchange.common.command;
+
+import com.cryptoexchange.common.enums.OrderSide;
+import com.cryptoexchange.common.enums.OrderType;
+import com.cryptoexchange.common.enums.TimeInForce;
+import com.fasterxml.jackson.annotation.JsonFormat;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.UUID;
+
+/**
+ * Command to place a new order on the matching engine.
+ *
+ * @param commandId unique identifier of this command for deduplication
+ * @param timestamp creation timestamp of the command
+ * @param traceId distributed tracing identifier
+ * @param orderId unique ID assigned to the new order
+ * @param userId ID of the user placing the order
+ * @param clientOrderId optional client-assigned idempotent tracking ID
+ * @param symbol trading pair symbol (e.g. BTC_USDT)
+ * @param side BUY or SELL
+ * @param type LIMIT, MARKET, or STOP_LIMIT
+ * @param price limit price; null for pure MARKET orders
+ * @param quantity total order quantity
+ * @param timeInForce GTC, IOC, or FOK
+ * @param stopPrice activation trigger price for STOP_LIMIT orders; null otherwise
+ */
+public record PlaceOrderCommand(
+        @NotNull UUID commandId,
+        @NotNull Instant timestamp,
+        String traceId,
+        @NotNull UUID orderId,
+        @NotNull UUID userId,
+        String clientOrderId,
+        @NotBlank String symbol,
+        @NotNull OrderSide side,
+        @NotNull OrderType type,
+        @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal price,
+        @NotNull @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal quantity,
+        @NotNull TimeInForce timeInForce,
+        @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal stopPrice) {}

@@ -1,0 +1,157 @@
+package com.cryptoexchange.common.event;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.cryptoexchange.common.enums.OrderSide;
+import com.cryptoexchange.common.enums.OrderStatus;
+import com.cryptoexchange.common.enums.OrderType;
+import com.cryptoexchange.common.enums.TimeInForce;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+class EventSerializationTest {
+
+    private ObjectMapper objectMapper;
+
+    @BeforeEach
+    void setUp() {
+        objectMapper = new ObjectMapper();
+        objectMapper.registerModule(new JavaTimeModule());
+        objectMapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+    }
+
+    @Test
+    @DisplayName(
+            "TradeExecutedEvent serializes prices and quantities as strings without floating point loss")
+    void shouldSerializeTradeExecutedEventWithPricesAndQuantitiesAsStrings() throws Exception {
+        UUID eventId = UUID.randomUUID();
+        UUID tradeId = UUID.randomUUID();
+        UUID makerOrderId = UUID.randomUUID();
+        UUID makerUserId = UUID.randomUUID();
+        UUID takerOrderId = UUID.randomUUID();
+        UUID takerUserId = UUID.randomUUID();
+        Instant now = Instant.parse("2026-09-22T10:15:30.00Z");
+
+        TradeParticipant maker =
+                new TradeParticipant(
+                        makerOrderId,
+                        makerUserId,
+                        OrderSide.SELL,
+                        new BigDecimal("0.00010000"),
+                        "BTC",
+                        OrderStatus.FILLED,
+                        new BigDecimal("0.50000000"));
+
+        TradeParticipant taker =
+                new TradeParticipant(
+                        takerOrderId,
+                        takerUserId,
+                        OrderSide.BUY,
+                        new BigDecimal("32.50000000"),
+                        "USDT",
+                        OrderStatus.PARTIALLY_FILLED,
+                        new BigDecimal("0.50000000"));
+
+        TradeExecutedEvent event =
+                new TradeExecutedEvent(
+                        eventId,
+                        now,
+                        "trace-abc-123",
+                        tradeId,
+                        "BTC_USDT",
+                        new BigDecimal("65000.50000000"),
+                        new BigDecimal("0.50000000"),
+                        1001L,
+                        maker,
+                        taker);
+
+        String json = objectMapper.writeValueAsString(event);
+        JsonNode node = objectMapper.readTree(json);
+
+        assertThat(node.get("price").isTextual()).isTrue();
+        assertThat(node.get("price").asText()).isEqualTo("65000.50000000");
+        assertThat(node.get("quantity").isTextual()).isTrue();
+        assertThat(node.get("quantity").asText()).isEqualTo("0.50000000");
+        assertThat(node.get("maker").get("fee").isTextual()).isTrue();
+        assertThat(node.get("maker").get("fee").asText()).isEqualTo("0.00010000");
+        assertThat(node.get("taker").get("cumulativeFilledQuantity").asText())
+                .isEqualTo("0.50000000");
+
+        TradeExecutedEvent deserialized = objectMapper.readValue(json, TradeExecutedEvent.class);
+        assertThat(deserialized).isEqualTo(event);
+    }
+
+    @Test
+    @DisplayName("OrderAcceptedEvent serializes and deserializes successfully")
+    void shouldSerializeAndDeserializeOrderAcceptedEvent() throws Exception {
+        UUID eventId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        Instant now = Instant.parse("2026-09-22T10:15:30.00Z");
+
+        OrderAcceptedEvent event =
+                new OrderAcceptedEvent(
+                        eventId,
+                        now,
+                        "trace-xyz",
+                        orderId,
+                        userId,
+                        "client-ord-99",
+                        "ETH_USDT",
+                        OrderSide.BUY,
+                        OrderType.LIMIT,
+                        new BigDecimal("3500.25000000"),
+                        new BigDecimal("2.00000000"),
+                        TimeInForce.GTC);
+
+        String json = objectMapper.writeValueAsString(event);
+        JsonNode node = objectMapper.readTree(json);
+
+        assertThat(node.get("price").asText()).isEqualTo("3500.25000000");
+        assertThat(node.get("quantity").asText()).isEqualTo("2.00000000");
+        assertThat(node.get("side").asText()).isEqualTo("BUY");
+        assertThat(node.get("type").asText()).isEqualTo("LIMIT");
+        assertThat(node.get("timeInForce").asText()).isEqualTo("GTC");
+
+        OrderAcceptedEvent deserialized = objectMapper.readValue(json, OrderAcceptedEvent.class);
+        assertThat(deserialized).isEqualTo(event);
+    }
+
+    @Test
+    @DisplayName("Java 21 pattern matching exhaustively evaluates sealed DomainEvent types")
+    void shouldExhaustivelyMatchAllDomainEvents() {
+        DomainEvent event =
+                new OrderCancelledEvent(
+                        UUID.randomUUID(),
+                        Instant.now(),
+                        "trace-1",
+                        UUID.randomUUID(),
+                        UUID.randomUUID(),
+                        "BTC_USDT",
+                        new BigDecimal("0.25000000"),
+                        "User requested");
+
+        String eventType =
+                switch (event) {
+                    case OrderAcceptedEvent ignored -> "ORDER_ACCEPTED";
+                    case OrderCancelledEvent ignored -> "ORDER_CANCELLED";
+                    case OrderRejectedEvent ignored -> "ORDER_REJECTED";
+                    case OrderExpiredEvent ignored -> "ORDER_EXPIRED";
+                    case OrderTriggeredEvent ignored -> "ORDER_TRIGGERED";
+                    case TradeExecutedEvent ignored -> "TRADE_EXECUTED";
+                };
+
+        assertThat(eventType).isEqualTo("ORDER_CANCELLED");
+        assertThat(event.eventId()).isNotNull();
+        assertThat(event.timestamp()).isNotNull();
+        assertThat(event.traceId()).isEqualTo("trace-1");
+    }
+}
