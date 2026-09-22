@@ -94,35 +94,12 @@ services:
       kafka:
         condition: service_healthy
     environment:
+      KAFKA_BOOTSTRAP_SERVER: kafka:29092
       PARTITIONS: 6
       REPLICATION_FACTOR: 1
-    entrypoint: ["/bin/bash", "-c"]
-    command:
-      - >
-        echo "==> Verifying Kafka broker readiness...";
-        attempts=0;
-        max_attempts=30;
-        until /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --list > /dev/null 2>&1; do
-          attempts=$$((attempts + 1));
-          if [ "$$attempts" -ge "$$max_attempts" ]; then
-            echo "ERROR: Kafka broker did not become ready within $$((max_attempts * 2)) seconds" >&2;
-            exit 1;
-          fi;
-          sleep 2;
-        done;
-        echo "==> Creating domain and DLT topics...";
-        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic trading.order-commands --partitions "$${PARTITIONS:-6}" --replication-factor "$${REPLICATION_FACTOR:-1}";
-        EDA_TOPICS=(
-          "trading.order-events"
-          "trading.trades"
-          "marketdata.ticks"
-        );
-        for topic in "$${EDA_TOPICS[@]}"; do
-          for t in "$$topic" "$$topic.DLT"; do
-            /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic "$$t" --partitions "$${PARTITIONS:-6}" --replication-factor "$${REPLICATION_FACTOR:-1}";
-          done;
-        done;
-        echo '==> Kafka domain and DLT topics initialized successfully.'
+    volumes:
+      - ./config/docker/kafka/init-topics.sh:/init-topics.sh:ro
+    entrypoint: ["/bin/bash", "/init-topics.sh"]
     mem_limit: 256m
     networks:
       - crypto-network
