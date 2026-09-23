@@ -187,7 +187,7 @@ class EventSerializationTest {
                         new BigDecimal("1.50000000"),
                         new BigDecimal("64000.00000000"));
 
-        assertThat(event.status()).isEqualTo(OrderStatus.NEW);
+        assertThat(event.status()).isEqualTo(OrderStatus.TRIGGERED);
         assertThat(event.side()).isEqualTo(OrderSide.BUY);
         assertThat(event.price()).isEqualTo(new BigDecimal("64500.00000000"));
         assertThat(event.quantity()).isEqualTo(new BigDecimal("1.50000000"));
@@ -200,7 +200,7 @@ class EventSerializationTest {
         assertThat(node.get("quantity").asText()).isEqualTo("1.50000000");
         assertThat(node.get("side").asText()).isEqualTo("BUY");
         assertThat(node.get("timeInForce").asText()).isEqualTo("GTC");
-        assertThat(node.get("status").asText()).isEqualTo("NEW");
+        assertThat(node.get("status").asText()).isEqualTo("TRIGGERED");
 
         OrderTriggeredEvent deserialized = objectMapper.readValue(json, OrderTriggeredEvent.class);
         assertThat(deserialized).isEqualTo(event);
@@ -269,7 +269,7 @@ class EventSerializationTest {
 
         assertThat(event.side()).isEqualTo(OrderSide.BUY);
         assertThat(event.price()).isEqualTo(new BigDecimal("70000.00000000"));
-        assertThat(event.quantity()).isEqualTo(new BigDecimal("1.50000000"));
+        assertThat(event.remainingQuantity()).isEqualTo(new BigDecimal("1.50000000"));
         assertThat(event.quoteAmount()).isEqualTo(new BigDecimal("105000.00000000"));
         assertThat(event.reasonCode())
                 .isEqualTo(com.cryptoexchange.common.enums.ErrorCode.CIRCUIT_BREAKER_TRIGGERED);
@@ -278,6 +278,7 @@ class EventSerializationTest {
         String json = objectMapper.writeValueAsString(event);
         JsonNode node = objectMapper.readTree(json);
         assertThat(node.get("reasonCode").asText()).isEqualTo("CIRCUIT_BREAKER_TRIGGERED");
+        assertThat(node.get("remainingQuantity").asText()).isEqualTo("1.50000000");
         assertThat(node.get("quoteAmount").asText()).isEqualTo("105000.00000000");
 
         OrderRejectedEvent deserialized = objectMapper.readValue(json, OrderRejectedEvent.class);

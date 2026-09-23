@@ -24,7 +24,7 @@ import java.util.UUID;
  * @param symbol trading pair symbol
  * @param side BUY or SELL
  * @param price order price (null for pure MARKET orders)
- * @param quantity submitted order quantity to be released in wallet
+ * @param remainingQuantity submitted order quantity to be released in wallet
  * @param quoteAmount held quote currency amount to release (for BUY orders); null if not applicable
  * @param reasonCode programmatic error code (e.g. CIRCUIT_BREAKER_TRIGGERED)
  * @param reasonMessage descriptive explanation of rejection
@@ -38,7 +38,8 @@ public record OrderRejectedEvent(
         @NotBlank String symbol,
         @NotNull OrderSide side,
         @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal price,
-        @NotNull @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal quantity,
+        @NotNull @Positive @JsonFormat(shape = JsonFormat.Shape.STRING)
+                BigDecimal remainingQuantity,
         @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal quoteAmount,
         @NotNull ErrorCode reasonCode,
         String reasonMessage)

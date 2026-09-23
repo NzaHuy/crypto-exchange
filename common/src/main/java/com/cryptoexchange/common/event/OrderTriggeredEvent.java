@@ -76,6 +76,6 @@ public record OrderTriggeredEvent(
                 quantity,
                 TimeInForce.GTC,
                 stopPrice,
-                OrderStatus.NEW);
+                OrderStatus.TRIGGERED);
     }
 }

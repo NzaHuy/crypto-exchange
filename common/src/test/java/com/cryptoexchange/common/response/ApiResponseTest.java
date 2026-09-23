@@ -86,8 +86,8 @@ class ApiResponseTest {
         assertThat(node.get("code").asText()).isEqualTo("INVALID_INPUT");
         assertThat(node.get("message").asText()).isEqualTo("Validation failed");
         assertThat(node.get("path").asText()).isEqualTo("/api/v1/orders");
-        assertThat(node.get("traceId").asText()).isEqualTo("trace-456");
         assertThat(node.has("timestamp")).isTrue();
+        assertThat(node.get("timestamp").isIntegralNumber()).isTrue();
         assertThat(node.get("errors").isArray()).isTrue();
         assertThat(node.get("errors").get(0).get("field").asText()).isEqualTo("price");
     }

@@ -1,6 +1,7 @@
 package com.cryptoexchange.common.response;
 
 import com.cryptoexchange.common.enums.ErrorCode;
+import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import java.time.Instant;
 import java.util.List;
@@ -11,7 +12,7 @@ import java.util.List;
  * @param status HTTP status code (e.g. 400, 404, 500)
  * @param code machine-readable domain error code (e.g. INSUFFICIENT_BALANCE)
  * @param message human-readable explanation of the error
- * @param timestamp UTC timestamp when the error occurred
+ * @param timestamp UTC timestamp when the error occurred (epoch milliseconds)
  * @param path request URI path that produced the error
  * @param traceId distributed tracing correlation identifier
  * @param errors list of specific field validation errors, if applicable
@@ -21,7 +22,7 @@ public record ApiErrorResponse(
         int status,
         String code,
         String message,
-        Instant timestamp,
+        @JsonFormat(shape = JsonFormat.Shape.NUMBER_INT) Instant timestamp,
         String path,
         String traceId,
         @JsonInclude(JsonInclude.Include.NON_EMPTY) List<ValidationError> errors) {
