@@ -3,8 +3,10 @@ package com.cryptoexchange.common.command;
 import com.cryptoexchange.common.enums.OrderSide;
 import com.cryptoexchange.common.enums.OrderType;
 import com.cryptoexchange.common.enums.TimeInForce;
+import com.cryptoexchange.common.event.OrderSpecification;
+import com.cryptoexchange.common.model.Symbol;
 import com.fasterxml.jackson.annotation.JsonFormat;
-import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import java.math.BigDecimal;
@@ -36,14 +38,14 @@ public record PlaceOrderCommand(
         @NotNull UUID orderId,
         @NotNull UUID userId,
         String clientOrderId,
-        @NotBlank String symbol,
+        @NotNull @Valid Symbol symbol,
         @NotNull OrderSide side,
         @NotNull OrderType type,
         @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal price,
         @NotNull @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal quantity,
         TimeInForce timeInForce,
         @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal stopPrice)
-        implements OrderCommand {
+        implements OrderCommand, OrderSpecification {
 
     /** Compact constructor enforcing domain invariants for order placement. */
     public PlaceOrderCommand {
@@ -55,38 +57,37 @@ public record PlaceOrderCommand(
         Objects.requireNonNull(side, "side must not be null");
         Objects.requireNonNull(type, "type must not be null");
         Objects.requireNonNull(quantity, "quantity must not be null");
-        if (type == OrderType.MARKET) {
-            if (timeInForce != null && timeInForce != TimeInForce.IOC) {
-                throw new IllegalArgumentException("MARKET orders only support IOC time-in-force");
-            }
-            timeInForce = TimeInForce.IOC;
-            if (price != null) {
-                throw new IllegalArgumentException("MARKET orders must not specify a price");
-            }
-            if (stopPrice != null) {
-                throw new IllegalArgumentException("MARKET orders must not specify a stopPrice");
-            }
-        } else {
-            if (timeInForce == null) {
-                timeInForce = TimeInForce.GTC;
-            }
-            if (type == OrderType.LIMIT) {
-                if (price == null) {
-                    throw new IllegalArgumentException("LIMIT orders require a non-null price");
-                }
-                if (stopPrice != null) {
-                    throw new IllegalArgumentException("LIMIT orders must not specify a stopPrice");
-                }
-            } else if (type == OrderType.STOP_LIMIT) {
-                if (stopPrice == null) {
-                    throw new IllegalArgumentException(
-                            "STOP_LIMIT orders require a non-null stopPrice");
-                }
-                if (price == null) {
-                    throw new IllegalArgumentException(
-                            "STOP_LIMIT orders require a non-null limit price");
-                }
-            }
-        }
+        timeInForce = type.validatePlacement(price, stopPrice, timeInForce);
+    }
+
+    /** Convenience constructor accepting symbol as String. */
+    public PlaceOrderCommand(
+            UUID commandId,
+            Instant timestamp,
+            String traceId,
+            UUID orderId,
+            UUID userId,
+            String clientOrderId,
+            String symbol,
+            OrderSide side,
+            OrderType type,
+            BigDecimal price,
+            BigDecimal quantity,
+            TimeInForce timeInForce,
+            BigDecimal stopPrice) {
+        this(
+                commandId,
+                timestamp,
+                traceId,
+                orderId,
+                userId,
+                clientOrderId,
+                Symbol.of(symbol),
+                side,
+                type,
+                price,
+                quantity,
+                timeInForce,
+                stopPrice);
     }
 }

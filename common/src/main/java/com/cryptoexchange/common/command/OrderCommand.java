@@ -1,5 +1,6 @@
 package com.cryptoexchange.common.command;
 
+import com.cryptoexchange.common.model.Symbol;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import java.time.Instant;
@@ -59,7 +60,7 @@ public sealed interface OrderCommand permits PlaceOrderCommand, CancelOrderComma
     /**
      * Trading pair symbol (e.g. BTC_USDT).
      *
-     * @return symbol string
+     * @return symbol value object
      */
-    String symbol();
+    Symbol symbol();
 }

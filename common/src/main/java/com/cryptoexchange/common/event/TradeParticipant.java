@@ -2,9 +2,10 @@ package com.cryptoexchange.common.event;
 
 import com.cryptoexchange.common.enums.OrderSide;
 import com.cryptoexchange.common.enums.OrderStatus;
+import com.cryptoexchange.common.model.Asset;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonIgnore;
-import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
@@ -34,13 +35,36 @@ public record TradeParticipant(
         @NotNull UUID userId,
         @NotNull OrderSide side,
         @NotNull @PositiveOrZero @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal fee,
-        @NotBlank String feeAsset,
+        @NotNull @Valid Asset feeAsset,
         @NotNull OrderStatus status,
         @NotNull @PositiveOrZero @JsonFormat(shape = JsonFormat.Shape.STRING)
                 BigDecimal cumulativeFilledQuantity,
         @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal orderPrice,
         @PositiveOrZero @JsonFormat(shape = JsonFormat.Shape.STRING)
                 BigDecimal releasedQuoteAmount) {
+
+    /** Convenience constructor accepting feeAsset as String. */
+    public TradeParticipant(
+            UUID orderId,
+            UUID userId,
+            OrderSide side,
+            BigDecimal fee,
+            String feeAsset,
+            OrderStatus status,
+            BigDecimal cumulativeFilledQuantity,
+            BigDecimal orderPrice,
+            BigDecimal releasedQuoteAmount) {
+        this(
+                orderId,
+                userId,
+                side,
+                fee,
+                Asset.of(feeAsset),
+                status,
+                cumulativeFilledQuantity,
+                orderPrice,
+                releasedQuoteAmount);
+    }
 
     /**
      * Checks if this participant was on the BUY side of the trade.

@@ -1,8 +1,8 @@
 package com.cryptoexchange.common.event;
 
+import com.cryptoexchange.common.model.Symbol;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import java.math.BigDecimal;
@@ -33,13 +33,38 @@ public record TradeExecutedEvent(
         @NotNull Instant timestamp,
         String traceId,
         @NotNull UUID tradeId,
-        @NotBlank String symbol,
+        @NotNull @Valid Symbol symbol,
         @NotNull @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal price,
         @NotNull @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal quantity,
         long tradeSequence,
         @NotNull @Valid TradeParticipant maker,
         @NotNull @Valid TradeParticipant taker)
         implements DomainEvent {
+
+    /** Convenience constructor accepting symbol as String. */
+    public TradeExecutedEvent(
+            UUID eventId,
+            Instant timestamp,
+            String traceId,
+            UUID tradeId,
+            String symbol,
+            BigDecimal price,
+            BigDecimal quantity,
+            long tradeSequence,
+            TradeParticipant maker,
+            TradeParticipant taker) {
+        this(
+                eventId,
+                timestamp,
+                traceId,
+                tradeId,
+                Symbol.of(symbol),
+                price,
+                quantity,
+                tradeSequence,
+                maker,
+                taker);
+    }
 
     /**
      * Compact constructor validating participant invariants.

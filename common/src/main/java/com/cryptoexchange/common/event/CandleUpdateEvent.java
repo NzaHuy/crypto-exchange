@@ -1,8 +1,9 @@
 package com.cryptoexchange.common.event;
 
 import com.cryptoexchange.common.enums.CandleInterval;
+import com.cryptoexchange.common.model.Symbol;
 import com.fasterxml.jackson.annotation.JsonFormat;
-import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
@@ -31,7 +32,7 @@ public record CandleUpdateEvent(
         @NotNull UUID eventId,
         @NotNull Instant timestamp,
         String traceId,
-        @NotBlank String symbol,
+        @NotNull @Valid Symbol symbol,
         @NotNull CandleInterval interval,
         @NotNull Instant openTime,
         @NotNull Instant closeTime,
@@ -41,4 +42,36 @@ public record CandleUpdateEvent(
         @NotNull @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal close,
         @NotNull @PositiveOrZero @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal volume,
         boolean isClosed)
-        implements DomainEvent {}
+        implements DomainEvent {
+
+    /** Convenience constructor accepting symbol as String. */
+    public CandleUpdateEvent(
+            UUID eventId,
+            Instant timestamp,
+            String traceId,
+            String symbol,
+            CandleInterval interval,
+            Instant openTime,
+            Instant closeTime,
+            BigDecimal open,
+            BigDecimal high,
+            BigDecimal low,
+            BigDecimal close,
+            BigDecimal volume,
+            boolean isClosed) {
+        this(
+                eventId,
+                timestamp,
+                traceId,
+                Symbol.of(symbol),
+                interval,
+                openTime,
+                closeTime,
+                open,
+                high,
+                low,
+                close,
+                volume,
+                isClosed);
+    }
+}

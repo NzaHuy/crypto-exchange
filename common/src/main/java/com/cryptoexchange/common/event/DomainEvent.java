@@ -27,9 +27,7 @@ import java.util.UUID;
 })
 public sealed interface DomainEvent
         permits OrderAcceptedEvent,
-                OrderCancelledEvent,
-                OrderRejectedEvent,
-                OrderExpiredEvent,
+                OrderTerminationEvent,
                 OrderTriggeredEvent,
                 TradeExecutedEvent,
                 TickerUpdateEvent,

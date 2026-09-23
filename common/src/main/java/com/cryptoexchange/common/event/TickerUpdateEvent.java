@@ -1,7 +1,8 @@
 package com.cryptoexchange.common.event;
 
+import com.cryptoexchange.common.model.Symbol;
 import com.fasterxml.jackson.annotation.JsonFormat;
-import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
@@ -28,7 +29,7 @@ public record TickerUpdateEvent(
         @NotNull UUID eventId,
         @NotNull Instant timestamp,
         String traceId,
-        @NotBlank String symbol,
+        @NotNull @Valid Symbol symbol,
         @NotNull @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal lastPrice,
         @NotNull @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal priceChange,
         @NotNull @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal priceChangePercent,
@@ -37,4 +38,32 @@ public record TickerUpdateEvent(
         @NotNull @PositiveOrZero @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal volume,
         @NotNull @PositiveOrZero @JsonFormat(shape = JsonFormat.Shape.STRING)
                 BigDecimal quoteVolume)
-        implements DomainEvent {}
+        implements DomainEvent {
+
+    /** Convenience constructor accepting symbol as String. */
+    public TickerUpdateEvent(
+            UUID eventId,
+            Instant timestamp,
+            String traceId,
+            String symbol,
+            BigDecimal lastPrice,
+            BigDecimal priceChange,
+            BigDecimal priceChangePercent,
+            BigDecimal highPrice,
+            BigDecimal lowPrice,
+            BigDecimal volume,
+            BigDecimal quoteVolume) {
+        this(
+                eventId,
+                timestamp,
+                traceId,
+                Symbol.of(symbol),
+                lastPrice,
+                priceChange,
+                priceChangePercent,
+                highPrice,
+                lowPrice,
+                volume,
+                quoteVolume);
+    }
+}

@@ -1,6 +1,7 @@
 package com.cryptoexchange.common.command;
 
-import jakarta.validation.constraints.NotBlank;
+import com.cryptoexchange.common.model.Symbol;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import java.time.Instant;
 import java.util.UUID;
@@ -21,5 +22,17 @@ public record CancelOrderCommand(
         String traceId,
         @NotNull UUID orderId,
         @NotNull UUID userId,
-        @NotBlank String symbol)
-        implements OrderCommand {}
+        @NotNull @Valid Symbol symbol)
+        implements OrderCommand {
+
+    /** Convenience constructor accepting symbol as String. */
+    public CancelOrderCommand(
+            UUID commandId,
+            Instant timestamp,
+            String traceId,
+            UUID orderId,
+            UUID userId,
+            String symbol) {
+        this(commandId, timestamp, traceId, orderId, userId, Symbol.of(symbol));
+    }
+}

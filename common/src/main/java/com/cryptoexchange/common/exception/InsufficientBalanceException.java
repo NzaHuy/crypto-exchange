@@ -1,6 +1,7 @@
 package com.cryptoexchange.common.exception;
 
 import com.cryptoexchange.common.enums.ErrorCode;
+import com.cryptoexchange.common.model.Asset;
 import java.math.BigDecimal;
 
 /**
@@ -12,6 +13,10 @@ public class InsufficientBalanceException extends BusinessException {
 
     public InsufficientBalanceException(String message) {
         super(ErrorCode.INSUFFICIENT_BALANCE, message);
+    }
+
+    public InsufficientBalanceException(Asset asset, BigDecimal required, BigDecimal available) {
+        this(asset == null ? null : asset.code(), required, available);
     }
 
     public InsufficientBalanceException(String asset, BigDecimal required, BigDecimal available) {

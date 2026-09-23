@@ -10,6 +10,7 @@ import com.cryptoexchange.common.enums.OrderSide;
 import com.cryptoexchange.common.enums.OrderStatus;
 import com.cryptoexchange.common.enums.OrderType;
 import com.cryptoexchange.common.enums.TimeInForce;
+import com.cryptoexchange.common.model.Symbol;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
@@ -486,7 +487,7 @@ class EventSerializationTest {
         OrderCommand deserializedCancel = objectMapper.readValue(cancelJson, OrderCommand.class);
         assertThat(deserializedCancel).isInstanceOf(CancelOrderCommand.class);
         assertThat(deserializedCancel.commandId()).isEqualTo(cancelCmdId);
-        assertThat(deserializedCancel.symbol()).isEqualTo("BTC_USDT");
+        assertThat(deserializedCancel.symbol()).isEqualTo(Symbol.of("BTC_USDT"));
 
         // Java 21 exhaustiveness test
         String cmdAction =

@@ -4,8 +4,9 @@ import com.cryptoexchange.common.enums.OrderSide;
 import com.cryptoexchange.common.enums.OrderStatus;
 import com.cryptoexchange.common.enums.OrderType;
 import com.cryptoexchange.common.enums.TimeInForce;
+import com.cryptoexchange.common.model.Symbol;
 import com.fasterxml.jackson.annotation.JsonFormat;
-import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import java.math.BigDecimal;
@@ -37,7 +38,7 @@ public record OrderAcceptedEvent(
         @NotNull UUID orderId,
         @NotNull UUID userId,
         String clientOrderId,
-        @NotBlank String symbol,
+        @NotNull @Valid Symbol symbol,
         @NotNull OrderSide side,
         @NotNull OrderType type,
         @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal price,
@@ -45,9 +46,44 @@ public record OrderAcceptedEvent(
         @NotNull TimeInForce timeInForce,
         @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal stopPrice,
         @NotNull OrderStatus status)
-        implements DomainEvent {
+        implements DomainEvent, OrderSpecification {
 
     /** Convenience constructor defaulting {@code status} to {@link OrderStatus#NEW}. */
+    public OrderAcceptedEvent(
+            UUID eventId,
+            Instant timestamp,
+            String traceId,
+            UUID orderId,
+            UUID userId,
+            String clientOrderId,
+            Symbol symbol,
+            OrderSide side,
+            OrderType type,
+            BigDecimal price,
+            BigDecimal quantity,
+            TimeInForce timeInForce,
+            BigDecimal stopPrice) {
+        this(
+                eventId,
+                timestamp,
+                traceId,
+                orderId,
+                userId,
+                clientOrderId,
+                symbol,
+                side,
+                type,
+                price,
+                quantity,
+                timeInForce,
+                stopPrice,
+                OrderStatus.NEW);
+    }
+
+    /**
+     * Convenience constructor accepting symbol as String and defaulting {@code status} to {@link
+     * OrderStatus#NEW}.
+     */
     public OrderAcceptedEvent(
             UUID eventId,
             Instant timestamp,
@@ -69,7 +105,7 @@ public record OrderAcceptedEvent(
                 orderId,
                 userId,
                 clientOrderId,
-                symbol,
+                Symbol.of(symbol),
                 side,
                 type,
                 price,

@@ -1,8 +1,9 @@
 package com.cryptoexchange.common.event;
 
 import com.cryptoexchange.common.enums.OrderSide;
+import com.cryptoexchange.common.model.Symbol;
 import com.fasterxml.jackson.annotation.JsonFormat;
-import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import java.math.BigDecimal;
@@ -33,10 +34,36 @@ public record OrderExpiredEvent(
         String traceId,
         @NotNull UUID orderId,
         @NotNull UUID userId,
-        @NotBlank String symbol,
+        @NotNull @Valid Symbol symbol,
         @NotNull OrderSide side,
         @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal price,
         @NotNull @Positive @JsonFormat(shape = JsonFormat.Shape.STRING)
                 BigDecimal remainingQuantity,
         @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal quoteAmount)
-        implements DomainEvent {}
+        implements OrderTerminationEvent {
+
+    /** Convenience constructor accepting symbol as String. */
+    public OrderExpiredEvent(
+            UUID eventId,
+            Instant timestamp,
+            String traceId,
+            UUID orderId,
+            UUID userId,
+            String symbol,
+            OrderSide side,
+            BigDecimal price,
+            BigDecimal remainingQuantity,
+            BigDecimal quoteAmount) {
+        this(
+                eventId,
+                timestamp,
+                traceId,
+                orderId,
+                userId,
+                Symbol.of(symbol),
+                side,
+                price,
+                remainingQuantity,
+                quoteAmount);
+    }
+}

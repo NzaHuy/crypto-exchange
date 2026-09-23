@@ -1,7 +1,8 @@
 package com.cryptoexchange.common.dto;
 
+import com.cryptoexchange.common.model.Asset;
 import com.fasterxml.jackson.annotation.JsonFormat;
-import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import java.math.BigDecimal;
@@ -18,5 +19,11 @@ import java.util.UUID;
 public record ReserveBalanceRequest(
         @NotNull UUID userId,
         @NotNull UUID orderId,
-        @NotBlank String asset,
-        @NotNull @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal amount) {}
+        @NotNull @Valid Asset asset,
+        @NotNull @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal amount) {
+
+    /** Convenience constructor accepting asset as String. */
+    public ReserveBalanceRequest(UUID userId, UUID orderId, String asset, BigDecimal amount) {
+        this(userId, orderId, Asset.of(asset), amount);
+    }
+}
