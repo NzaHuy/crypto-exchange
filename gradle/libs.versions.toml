@@ -16,8 +16,10 @@ spotbugs = "6.0.26"
 jacoco = "0.8.12"
 spotless = "6.25.0"
 googleJavaFormat = "1.23.0"
+jakartaValidation = "3.0.2"
 
 [libraries]
+jakarta-validation = { module = "jakarta.validation:jakarta.validation-api", version.ref = "jakartaValidation" }
 spring-boot-dependencies = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "springBoot" }
 spring-boot-starter = { module = "org.springframework.boot:spring-boot-starter" }
 spring-boot-starter-web = { module = "org.springframework.boot:spring-boot-starter-web" }

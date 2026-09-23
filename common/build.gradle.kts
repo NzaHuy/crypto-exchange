@@ -5,6 +5,7 @@ plugins {
 val libs = extensions.getByType<VersionCatalogsExtension>().named("libs")
 
 dependencies {
-    implementation(libs.findLibrary("jackson-databind").get())
-    implementation(libs.findLibrary("jackson-datatype-jsr310").get())
+    api(libs.findLibrary("jakarta-validation").get())
+    api(libs.findLibrary("jackson-databind").get())
+    api(libs.findLibrary("jackson-datatype-jsr310").get())
 }
