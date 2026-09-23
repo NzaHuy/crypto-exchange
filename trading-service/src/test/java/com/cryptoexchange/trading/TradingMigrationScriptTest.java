@@ -25,6 +25,10 @@ class TradingMigrationScriptTest {
                     .contains("UUID PRIMARY KEY NOT NULL")
                     .contains("NUMERIC(24,8)")
                     .contains("NUMERIC(32,8)")
+                    .contains("filled_quote_quantity NUMERIC(32,8)")
+                    .contains("'UNTRIGGERED'")
+                    .contains("'TRIGGERED'")
+                    .contains("CHECK (status IN ('TRADING', 'HALTED'))")
                     .contains("WHERE client_order_id IS NOT NULL")
                     .contains("WHERE status = 'PENDING'");
         }

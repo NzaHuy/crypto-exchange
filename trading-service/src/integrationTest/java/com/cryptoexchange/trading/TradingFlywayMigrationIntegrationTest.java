@@ -85,6 +85,14 @@ class TradingFlywayMigrationIntegrationTest {
                         Integer.class);
         assertThat(orderClientIndexCount).isEqualTo(1);
 
+        // Verify filled_quote_quantity column exists and filled_quote_qty does not
+        List<String> orderColumns =
+                jdbcTemplate.queryForList(
+                        "SELECT column_name FROM information_schema.columns WHERE table_name = 'orders'",
+                        String.class);
+        assertThat(orderColumns).contains("filled_quote_quantity", "filled_quantity");
+        assertThat(orderColumns).doesNotContain("filled_quote_qty");
+
         // Verify partial index on pending outbox events
         Integer outboxIndexCount =
                 jdbcTemplate.queryForObject(

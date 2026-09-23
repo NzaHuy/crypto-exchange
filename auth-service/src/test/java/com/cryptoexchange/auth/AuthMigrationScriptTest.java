@@ -22,7 +22,7 @@ class AuthMigrationScriptTest {
                     .contains("CREATE TABLE backup_codes")
                     .contains("CREATE TABLE refresh_tokens")
                     .contains("UUID PRIMARY KEY NOT NULL")
-                    .contains("CHECK (role IN ('USER', 'ADMIN'))")
+                    .contains("CHECK (role IN ('ROLE_USER', 'ROLE_ADMIN'))")
                     .contains("WHERE revoked = FALSE");
         }
     }
