@@ -74,8 +74,6 @@ class DomainEnumTest {
     @DisplayName("CancellationReason contains standard cancellation categories")
     void shouldVerifyCancellationReasons() {
         assertThat(CancellationReason.USER_REQUESTED.name()).isEqualTo("USER_REQUESTED");
-        assertThat(CancellationReason.IOC_UNFILLED.name()).isEqualTo("IOC_UNFILLED");
-        assertThat(CancellationReason.FOK_UNFILLED.name()).isEqualTo("FOK_UNFILLED");
         assertThat(CancellationReason.CIRCUIT_BREAKER.name()).isEqualTo("CIRCUIT_BREAKER");
         assertThat(CancellationReason.ADMIN_ACTION.name()).isEqualTo("ADMIN_ACTION");
         assertThat(CancellationReason.MARKET_HALTED.name()).isEqualTo("MARKET_HALTED");

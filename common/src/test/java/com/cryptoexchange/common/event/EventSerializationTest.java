@@ -195,9 +195,11 @@ class EventSerializationTest {
         JsonNode node = objectMapper.readTree(json);
 
         assertThat(node.get("stopPrice").asText()).isEqualTo("64000.00000000");
-        assertThat(node.get("limitPrice").asText()).isEqualTo("64500.00000000");
+        assertThat(node.get("price").asText()).isEqualTo("64500.00000000");
+        assertThat(event.limitPrice()).isEqualTo(new BigDecimal("64500.00000000"));
         assertThat(node.get("quantity").asText()).isEqualTo("1.50000000");
         assertThat(node.get("side").asText()).isEqualTo("BUY");
+        assertThat(node.get("timeInForce").asText()).isEqualTo("GTC");
         assertThat(node.get("status").asText()).isEqualTo("NEW");
 
         OrderTriggeredEvent deserialized = objectMapper.readValue(json, OrderTriggeredEvent.class);

@@ -9,6 +9,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -42,4 +43,31 @@ public record PlaceOrderCommand(
         @NotNull @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal quantity,
         @NotNull TimeInForce timeInForce,
         @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal stopPrice)
-        implements OrderCommand {}
+        implements OrderCommand {
+
+    /** Compact constructor enforcing domain invariants for order placement. */
+    public PlaceOrderCommand {
+        Objects.requireNonNull(commandId, "commandId must not be null");
+        Objects.requireNonNull(timestamp, "timestamp must not be null");
+        Objects.requireNonNull(orderId, "orderId must not be null");
+        Objects.requireNonNull(userId, "userId must not be null");
+        Objects.requireNonNull(symbol, "symbol must not be null");
+        Objects.requireNonNull(side, "side must not be null");
+        Objects.requireNonNull(type, "type must not be null");
+        Objects.requireNonNull(quantity, "quantity must not be null");
+        Objects.requireNonNull(timeInForce, "timeInForce must not be null");
+        if (type == OrderType.LIMIT && price == null) {
+            throw new IllegalArgumentException("LIMIT orders require a non-null price");
+        }
+        if (type == OrderType.STOP_LIMIT) {
+            if (stopPrice == null) {
+                throw new IllegalArgumentException(
+                        "STOP_LIMIT orders require a non-null stopPrice");
+            }
+            if (price == null) {
+                throw new IllegalArgumentException(
+                        "STOP_LIMIT orders require a non-null limit price");
+            }
+        }
+    }
+}
