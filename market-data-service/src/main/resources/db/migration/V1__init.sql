@@ -9,7 +9,7 @@ CREATE EXTENSION IF NOT EXISTS timescaledb CASCADE;
 -- Trades hypertable base table
 -- TimescaleDB requirement: Primary Key / Unique constraints must include partitioning column ('time')
 CREATE TABLE trades (
-    time TIMESTAMPTZ NOT NULL,
+    executed_at TIMESTAMPTZ NOT NULL,
     trade_id UUID NOT NULL,
     trade_sequence BIGINT NOT NULL,
     symbol VARCHAR(20) NOT NULL,
@@ -17,25 +17,25 @@ CREATE TABLE trades (
     quantity NUMERIC(32,8) NOT NULL,
     quote_quantity NUMERIC(32,8) NOT NULL,
     maker_side VARCHAR(10) NOT NULL CONSTRAINT chk_md_trades_maker_side CHECK (maker_side IN ('BUY', 'SELL')),
-    PRIMARY KEY (time, trade_id, symbol)
+    PRIMARY KEY (executed_at, trade_id, symbol)
 );
 
 -- Convert to 1-day chunk hypertable
-SELECT create_hypertable('trades', by_range('time', INTERVAL '1 day'));
+SELECT create_hypertable('trades', by_range('executed_at', INTERVAL '1 day'));
 
 -- Query index for market data symbol lookup
-CREATE INDEX idx_trades_symbol_time ON trades(symbol, time DESC);
+CREATE INDEX idx_trades_symbol_executed_at ON trades(symbol, executed_at DESC);
 
 -- Base 1-minute OHLCV continuous aggregate view
 CREATE MATERIALIZED VIEW candles_1m
 WITH (timescaledb.continuous) AS
 SELECT
-    time_bucket('1 minute', time) AS bucket,
+    time_bucket('1 minute', executed_at) AS bucket,
     symbol,
-    FIRST(price, time) AS open,
+    FIRST(price, executed_at) AS open,
     MAX(price) AS high,
     MIN(price) AS low,
-    LAST(price, time) AS close,
+    LAST(price, executed_at) AS close,
     SUM(quantity) AS volume,
     SUM(quote_quantity) AS quote_volume,
     COUNT(*) AS trade_count

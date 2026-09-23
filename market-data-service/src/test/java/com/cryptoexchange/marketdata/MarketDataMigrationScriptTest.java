@@ -18,7 +18,7 @@ class MarketDataMigrationScriptTest {
 
             assertThat(sql)
                     .contains("CREATE TABLE trades")
-                    .contains("PRIMARY KEY (time, trade_id, symbol)")
+                    .contains("PRIMARY KEY (executed_at, trade_id, symbol)")
                     .contains("create_hypertable")
                     .contains("CREATE MATERIALIZED VIEW candles_1m")
                     .contains("CREATE TABLE processed_events");

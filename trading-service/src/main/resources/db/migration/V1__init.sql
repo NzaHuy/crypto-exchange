@@ -18,7 +18,7 @@ CREATE TABLE trading_pairs (
     max_quantity NUMERIC(32,8),
     min_price NUMERIC(24,8),
     max_price NUMERIC(24,8),
-    min_notional NUMERIC(24,8) NOT NULL,
+    min_notional NUMERIC(32,8) NOT NULL,
     maker_fee_rate NUMERIC(10,6) NOT NULL DEFAULT 0.001000,
     taker_fee_rate NUMERIC(10,6) NOT NULL DEFAULT 0.001000,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
