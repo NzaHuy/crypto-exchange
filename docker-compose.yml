@@ -160,7 +160,7 @@ services:
       - crypto-network
 
   grafana:
-    image: grafana/grafana:11.2.0
+    image: grafana/grafana:11.5.2
     container_name: crypto-grafana
     restart: unless-stopped
     ports:
@@ -168,6 +168,8 @@ services:
     environment:
       GF_AUTH_ANONYMOUS_ENABLED: "true"
       GF_AUTH_ANONYMOUS_ORG_ROLE: "Admin"
+      GF_AUTH_ANONYMOUS_ORG_NAME: "Main Org."
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
       GF_USERS_ALLOW_SIGN_UP: "false"
     volumes:
       - grafana_data:/var/lib/grafana
