@@ -20,10 +20,15 @@ scrape_configs:
         regex: '/?(crypto-promtail|crypto-loki)'
         action: drop
 
-      # Only scrape containers belonging to this project (compose project: crypto-exchange or name: crypto-*)
-      - source_labels: ['__meta_docker_container_label_com_docker_compose_project']
-        regex: 'crypto-exchange'
+      # Only scrape project containers belonging to crypto-exchange stack
+      - source_labels: ['__meta_docker_container_name']
+        regex: '/?(crypto-(?:postgres|redis|kafka|kafka-init|kafka-ui|prometheus|jaeger|api-gateway|auth-service|trading-service|wallet-service|market-data-service).*)'
         action: keep
+
+      # Map container ID to Docker log file path on host volume
+      - source_labels: ['__meta_docker_container_id']
+        target_label: '__path__'
+        replacement: '/var/lib/docker/containers/$1/$1-json.log'
 
       # Canonical container label (stripping leading slash)
       - source_labels: ['__meta_docker_container_name']
