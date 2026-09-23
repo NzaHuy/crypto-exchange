@@ -28,9 +28,9 @@ class DomainEnumTest {
         assertThat(OrderStatus.NEW.isActive()).isTrue();
         assertThat(OrderStatus.PARTIALLY_FILLED.isActive()).isTrue();
         assertThat(OrderStatus.UNTRIGGERED.isActive()).isTrue();
+        assertThat(OrderStatus.TRIGGERED.isActive()).isTrue();
 
         assertThat(OrderStatus.PENDING_NEW.isActive()).isFalse();
-        assertThat(OrderStatus.TRIGGERED.isActive()).isFalse();
         assertThat(OrderStatus.FILLED.isActive()).isFalse();
         assertThat(OrderStatus.CANCELLED.isActive()).isFalse();
         assertThat(OrderStatus.EXPIRED.isActive()).isFalse();

@@ -27,11 +27,12 @@ public enum OrderStatus {
     }
 
     /**
-     * Checks if the order is active and resting on the order book or stop order heap.
+     * Checks if the order is active (resting on the order book, stop order heap, or transitioning
+     * to match).
      *
      * @return true if the order can participate in matching or be cancelled.
      */
     public boolean isActive() {
-        return this == NEW || this == PARTIALLY_FILLED || this == UNTRIGGERED;
+        return this == NEW || this == PARTIALLY_FILLED || this == UNTRIGGERED || this == TRIGGERED;
     }
 }

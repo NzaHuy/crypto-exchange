@@ -41,7 +41,7 @@ public record PlaceOrderCommand(
         @NotNull OrderType type,
         @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal price,
         @NotNull @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal quantity,
-        @NotNull TimeInForce timeInForce,
+        TimeInForce timeInForce,
         @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal stopPrice)
         implements OrderCommand {
 
@@ -55,11 +55,24 @@ public record PlaceOrderCommand(
         Objects.requireNonNull(side, "side must not be null");
         Objects.requireNonNull(type, "type must not be null");
         Objects.requireNonNull(quantity, "quantity must not be null");
-        Objects.requireNonNull(timeInForce, "timeInForce must not be null");
-        if (type == OrderType.LIMIT && price == null) {
-            throw new IllegalArgumentException("LIMIT orders require a non-null price");
+        if (timeInForce == null) {
+            timeInForce = (type == OrderType.MARKET) ? TimeInForce.IOC : TimeInForce.GTC;
         }
-        if (type == OrderType.STOP_LIMIT) {
+        if (type == OrderType.MARKET) {
+            if (price != null) {
+                throw new IllegalArgumentException("MARKET orders must not specify a price");
+            }
+            if (stopPrice != null) {
+                throw new IllegalArgumentException("MARKET orders must not specify a stopPrice");
+            }
+        } else if (type == OrderType.LIMIT) {
+            if (price == null) {
+                throw new IllegalArgumentException("LIMIT orders require a non-null price");
+            }
+            if (stopPrice != null) {
+                throw new IllegalArgumentException("LIMIT orders must not specify a stopPrice");
+            }
+        } else if (type == OrderType.STOP_LIMIT) {
             if (stopPrice == null) {
                 throw new IllegalArgumentException(
                         "STOP_LIMIT orders require a non-null stopPrice");

@@ -24,7 +24,7 @@ import java.util.UUID;
  * @param symbol trading pair symbol
  * @param side BUY or SELL
  * @param price order price (null for pure MARKET orders)
- * @param remainingQuantity order quantity attempted / remaining to be released in wallet
+ * @param quantity submitted order quantity to be released in wallet
  * @param quoteAmount held quote currency amount to release (for BUY orders); null if not applicable
  * @param reasonCode programmatic error code (e.g. CIRCUIT_BREAKER_TRIGGERED)
  * @param reasonMessage descriptive explanation of rejection
@@ -38,20 +38,8 @@ public record OrderRejectedEvent(
         @NotBlank String symbol,
         @NotNull OrderSide side,
         @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal price,
-        @NotNull @Positive @JsonFormat(shape = JsonFormat.Shape.STRING)
-                BigDecimal remainingQuantity,
+        @NotNull @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal quantity,
         @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal quoteAmount,
         @NotNull ErrorCode reasonCode,
         String reasonMessage)
-        implements DomainEvent {
-
-    /**
-     * Alias for {@code remainingQuantity} for backward compatibility.
-     *
-     * @return remainingQuantity
-     */
-    @com.fasterxml.jackson.annotation.JsonIgnore
-    public BigDecimal quantity() {
-        return remainingQuantity;
-    }
-}
+        implements DomainEvent {}

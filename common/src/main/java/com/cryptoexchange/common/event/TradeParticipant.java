@@ -6,6 +6,7 @@ import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
 import java.math.BigDecimal;
 import java.util.UUID;
@@ -23,6 +24,10 @@ import java.util.UUID;
  * @param feeAsset asset currency in which fee is charged
  * @param status updated order lifecycle status (typically PARTIALLY_FILLED or FILLED)
  * @param cumulativeFilledQuantity total volume of the order filled to date including this match
+ * @param orderPrice original limit/worst-case price of the participating order; null for pure
+ *     market
+ * @param releasedQuoteAmount excess quote hold released on this match or terminal fill; null if
+ *     none
  */
 public record TradeParticipant(
         @NotNull UUID orderId,
@@ -32,7 +37,22 @@ public record TradeParticipant(
         @NotBlank String feeAsset,
         @NotNull OrderStatus status,
         @NotNull @PositiveOrZero @JsonFormat(shape = JsonFormat.Shape.STRING)
-                BigDecimal cumulativeFilledQuantity) {
+                BigDecimal cumulativeFilledQuantity,
+        @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal orderPrice,
+        @PositiveOrZero @JsonFormat(shape = JsonFormat.Shape.STRING)
+                BigDecimal releasedQuoteAmount) {
+
+    /** Convenience constructor omitting {@code orderPrice} and {@code releasedQuoteAmount}. */
+    public TradeParticipant(
+            UUID orderId,
+            UUID userId,
+            OrderSide side,
+            BigDecimal fee,
+            String feeAsset,
+            OrderStatus status,
+            BigDecimal cumulativeFilledQuantity) {
+        this(orderId, userId, side, fee, feeAsset, status, cumulativeFilledQuantity, null, null);
+    }
 
     /**
      * Checks if this participant was on the BUY side of the trade.

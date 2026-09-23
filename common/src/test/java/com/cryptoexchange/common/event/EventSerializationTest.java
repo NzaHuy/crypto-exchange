@@ -183,12 +183,13 @@ class EventSerializationTest {
                         userId,
                         "BTC_USDT",
                         OrderSide.BUY,
+                        new BigDecimal("64500.00000000"),
                         new BigDecimal("1.50000000"),
-                        new BigDecimal("64000.00000000"),
-                        new BigDecimal("64500.00000000"));
+                        new BigDecimal("64000.00000000"));
 
         assertThat(event.status()).isEqualTo(OrderStatus.NEW);
         assertThat(event.side()).isEqualTo(OrderSide.BUY);
+        assertThat(event.price()).isEqualTo(new BigDecimal("64500.00000000"));
         assertThat(event.quantity()).isEqualTo(new BigDecimal("1.50000000"));
 
         String json = objectMapper.writeValueAsString(event);
@@ -196,7 +197,6 @@ class EventSerializationTest {
 
         assertThat(node.get("stopPrice").asText()).isEqualTo("64000.00000000");
         assertThat(node.get("price").asText()).isEqualTo("64500.00000000");
-        assertThat(event.limitPrice()).isEqualTo(new BigDecimal("64500.00000000"));
         assertThat(node.get("quantity").asText()).isEqualTo("1.50000000");
         assertThat(node.get("side").asText()).isEqualTo("BUY");
         assertThat(node.get("timeInForce").asText()).isEqualTo("GTC");
@@ -355,7 +355,6 @@ class EventSerializationTest {
 
         String eventType =
                 switch (event) {
-                    case OrderPlacedEvent ignored -> "ORDER_PLACED";
                     case OrderAcceptedEvent ignored -> "ORDER_ACCEPTED";
                     case OrderCancelledEvent ignored -> "ORDER_CANCELLED";
                     case OrderRejectedEvent ignored -> "ORDER_REJECTED";
@@ -485,5 +484,140 @@ class EventSerializationTest {
                     case CancelOrderCommand c -> "CANCEL";
                 };
         assertThat(cmdAction).isEqualTo("CANCEL");
+    }
+
+    @Test
+    @DisplayName(
+            "TradeParticipant serializes orderPrice and releasedQuoteAmount for zero-lookup settlement")
+    void shouldSerializeTradeParticipantSettlementFields() throws Exception {
+        UUID orderId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+
+        TradeParticipant participant =
+                new TradeParticipant(
+                        orderId,
+                        userId,
+                        OrderSide.BUY,
+                        new BigDecimal("2.50000000"),
+                        "USDT",
+                        OrderStatus.FILLED,
+                        new BigDecimal("1.00000000"),
+                        new BigDecimal("65000.00000000"),
+                        new BigDecimal("500.00000000"));
+
+        assertThat(participant.orderPrice()).isEqualTo(new BigDecimal("65000.00000000"));
+        assertThat(participant.releasedQuoteAmount()).isEqualTo(new BigDecimal("500.00000000"));
+
+        String json = objectMapper.writeValueAsString(participant);
+        JsonNode node = objectMapper.readTree(json);
+        assertThat(node.get("orderPrice").asText()).isEqualTo("65000.00000000");
+        assertThat(node.get("releasedQuoteAmount").asText()).isEqualTo("500.00000000");
+
+        TradeParticipant deserialized = objectMapper.readValue(json, TradeParticipant.class);
+        assertThat(deserialized).isEqualTo(participant);
+    }
+
+    @Test
+    @DisplayName(
+            "PlaceOrderCommand enforces order type specific invariants and defaults timeInForce")
+    void shouldEnforcePlaceOrderCommandInvariants() {
+        UUID cmdId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        Instant now = Instant.now();
+
+        // MARKET order defaults timeInForce to IOC and rejects price/stopPrice
+        PlaceOrderCommand marketCmd =
+                new PlaceOrderCommand(
+                        cmdId,
+                        now,
+                        "trace",
+                        orderId,
+                        userId,
+                        null,
+                        "BTC_USDT",
+                        OrderSide.BUY,
+                        OrderType.MARKET,
+                        null,
+                        new BigDecimal("0.50000000"),
+                        null,
+                        null);
+        assertThat(marketCmd.timeInForce()).isEqualTo(TimeInForce.IOC);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () ->
+                                new PlaceOrderCommand(
+                                        cmdId,
+                                        now,
+                                        "trace",
+                                        orderId,
+                                        userId,
+                                        null,
+                                        "BTC_USDT",
+                                        OrderSide.BUY,
+                                        OrderType.MARKET,
+                                        new BigDecimal("60000.00"),
+                                        new BigDecimal("0.50000000"),
+                                        null,
+                                        null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("MARKET orders must not specify a price");
+
+        // LIMIT order defaults timeInForce to GTC and rejects stopPrice
+        PlaceOrderCommand limitCmd =
+                new PlaceOrderCommand(
+                        cmdId,
+                        now,
+                        "trace",
+                        orderId,
+                        userId,
+                        null,
+                        "BTC_USDT",
+                        OrderSide.SELL,
+                        OrderType.LIMIT,
+                        new BigDecimal("66000.00"),
+                        new BigDecimal("0.50000000"),
+                        null,
+                        null);
+        assertThat(limitCmd.timeInForce()).isEqualTo(TimeInForce.GTC);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () ->
+                                new PlaceOrderCommand(
+                                        cmdId,
+                                        now,
+                                        "trace",
+                                        orderId,
+                                        userId,
+                                        null,
+                                        "BTC_USDT",
+                                        OrderSide.SELL,
+                                        OrderType.LIMIT,
+                                        new BigDecimal("66000.00"),
+                                        new BigDecimal("0.50000000"),
+                                        TimeInForce.GTC,
+                                        new BigDecimal("65000.00")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("LIMIT orders must not specify a stopPrice");
+
+        // STOP_LIMIT order requires both price and stopPrice
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () ->
+                                new PlaceOrderCommand(
+                                        cmdId,
+                                        now,
+                                        "trace",
+                                        orderId,
+                                        userId,
+                                        null,
+                                        "BTC_USDT",
+                                        OrderSide.BUY,
+                                        OrderType.STOP_LIMIT,
+                                        new BigDecimal("65000.00"),
+                                        new BigDecimal("0.50000000"),
+                                        TimeInForce.GTC,
+                                        null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("STOP_LIMIT orders require a non-null stopPrice");
     }
 }

@@ -10,7 +10,6 @@ import java.util.UUID;
 /**
  * Response payload returned from Wallet Service confirming successful balance reservation.
  *
- * @param reservationId unique identifier of the reservation record
  * @param userId ID of the user whose balance was reserved
  * @param orderId ID of the order associated with this reservation
  * @param asset asset currency reserved
@@ -18,7 +17,6 @@ import java.util.UUID;
  * @param availableBalance balance remaining available for other orders or withdrawal
  */
 public record ReserveBalanceResponse(
-        @NotNull UUID reservationId,
         @NotNull UUID userId,
         @NotNull UUID orderId,
         @NotBlank String asset,

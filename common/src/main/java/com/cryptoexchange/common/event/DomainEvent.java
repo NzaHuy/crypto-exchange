@@ -16,7 +16,6 @@ import java.util.UUID;
         include = JsonTypeInfo.As.PROPERTY,
         property = "eventType")
 @JsonSubTypes({
-    @JsonSubTypes.Type(value = OrderPlacedEvent.class, name = "ORDER_PLACED"),
     @JsonSubTypes.Type(value = OrderAcceptedEvent.class, name = "ORDER_ACCEPTED"),
     @JsonSubTypes.Type(value = OrderCancelledEvent.class, name = "ORDER_CANCELLED"),
     @JsonSubTypes.Type(value = OrderRejectedEvent.class, name = "ORDER_REJECTED"),
@@ -27,8 +26,7 @@ import java.util.UUID;
     @JsonSubTypes.Type(value = CandleUpdateEvent.class, name = "CANDLE_UPDATE")
 })
 public sealed interface DomainEvent
-        permits OrderPlacedEvent,
-                OrderAcceptedEvent,
+        permits OrderAcceptedEvent,
                 OrderCancelledEvent,
                 OrderRejectedEvent,
                 OrderExpiredEvent,

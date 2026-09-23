@@ -20,7 +20,6 @@ class BalanceReservationDtoTest {
     void shouldSerializeReserveBalanceDtos() throws Exception {
         UUID userId = UUID.randomUUID();
         UUID orderId = UUID.randomUUID();
-        UUID reservationId = UUID.randomUUID();
 
         ReserveBalanceRequest request =
                 new ReserveBalanceRequest(userId, orderId, "USDT", new BigDecimal("1000.50000000"));
@@ -36,7 +35,6 @@ class BalanceReservationDtoTest {
 
         ReserveBalanceResponse response =
                 new ReserveBalanceResponse(
-                        reservationId,
                         userId,
                         orderId,
                         "USDT",

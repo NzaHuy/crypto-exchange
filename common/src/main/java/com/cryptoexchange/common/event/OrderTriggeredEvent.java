@@ -4,7 +4,6 @@ import com.cryptoexchange.common.enums.OrderSide;
 import com.cryptoexchange.common.enums.OrderStatus;
 import com.cryptoexchange.common.enums.TimeInForce;
 import com.fasterxml.jackson.annotation.JsonFormat;
-import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
@@ -27,8 +26,8 @@ import java.util.UUID;
  * @param clientOrderId optional client-assigned tracking ID
  * @param symbol trading pair symbol
  * @param side BUY or SELL
- * @param quantity total order quantity
  * @param price resulting active limit price placed on the order book
+ * @param quantity total order quantity
  * @param timeInForce GTC, IOC, or FOK
  * @param stopPrice activation trigger price that was crossed
  * @param status resulting order lifecycle status (typically NEW)
@@ -42,8 +41,8 @@ public record OrderTriggeredEvent(
         String clientOrderId,
         @NotBlank String symbol,
         @NotNull OrderSide side,
-        @NotNull @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal quantity,
         @NotNull @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal price,
+        @NotNull @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal quantity,
         @NotNull TimeInForce timeInForce,
         @NotNull @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal stopPrice,
         @NotNull OrderStatus status)
@@ -61,9 +60,9 @@ public record OrderTriggeredEvent(
             UUID userId,
             String symbol,
             OrderSide side,
+            BigDecimal price,
             BigDecimal quantity,
-            BigDecimal stopPrice,
-            BigDecimal price) {
+            BigDecimal stopPrice) {
         this(
                 eventId,
                 timestamp,
@@ -73,20 +72,10 @@ public record OrderTriggeredEvent(
                 null,
                 symbol,
                 side,
-                quantity,
                 price,
+                quantity,
                 TimeInForce.GTC,
                 stopPrice,
                 OrderStatus.NEW);
-    }
-
-    /**
-     * Alias for {@code price} for backward compatibility.
-     *
-     * @return active limit price
-     */
-    @JsonIgnore
-    public BigDecimal limitPrice() {
-        return price;
     }
 }
