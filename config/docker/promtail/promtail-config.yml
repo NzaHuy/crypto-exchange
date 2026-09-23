@@ -15,14 +15,14 @@ scrape_configs:
       - host: unix:///var/run/docker.sock
         refresh_interval: 5s
     relabel_configs:
-      # Drop Promtail and Loki containers to avoid infinite circular log loops
+      # Drop Promtail, Loki, and external containers to avoid loops and noise
       - source_labels: ['__meta_docker_container_name']
-        regex: '/?(crypto-promtail|crypto-loki)'
+        regex: '/?(crypto-promtail|crypto-loki|crypto-strategy-lab.*)'
         action: drop
 
-      # Only scrape project containers belonging to crypto-exchange stack
+      # Only scrape project containers prefixed with crypto- (satisfies ADR 0009)
       - source_labels: ['__meta_docker_container_name']
-        regex: '/?(crypto-(?:postgres|redis|kafka|kafka-init|kafka-ui|prometheus|jaeger|api-gateway|auth-service|trading-service|wallet-service|market-data-service).*)'
+        regex: '/?crypto-.*'
         action: keep
 
       # Map container ID to Docker log file path on host volume
