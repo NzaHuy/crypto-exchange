@@ -25,6 +25,15 @@ public record CancelOrderCommand(
         @NotNull @Valid Symbol symbol)
         implements OrderCommand {
 
+    /** Compact constructor enforcing non-null invariants. */
+    public CancelOrderCommand {
+        java.util.Objects.requireNonNull(commandId, "commandId must not be null");
+        java.util.Objects.requireNonNull(timestamp, "timestamp must not be null");
+        java.util.Objects.requireNonNull(orderId, "orderId must not be null");
+        java.util.Objects.requireNonNull(userId, "userId must not be null");
+        java.util.Objects.requireNonNull(symbol, "symbol must not be null");
+    }
+
     /** Convenience constructor accepting symbol as String. */
     public CancelOrderCommand(
             UUID commandId,

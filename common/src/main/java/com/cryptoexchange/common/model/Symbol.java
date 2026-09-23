@@ -34,8 +34,10 @@ public record Symbol(@NotNull @JsonValue String value) implements Comparable<Sym
                     "Invalid trading pair symbol format '%s'. Must match 'BASE_QUOTE' in uppercase alphanumeric."
                             .formatted(value));
         }
-        String[] parts = value.split("_", 2);
-        if (parts[0].equals(parts[1])) {
+        int delimiterIndex = value.indexOf('_');
+        String base = value.substring(0, delimiterIndex);
+        String quote = value.substring(delimiterIndex + 1);
+        if (base.equals(quote)) {
             throw new IllegalArgumentException(
                     "Base asset and quote asset cannot be identical: '%s'".formatted(value));
         }
@@ -84,7 +86,7 @@ public record Symbol(@NotNull @JsonValue String value) implements Comparable<Sym
      * @return base asset code string
      */
     public String baseAsset() {
-        return value.split("_", 2)[0];
+        return value.substring(0, value.indexOf('_'));
     }
 
     /**
@@ -93,7 +95,7 @@ public record Symbol(@NotNull @JsonValue String value) implements Comparable<Sym
      * @return quote asset code string
      */
     public String quoteAsset() {
-        return value.split("_", 2)[1];
+        return value.substring(value.indexOf('_') + 1);
     }
 
     /**

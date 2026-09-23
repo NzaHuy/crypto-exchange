@@ -40,7 +40,7 @@ public record OrderExpiredEvent(
         @NotNull @Positive @JsonFormat(shape = JsonFormat.Shape.STRING)
                 BigDecimal remainingQuantity,
         @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal quoteAmount)
-        implements OrderTerminationEvent {
+        implements DomainEvent, OrderTerminationEvent {
 
     /** Convenience constructor accepting symbol as String. */
     public OrderExpiredEvent(

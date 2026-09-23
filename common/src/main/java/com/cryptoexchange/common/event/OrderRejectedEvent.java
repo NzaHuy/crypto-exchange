@@ -44,7 +44,7 @@ public record OrderRejectedEvent(
         @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal quoteAmount,
         @NotNull ErrorCode reasonCode,
         String reasonMessage)
-        implements OrderTerminationEvent {
+        implements DomainEvent, OrderTerminationEvent {
 
     /** Convenience constructor accepting symbol as String. */
     public OrderRejectedEvent(

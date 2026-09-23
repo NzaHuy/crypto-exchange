@@ -21,8 +21,29 @@ import java.util.UUID;
     @JsonSubTypes.Type(value = OrderRejectedEvent.class, name = "ORDER_REJECTED"),
     @JsonSubTypes.Type(value = OrderExpiredEvent.class, name = "ORDER_EXPIRED")
 })
-public sealed interface OrderTerminationEvent extends DomainEvent
+public sealed interface OrderTerminationEvent
         permits OrderCancelledEvent, OrderExpiredEvent, OrderRejectedEvent {
+
+    /**
+     * Unique identifier for this event.
+     *
+     * @return unique event UUID
+     */
+    UUID eventId();
+
+    /**
+     * Timestamp when the event occurred in UTC.
+     *
+     * @return creation instant
+     */
+    java.time.Instant timestamp();
+
+    /**
+     * Distributed tracing identifier for correlation across services.
+     *
+     * @return trace identifier string, or null if unassigned
+     */
+    String traceId();
 
     /**
      * ID of the terminated order.

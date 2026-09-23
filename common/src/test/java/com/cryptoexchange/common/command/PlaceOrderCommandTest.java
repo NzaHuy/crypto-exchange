@@ -277,4 +277,40 @@ class PlaceOrderCommandTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("MARKET orders must not specify a price");
     }
+
+    @Test
+    @DisplayName("PlaceOrderCommand serializes and deserializes as polymorphic OrderCommand JSON")
+    void shouldSerializeAndDeserializeJson() throws Exception {
+        com.fasterxml.jackson.databind.ObjectMapper mapper =
+                new com.fasterxml.jackson.databind.ObjectMapper();
+        mapper.registerModule(new com.fasterxml.jackson.datatype.jsr310.JavaTimeModule());
+        mapper.disable(
+                com.fasterxml.jackson.databind.SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+
+        PlaceOrderCommand cmd =
+                new PlaceOrderCommand(
+                        UUID.randomUUID(),
+                        Instant.parse("2026-09-23T10:00:00Z"),
+                        "trace-place",
+                        UUID.randomUUID(),
+                        UUID.randomUUID(),
+                        "client-123",
+                        Symbol.of("BTC_USDT"),
+                        OrderSide.BUY,
+                        OrderType.LIMIT,
+                        new BigDecimal("65000.50"),
+                        new BigDecimal("1.50"),
+                        TimeInForce.GTC,
+                        null);
+
+        String json = mapper.writeValueAsString(cmd);
+        com.fasterxml.jackson.databind.JsonNode node = mapper.readTree(json);
+        assertThat(node.get("commandType").asText()).isEqualTo("PLACE_ORDER");
+        assertThat(node.get("symbol").asText()).isEqualTo("BTC_USDT");
+        assertThat(node.get("price").asText()).isEqualTo("65000.50");
+        assertThat(node.get("quantity").asText()).isEqualTo("1.50");
+
+        PlaceOrderCommand deserialized = mapper.readValue(json, PlaceOrderCommand.class);
+        assertThat(deserialized).isEqualTo(cmd);
+    }
 }
