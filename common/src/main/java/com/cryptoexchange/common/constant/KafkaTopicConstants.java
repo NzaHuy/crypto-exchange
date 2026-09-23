@@ -15,6 +15,19 @@ public final class KafkaTopicConstants {
     /** Market data ticks including real-time ticker and candlestick updates. */
     public static final String MARKET_DATA_TICKS = "marketdata.ticks";
 
+    /** Standard suffix appended to topic names for Dead Letter Topics (DLT/DLQ). */
+    public static final String DLT_SUFFIX = ".DLT";
+
+    /**
+     * Resolves the canonical Dead Letter Topic (DLT) name for a given base topic.
+     *
+     * @param baseTopic canonical topic name
+     * @return DLT topic name (e.g. "trading.order-commands.DLT")
+     */
+    public static String dltTopic(String baseTopic) {
+        return baseTopic + DLT_SUFFIX;
+    }
+
     private KafkaTopicConstants() {
         // Prevent instantiation of constant utility class
     }

@@ -21,4 +21,5 @@ public record CancelOrderCommand(
         String traceId,
         @NotNull UUID orderId,
         @NotNull UUID userId,
-        @NotBlank String symbol) {}
+        @NotBlank String symbol)
+        implements OrderCommand {}

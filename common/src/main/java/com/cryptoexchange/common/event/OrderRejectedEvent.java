@@ -5,6 +5,7 @@ import com.cryptoexchange.common.enums.OrderSide;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
@@ -24,6 +25,7 @@ import java.util.UUID;
  * @param side BUY or SELL
  * @param price order price (null for pure MARKET orders)
  * @param quantity order quantity attempted
+ * @param quoteAmount held quote currency amount to release (for BUY orders); null if not applicable
  * @param reasonCode programmatic error code (e.g. CIRCUIT_BREAKER_TRIGGERED)
  * @param reasonMessage descriptive explanation of rejection
  */
@@ -35,8 +37,9 @@ public record OrderRejectedEvent(
         @NotNull UUID userId,
         @NotBlank String symbol,
         @NotNull OrderSide side,
-        @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal price,
-        @NotNull @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal quantity,
+        @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal price,
+        @NotNull @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal quantity,
+        @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal quoteAmount,
         @NotNull ErrorCode reasonCode,
         String reasonMessage)
         implements DomainEvent {}

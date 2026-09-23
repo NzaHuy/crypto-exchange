@@ -38,8 +38,8 @@ public record OrderTriggeredEvent(
         @NotBlank String symbol,
         @NotNull OrderSide side,
         @NotNull @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal quantity,
-        @NotNull @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal stopPrice,
-        @NotNull @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal limitPrice,
+        @NotNull @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal stopPrice,
+        @NotNull @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal limitPrice,
         @NotNull OrderStatus status)
         implements DomainEvent {
 

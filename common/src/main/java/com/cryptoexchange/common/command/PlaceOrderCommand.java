@@ -38,7 +38,8 @@ public record PlaceOrderCommand(
         @NotBlank String symbol,
         @NotNull OrderSide side,
         @NotNull OrderType type,
-        @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal price,
+        @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal price,
         @NotNull @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal quantity,
         @NotNull TimeInForce timeInForce,
-        @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal stopPrice) {}
+        @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal stopPrice)
+        implements OrderCommand {}

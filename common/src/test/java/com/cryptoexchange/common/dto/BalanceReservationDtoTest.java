@@ -47,8 +47,8 @@ class BalanceReservationDtoTest {
         JsonNode respNode = objectMapper.readTree(respJson);
         assertThat(respNode.get("reservedAmount").isTextual()).isTrue();
         assertThat(respNode.get("reservedAmount").asText()).isEqualTo("1000.50000000");
-        assertThat(respNode.get("remainingAvailable").isTextual()).isTrue();
-        assertThat(respNode.get("remainingAvailable").asText()).isEqualTo("8999.50000000");
+        assertThat(respNode.get("availableBalance").isTextual()).isTrue();
+        assertThat(respNode.get("availableBalance").asText()).isEqualTo("8999.50000000");
 
         ReserveBalanceResponse deserializedResp =
                 objectMapper.readValue(respJson, ReserveBalanceResponse.class);

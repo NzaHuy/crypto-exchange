@@ -15,7 +15,7 @@ import java.util.UUID;
  * @param orderId ID of the order associated with this reservation
  * @param asset asset currency reserved
  * @param reservedAmount amount locked for the order
- * @param remainingAvailable balance remaining available for other orders or withdrawal
+ * @param availableBalance balance remaining available for other orders or withdrawal
  */
 public record ReserveBalanceResponse(
         @NotNull UUID reservationId,
@@ -25,4 +25,4 @@ public record ReserveBalanceResponse(
         @NotNull @PositiveOrZero @JsonFormat(shape = JsonFormat.Shape.STRING)
                 BigDecimal reservedAmount,
         @NotNull @PositiveOrZero @JsonFormat(shape = JsonFormat.Shape.STRING)
-                BigDecimal remainingAvailable) {}
+                BigDecimal availableBalance) {}

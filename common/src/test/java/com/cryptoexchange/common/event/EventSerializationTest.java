@@ -2,6 +2,10 @@ package com.cryptoexchange.common.event;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.cryptoexchange.common.command.CancelOrderCommand;
+import com.cryptoexchange.common.command.OrderCommand;
+import com.cryptoexchange.common.command.PlaceOrderCommand;
+import com.cryptoexchange.common.enums.CancellationReason;
 import com.cryptoexchange.common.enums.OrderSide;
 import com.cryptoexchange.common.enums.OrderStatus;
 import com.cryptoexchange.common.enums.OrderType;
@@ -257,12 +261,14 @@ class EventSerializationTest {
                         OrderSide.BUY,
                         new BigDecimal("70000.00000000"),
                         new BigDecimal("1.50000000"),
+                        new BigDecimal("105000.00000000"),
                         com.cryptoexchange.common.enums.ErrorCode.CIRCUIT_BREAKER_TRIGGERED,
                         "Price deviated by 12%");
 
         assertThat(event.side()).isEqualTo(OrderSide.BUY);
         assertThat(event.price()).isEqualTo(new BigDecimal("70000.00000000"));
         assertThat(event.quantity()).isEqualTo(new BigDecimal("1.50000000"));
+        assertThat(event.quoteAmount()).isEqualTo(new BigDecimal("105000.00000000"));
         assertThat(event.reasonCode())
                 .isEqualTo(com.cryptoexchange.common.enums.ErrorCode.CIRCUIT_BREAKER_TRIGGERED);
         assertThat(event.reasonMessage()).isEqualTo("Price deviated by 12%");
@@ -270,6 +276,7 @@ class EventSerializationTest {
         String json = objectMapper.writeValueAsString(event);
         JsonNode node = objectMapper.readTree(json);
         assertThat(node.get("reasonCode").asText()).isEqualTo("CIRCUIT_BREAKER_TRIGGERED");
+        assertThat(node.get("quoteAmount").asText()).isEqualTo("105000.00000000");
 
         OrderRejectedEvent deserialized = objectMapper.readValue(json, OrderRejectedEvent.class);
         assertThat(deserialized).isEqualTo(event);
@@ -341,7 +348,8 @@ class EventSerializationTest {
                         OrderSide.BUY,
                         new BigDecimal("65000.00000000"),
                         new BigDecimal("0.25000000"),
-                        "User requested");
+                        new BigDecimal("16250.00000000"),
+                        CancellationReason.USER_REQUESTED);
 
         String eventType =
                 switch (event) {
@@ -381,17 +389,20 @@ class EventSerializationTest {
                         OrderSide.SELL,
                         new BigDecimal("65000.00000000"),
                         new BigDecimal("0.75000000"),
-                        "User requested");
+                        null,
+                        CancellationReason.USER_REQUESTED);
 
         String cancelledJson = objectMapper.writeValueAsString(cancelled);
         JsonNode cancelledNode = objectMapper.readTree(cancelledJson);
         assertThat(cancelledNode.get("remainingQuantity").isTextual()).isTrue();
         assertThat(cancelledNode.get("remainingQuantity").asText()).isEqualTo("0.75000000");
+        assertThat(cancelledNode.get("reason").asText()).isEqualTo("USER_REQUESTED");
 
         OrderCancelledEvent deserializedCancelled =
                 objectMapper.readValue(cancelledJson, OrderCancelledEvent.class);
         assertThat(deserializedCancelled.remainingQuantity())
                 .isEqualTo(new BigDecimal("0.75000000"));
+        assertThat(deserializedCancelled.reason()).isEqualTo(CancellationReason.USER_REQUESTED);
 
         OrderExpiredEvent expired =
                 new OrderExpiredEvent(
@@ -403,15 +414,74 @@ class EventSerializationTest {
                         "BTC_USDT",
                         OrderSide.BUY,
                         new BigDecimal("64000.00000000"),
-                        new BigDecimal("1.25000000"));
+                        new BigDecimal("1.25000000"),
+                        new BigDecimal("80000.00000000"));
 
         String expiredJson = objectMapper.writeValueAsString(expired);
         JsonNode expiredNode = objectMapper.readTree(expiredJson);
         assertThat(expiredNode.get("remainingQuantity").isTextual()).isTrue();
         assertThat(expiredNode.get("remainingQuantity").asText()).isEqualTo("1.25000000");
+        assertThat(expiredNode.get("quoteAmount").asText()).isEqualTo("80000.00000000");
 
         OrderExpiredEvent deserializedExpired =
                 objectMapper.readValue(expiredJson, OrderExpiredEvent.class);
         assertThat(deserializedExpired.remainingQuantity()).isEqualTo(new BigDecimal("1.25000000"));
+        assertThat(deserializedExpired.quoteAmount()).isEqualTo(new BigDecimal("80000.00000000"));
+    }
+
+    @Test
+    @DisplayName("OrderCommand polymorphic serialization and deserialization works via commandType")
+    void shouldPolymorphicallySerializeAndDeserializeOrderCommands() throws Exception {
+        UUID placeCmdId = UUID.randomUUID();
+        UUID cancelCmdId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        Instant now = Instant.parse("2026-09-22T10:15:30.00Z");
+
+        OrderCommand placeCmd =
+                new PlaceOrderCommand(
+                        placeCmdId,
+                        now,
+                        "trace-place",
+                        orderId,
+                        userId,
+                        "client-1",
+                        "BTC_USDT",
+                        OrderSide.BUY,
+                        OrderType.LIMIT,
+                        new BigDecimal("65000.00000000"),
+                        new BigDecimal("1.00000000"),
+                        TimeInForce.GTC,
+                        null);
+
+        String placeJson = objectMapper.writeValueAsString(placeCmd);
+        JsonNode placeNode = objectMapper.readTree(placeJson);
+        assertThat(placeNode.get("commandType").asText()).isEqualTo("PLACE_ORDER");
+
+        OrderCommand deserializedPlace = objectMapper.readValue(placeJson, OrderCommand.class);
+        assertThat(deserializedPlace).isInstanceOf(PlaceOrderCommand.class);
+        assertThat(deserializedPlace.commandId()).isEqualTo(placeCmdId);
+        assertThat(deserializedPlace.orderId()).isEqualTo(orderId);
+
+        OrderCommand cancelCmd =
+                new CancelOrderCommand(
+                        cancelCmdId, now, "trace-cancel", orderId, userId, "BTC_USDT");
+
+        String cancelJson = objectMapper.writeValueAsString(cancelCmd);
+        JsonNode cancelNode = objectMapper.readTree(cancelJson);
+        assertThat(cancelNode.get("commandType").asText()).isEqualTo("CANCEL_ORDER");
+
+        OrderCommand deserializedCancel = objectMapper.readValue(cancelJson, OrderCommand.class);
+        assertThat(deserializedCancel).isInstanceOf(CancelOrderCommand.class);
+        assertThat(deserializedCancel.commandId()).isEqualTo(cancelCmdId);
+        assertThat(deserializedCancel.symbol()).isEqualTo("BTC_USDT");
+
+        // Java 21 exhaustiveness test
+        String cmdAction =
+                switch (deserializedCancel) {
+                    case PlaceOrderCommand p -> "PLACE";
+                    case CancelOrderCommand c -> "CANCEL";
+                };
+        assertThat(cmdAction).isEqualTo("CANCEL");
     }
 }
