@@ -17,9 +17,14 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.utility.DockerImageName;
 
 @SpringBootTest
 class WalletFlywayMigrationIT {
+
+    private static final DockerImageName TIMESCALE_IMAGE =
+            DockerImageName.parse("timescale/timescaledb:2.16.1-pg16")
+                    .asCompatibleSubstituteFor("postgres");
 
     private static PostgreSQLContainer<?> container;
 
@@ -33,7 +38,7 @@ class WalletFlywayMigrationIT {
             registry.add("spring.datasource.password", () -> "crypto_secret");
         } else {
             container =
-                    new PostgreSQLContainer<>("timescale/timescaledb:2.16.1-pg16")
+                    new PostgreSQLContainer<>(TIMESCALE_IMAGE)
                             .withDatabaseName("wallet_db")
                             .withUsername("crypto_admin")
                             .withPassword("crypto_secret");
