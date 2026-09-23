@@ -42,6 +42,7 @@ val integrationTest =
         testClassesDirs = integrationTestSourceSet.output.classesDirs
         classpath = integrationTestSourceSet.runtimeClasspath
         useJUnitPlatform()
+        include("**/*IT.class", "**/*Test.class", "**/*Tests.class")
         shouldRunAfter(tasks.named("test"))
         testLogging {
             events("passed", "skipped", "failed")
@@ -79,9 +80,30 @@ val jacocoTestReport =
         classDirectories.setFrom(jacocoClassDirectories)
     }
 
+val jacocoTestCoverageVerification =
+    tasks.named<JacocoCoverageVerification>("jacocoTestCoverageVerification") {
+        dependsOn(tasks.named("test"))
+        classDirectories.setFrom(jacocoClassDirectories)
+        violationRules {
+            rule {
+                limit {
+                    counter = "LINE"
+                    value = "COVEREDRATIO"
+                    minimum = "0.80".toBigDecimal()
+                }
+                limit {
+                    counter = "INSTRUCTION"
+                    value = "COVEREDRATIO"
+                    minimum = "0.80".toBigDecimal()
+                }
+            }
+        }
+    }
+
 tasks.named("check") {
     dependsOn(integrationTest)
     dependsOn(jacocoTestReport)
+    dependsOn(jacocoTestCoverageVerification)
 }
 
 spotless {

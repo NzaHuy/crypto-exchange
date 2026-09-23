@@ -1,4 +1,4 @@
-package com.cryptoexchange.trading;
+package com.cryptoexchange.auth;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -8,6 +8,7 @@ import java.net.Socket;
 import java.util.List;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.MigrationInfo;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -18,27 +19,34 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.PostgreSQLContainer;
 
 @SpringBootTest
-class TradingFlywayMigrationIntegrationTest {
+class AuthFlywayMigrationIT {
 
     private static PostgreSQLContainer<?> container;
 
+    @SuppressWarnings("resource")
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) {
         if (isLocalPostgresReachable()) {
-            registry.add(
-                    "spring.datasource.url", () -> "jdbc:postgresql://localhost:5432/trading_db");
+            registry.add("spring.datasource.url", () -> "jdbc:postgresql://localhost:5432/auth_db");
             registry.add("spring.datasource.username", () -> "crypto_admin");
             registry.add("spring.datasource.password", () -> "crypto_secret");
         } else {
             container =
                     new PostgreSQLContainer<>("timescale/timescaledb:2.16.1-pg16")
-                            .withDatabaseName("trading_db")
+                            .withDatabaseName("auth_db")
                             .withUsername("crypto_admin")
                             .withPassword("crypto_secret");
             container.start();
             registry.add("spring.datasource.url", container::getJdbcUrl);
             registry.add("spring.datasource.username", container::getUsername);
             registry.add("spring.datasource.password", container::getPassword);
+        }
+    }
+
+    @AfterAll
+    static void tearDown() {
+        if (container != null) {
+            container.stop();
         }
     }
 
@@ -56,7 +64,7 @@ class TradingFlywayMigrationIntegrationTest {
     @Autowired private JdbcTemplate jdbcTemplate;
 
     @Test
-    @DisplayName("Flyway applies V1 migration successfully on trading_db")
+    @DisplayName("Flyway applies V1 migration successfully on auth_db")
     void shouldApplyV1MigrationSuccessfully() {
         MigrationInfo[] applied = flyway.info().applied();
         assertThat(applied).isNotEmpty();
@@ -66,8 +74,8 @@ class TradingFlywayMigrationIntegrationTest {
     }
 
     @Test
-    @DisplayName("trading_db contains all required tables and indexes")
-    void shouldContainAllTradingTablesAndIndexes() {
+    @DisplayName("auth_db contains all required tables and constraints")
+    void shouldContainAllAuthTablesAndConstraints() {
         List<String> tables =
                 jdbcTemplate.queryForList(
                         "SELECT table_name FROM information_schema.tables WHERE table_schema ="
@@ -75,30 +83,14 @@ class TradingFlywayMigrationIntegrationTest {
                         String.class);
 
         assertThat(tables)
-                .contains("trading_pairs", "orders", "trades", "processed_events", "outbox_events");
+                .contains("users", "two_factor_secrets", "backup_codes", "refresh_tokens");
 
-        // Verify partial unique index on orders client_order_id
-        Integer orderClientIndexCount =
+        // Verify partial index on active refresh tokens
+        Integer partialIndexCount =
                 jdbcTemplate.queryForObject(
-                        "SELECT count(*) FROM pg_indexes WHERE tablename = 'orders' AND indexname ="
-                                + " 'uq_orders_user_client_order_id'",
+                        "SELECT count(*) FROM pg_indexes WHERE tablename = 'refresh_tokens' AND"
+                                + " indexname = 'idx_refresh_tokens_active'",
                         Integer.class);
-        assertThat(orderClientIndexCount).isEqualTo(1);
-
-        // Verify filled_quote_quantity column exists and filled_quote_qty does not
-        List<String> orderColumns =
-                jdbcTemplate.queryForList(
-                        "SELECT column_name FROM information_schema.columns WHERE table_name = 'orders'",
-                        String.class);
-        assertThat(orderColumns).contains("filled_quote_quantity", "filled_quantity");
-        assertThat(orderColumns).doesNotContain("filled_quote_qty");
-
-        // Verify partial index on pending outbox events
-        Integer outboxIndexCount =
-                jdbcTemplate.queryForObject(
-                        "SELECT count(*) FROM pg_indexes WHERE tablename = 'outbox_events' AND"
-                                + " indexname = 'idx_outbox_events_pending'",
-                        Integer.class);
-        assertThat(outboxIndexCount).isEqualTo(1);
+        assertThat(partialIndexCount).isEqualTo(1);
     }
 }

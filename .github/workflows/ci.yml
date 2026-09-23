@@ -147,7 +147,7 @@ jobs:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
       - name: Run Unit Tests & JaCoCo Report
-        run: ./gradlew test jacocoTestReport --parallel
+        run: ./gradlew test jacocoTestReport jacocoTestCoverageVerification --parallel
 
       - name: Generate Code Coverage & Test Summary
         if: always()

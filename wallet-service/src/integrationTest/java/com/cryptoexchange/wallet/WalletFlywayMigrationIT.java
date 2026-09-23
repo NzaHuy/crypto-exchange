@@ -8,6 +8,7 @@ import java.net.Socket;
 import java.util.List;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.MigrationInfo;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -18,10 +19,11 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.PostgreSQLContainer;
 
 @SpringBootTest
-class WalletFlywayMigrationIntegrationTest {
+class WalletFlywayMigrationIT {
 
     private static PostgreSQLContainer<?> container;
 
+    @SuppressWarnings("resource")
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) {
         if (isLocalPostgresReachable()) {
@@ -39,6 +41,13 @@ class WalletFlywayMigrationIntegrationTest {
             registry.add("spring.datasource.url", container::getJdbcUrl);
             registry.add("spring.datasource.username", container::getUsername);
             registry.add("spring.datasource.password", container::getPassword);
+        }
+    }
+
+    @AfterAll
+    static void tearDown() {
+        if (container != null) {
+            container.stop();
         }
     }
 
