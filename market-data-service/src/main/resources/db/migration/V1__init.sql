@@ -49,8 +49,8 @@ WITH NO DATA;
 --
 -- Examples:
 -- CREATE MATERIALIZED VIEW candles_5m WITH (timescaledb.continuous) AS
--- SELECT time_bucket('5 minutes', time) AS bucket, symbol,
---        FIRST(price, time) AS open, MAX(price) AS high, MIN(price) AS low, LAST(price, time) AS close,
+-- SELECT time_bucket('5 minutes', executed_at) AS bucket, symbol,
+--        FIRST(price, executed_at) AS open, MAX(price) AS high, MIN(price) AS low, LAST(price, executed_at) AS close,
 --        SUM(quantity) AS volume, SUM(quote_quantity) AS quote_volume, COUNT(*) AS trade_count
 -- FROM trades GROUP BY bucket, symbol WITH NO DATA;
 --
