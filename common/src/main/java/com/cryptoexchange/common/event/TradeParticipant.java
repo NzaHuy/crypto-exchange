@@ -42,18 +42,6 @@ public record TradeParticipant(
         @PositiveOrZero @JsonFormat(shape = JsonFormat.Shape.STRING)
                 BigDecimal releasedQuoteAmount) {
 
-    /** Convenience constructor omitting {@code orderPrice} and {@code releasedQuoteAmount}. */
-    public TradeParticipant(
-            UUID orderId,
-            UUID userId,
-            OrderSide side,
-            BigDecimal fee,
-            String feeAsset,
-            OrderStatus status,
-            BigDecimal cumulativeFilledQuantity) {
-        this(orderId, userId, side, fee, feeAsset, status, cumulativeFilledQuantity, null, null);
-    }
-
     /**
      * Checks if this participant was on the BUY side of the trade.
      *

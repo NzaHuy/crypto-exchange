@@ -30,7 +30,7 @@ import java.util.UUID;
  * @param quantity total order quantity
  * @param timeInForce GTC, IOC, or FOK
  * @param stopPrice activation trigger price that was crossed
- * @param status resulting order lifecycle status (typically NEW)
+ * @param status resulting order lifecycle status (typically TRIGGERED)
  */
 public record OrderTriggeredEvent(
         @NotNull UUID eventId,
@@ -49,7 +49,7 @@ public record OrderTriggeredEvent(
         implements DomainEvent {
 
     /**
-     * Convenience constructor defaulting {@code status} to {@link OrderStatus#NEW} and {@code
+     * Convenience constructor defaulting {@code status} to {@link OrderStatus#TRIGGERED} and {@code
      * timeInForce} to GTC.
      */
     public OrderTriggeredEvent(

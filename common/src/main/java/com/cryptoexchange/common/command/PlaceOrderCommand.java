@@ -55,31 +55,37 @@ public record PlaceOrderCommand(
         Objects.requireNonNull(side, "side must not be null");
         Objects.requireNonNull(type, "type must not be null");
         Objects.requireNonNull(quantity, "quantity must not be null");
-        if (timeInForce == null) {
-            timeInForce = (type == OrderType.MARKET) ? TimeInForce.IOC : TimeInForce.GTC;
-        }
         if (type == OrderType.MARKET) {
+            if (timeInForce != null && timeInForce != TimeInForce.IOC) {
+                throw new IllegalArgumentException("MARKET orders only support IOC time-in-force");
+            }
+            timeInForce = TimeInForce.IOC;
             if (price != null) {
                 throw new IllegalArgumentException("MARKET orders must not specify a price");
             }
             if (stopPrice != null) {
                 throw new IllegalArgumentException("MARKET orders must not specify a stopPrice");
             }
-        } else if (type == OrderType.LIMIT) {
-            if (price == null) {
-                throw new IllegalArgumentException("LIMIT orders require a non-null price");
+        } else {
+            if (timeInForce == null) {
+                timeInForce = TimeInForce.GTC;
             }
-            if (stopPrice != null) {
-                throw new IllegalArgumentException("LIMIT orders must not specify a stopPrice");
-            }
-        } else if (type == OrderType.STOP_LIMIT) {
-            if (stopPrice == null) {
-                throw new IllegalArgumentException(
-                        "STOP_LIMIT orders require a non-null stopPrice");
-            }
-            if (price == null) {
-                throw new IllegalArgumentException(
-                        "STOP_LIMIT orders require a non-null limit price");
+            if (type == OrderType.LIMIT) {
+                if (price == null) {
+                    throw new IllegalArgumentException("LIMIT orders require a non-null price");
+                }
+                if (stopPrice != null) {
+                    throw new IllegalArgumentException("LIMIT orders must not specify a stopPrice");
+                }
+            } else if (type == OrderType.STOP_LIMIT) {
+                if (stopPrice == null) {
+                    throw new IllegalArgumentException(
+                            "STOP_LIMIT orders require a non-null stopPrice");
+                }
+                if (price == null) {
+                    throw new IllegalArgumentException(
+                            "STOP_LIMIT orders require a non-null limit price");
+                }
             }
         }
     }

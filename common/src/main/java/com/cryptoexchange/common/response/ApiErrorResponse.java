@@ -1,9 +1,6 @@
 package com.cryptoexchange.common.response;
 
 import com.cryptoexchange.common.enums.ErrorCode;
-import com.fasterxml.jackson.annotation.JsonFormat;
-import com.fasterxml.jackson.annotation.JsonInclude;
-import java.time.Instant;
 import java.util.List;
 
 /**
@@ -17,15 +14,14 @@ import java.util.List;
  * @param traceId distributed tracing correlation identifier
  * @param errors list of specific field validation errors, if applicable
  */
-@JsonInclude(JsonInclude.Include.NON_NULL)
 public record ApiErrorResponse(
         int status,
         String code,
         String message,
-        @JsonFormat(shape = JsonFormat.Shape.NUMBER_INT) Instant timestamp,
+        long timestamp,
         String path,
         String traceId,
-        @JsonInclude(JsonInclude.Include.NON_EMPTY) List<ValidationError> errors) {
+        List<ValidationError> errors) {
 
     /** Compact constructor ensuring defensive immutability for the errors list. */
     public ApiErrorResponse {
@@ -44,7 +40,7 @@ public record ApiErrorResponse(
      */
     public static ApiErrorResponse of(
             int status, String code, String message, String path, String traceId) {
-        return new ApiErrorResponse(status, code, message, Instant.now(), path, traceId, List.of());
+        return of(status, code, message, path, traceId, List.of());
     }
 
     /**
@@ -65,7 +61,8 @@ public record ApiErrorResponse(
             String path,
             String traceId,
             List<ValidationError> errors) {
-        return new ApiErrorResponse(status, code, message, Instant.now(), path, traceId, errors);
+        return new ApiErrorResponse(
+                status, code, message, System.currentTimeMillis(), path, traceId, errors);
     }
 
     /**
@@ -81,13 +78,6 @@ public record ApiErrorResponse(
             ErrorCode errorCode, String message, String path, String traceId) {
         String msg =
                 (message != null && !message.isBlank()) ? message : errorCode.getDefaultMessage();
-        return new ApiErrorResponse(
-                errorCode.getHttpStatus(),
-                errorCode.name(),
-                msg,
-                Instant.now(),
-                path,
-                traceId,
-                List.of());
+        return of(errorCode.getHttpStatus(), errorCode.name(), msg, path, traceId, List.of());
     }
 }

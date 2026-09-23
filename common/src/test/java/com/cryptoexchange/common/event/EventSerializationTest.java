@@ -52,7 +52,9 @@ class EventSerializationTest {
                         new BigDecimal("0.00010000"),
                         "BTC",
                         OrderStatus.FILLED,
-                        new BigDecimal("0.50000000"));
+                        new BigDecimal("0.50000000"),
+                        new BigDecimal("65000.50000000"),
+                        null);
 
         TradeParticipant taker =
                 new TradeParticipant(
@@ -62,7 +64,9 @@ class EventSerializationTest {
                         new BigDecimal("32.50000000"),
                         "USDT",
                         OrderStatus.PARTIALLY_FILLED,
-                        new BigDecimal("0.50000000"));
+                        new BigDecimal("0.50000000"),
+                        new BigDecimal("65000.50000000"),
+                        BigDecimal.ZERO);
 
         TradeExecutedEvent event =
                 new TradeExecutedEvent(
@@ -109,7 +113,9 @@ class EventSerializationTest {
                         new BigDecimal("0.00010000"),
                         "BTC",
                         OrderStatus.FILLED,
-                        new BigDecimal("0.50000000"));
+                        new BigDecimal("0.50000000"),
+                        new BigDecimal("65000.00"),
+                        null);
         TradeParticipant makerBuy2 =
                 new TradeParticipant(
                         UUID.randomUUID(),
@@ -118,7 +124,9 @@ class EventSerializationTest {
                         new BigDecimal("0.00010000"),
                         "BTC",
                         OrderStatus.FILLED,
-                        new BigDecimal("0.50000000"));
+                        new BigDecimal("0.50000000"),
+                        new BigDecimal("65000.00"),
+                        null);
         TradeParticipant takerSell =
                 new TradeParticipant(
                         UUID.randomUUID(),
@@ -127,7 +135,9 @@ class EventSerializationTest {
                         new BigDecimal("32.50000000"),
                         "USDT",
                         OrderStatus.PARTIALLY_FILLED,
-                        new BigDecimal("0.50000000"));
+                        new BigDecimal("0.50000000"),
+                        null,
+                        null);
 
         assertThat(makerBuy.isBuy()).isTrue();
         assertThat(makerBuy.isSell()).isFalse();
@@ -563,6 +573,25 @@ class EventSerializationTest {
                                         null))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("MARKET orders must not specify a price");
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () ->
+                                new PlaceOrderCommand(
+                                        cmdId,
+                                        now,
+                                        "trace",
+                                        orderId,
+                                        userId,
+                                        null,
+                                        "BTC_USDT",
+                                        OrderSide.BUY,
+                                        OrderType.MARKET,
+                                        null,
+                                        new BigDecimal("0.50000000"),
+                                        TimeInForce.GTC,
+                                        null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("MARKET orders only support IOC time-in-force");
 
         // LIMIT order defaults timeInForce to GTC and rejects stopPrice
         PlaceOrderCommand limitCmd =

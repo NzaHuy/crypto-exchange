@@ -12,14 +12,8 @@ public final class HeaderConstants {
     /** Distributed tracing identifier header propagated across HTTP calls. */
     public static final String X_TRACE_ID = "X-Trace-Id";
 
-    /** Standard W3C distributed tracing context propagation header. */
-    public static final String TRACEPARENT = "traceparent";
-
     /** Standard HTTP Authorization header. */
     public static final String AUTHORIZATION = "Authorization";
-
-    /** Standard prefix for Bearer tokens in Authorization header. */
-    public static final String BEARER_PREFIX = "Bearer ";
 
     /** Rate limit maximum requests quota header returned by API Gateway. */
     public static final String X_RATE_LIMIT_LIMIT = "X-RateLimit-Limit";

@@ -6,7 +6,6 @@ import com.cryptoexchange.common.enums.ErrorCode;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
-import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -112,21 +111,30 @@ class ApiResponseTest {
         ValidationError err = new ValidationError("field", "msg", "val");
         ApiErrorResponse response =
                 new ApiErrorResponse(
-                        400, "CODE", "msg", Instant.now(), "/path", "trace", List.of(err));
+                        400,
+                        "CODE",
+                        "msg",
+                        System.currentTimeMillis(),
+                        "/path",
+                        "trace",
+                        List.of(err));
 
         assertThat(response.errors()).containsExactly(err);
     }
 
     @Test
-    @DisplayName("ApiErrorResponse omits errors property from JSON when no validation errors exist")
-    void shouldOmitErrorsPropertyWhenNoError() throws Exception {
+    @DisplayName("ApiErrorResponse serializes complete RFC 7807 schema with empty errors list")
+    void shouldSerializeEmptyErrorsArrayWhenNoValidationErrors() throws Exception {
         ApiErrorResponse response =
                 ApiErrorResponse.of(
                         ErrorCode.INSUFFICIENT_BALANCE, null, "/api/v1/orders", "trace-789");
         String json = objectMapper.writeValueAsString(response);
         JsonNode node = objectMapper.readTree(json);
 
-        assertThat(node.has("errors")).isFalse();
+        assertThat(node.has("errors")).isTrue();
+        assertThat(node.get("errors").isArray()).isTrue();
+        assertThat(node.get("errors").isEmpty()).isTrue();
+        assertThat(node.get("timestamp").isIntegralNumber()).isTrue();
         assertThat(response.errors()).isEmpty();
     }
 }
