@@ -46,7 +46,7 @@
       },
       "id": 1,
       "options": {
-        "content": "### 🚀 Crypto Exchange Observability Hub\nWelcome to the local development observability stack. This dashboard provides immediate insight into metrics collection, container logs, and distributed traces.\n- **Prometheus UI:** [http://localhost:9090](http://localhost:9090)\n- **Jaeger UI:** [http://localhost:16686](http://localhost:16686)\n- **Loki Endpoint:** [http://localhost:3101](http://localhost:3101)",
+        "content": "### 🚀 Crypto Exchange Observability Hub\nWelcome to the local development observability stack. This dashboard provides immediate insight into metrics collection, container logs, and distributed traces.\n- **Prometheus UI:** [http://localhost:9090](http://localhost:9090)\n- **Jaeger UI:** [http://localhost:16686](http://localhost:16686)\n- **Loki Endpoint:** [http://localhost:3100](http://localhost:3100)",
         "mode": "markdown"
       },
       "pluginVersion": "11.5.2",
