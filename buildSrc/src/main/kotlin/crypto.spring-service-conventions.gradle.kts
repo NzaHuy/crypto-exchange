@@ -11,6 +11,7 @@ dependencies {
     "implementation"(platform(libs.findLibrary("spring-cloud-dependencies").get()))
     "implementation"(libs.findLibrary("spring-boot-starter-actuator").get())
     "testImplementation"(libs.findLibrary("spring-boot-starter-test").get())
+    "testImplementation"(libs.findBundle("testcontainers").get())
 }
 
 tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar") {
