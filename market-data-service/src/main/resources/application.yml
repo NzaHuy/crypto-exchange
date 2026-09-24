@@ -32,3 +32,24 @@ management:
   otlp:
     tracing:
       endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:http://localhost:4318/v1/traces}
+
+marketdata:
+  provider: binance
+  binance:
+    enabled: true
+    ws-base-url: ${BINANCE_WS_URL:wss://stream.binance.com:9443}
+    symbols:
+      - BTC_USDT
+      - ETH_USDT
+    streams:
+      - trade
+      - kline_1m
+      - ticker
+      - depth20@100ms
+    rollover-interval: 23h50m
+    watchdog-timeout: 3m
+    reconnect:
+      initial-backoff: 1s
+      multiplier: 2.0
+      max-backoff: 30s
+      healthy-threshold: 60s

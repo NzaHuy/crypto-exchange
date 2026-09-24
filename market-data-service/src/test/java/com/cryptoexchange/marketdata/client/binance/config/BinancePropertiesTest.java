@@ -1,0 +1,90 @@
+package com.cryptoexchange.marketdata.client.binance.config;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.cryptoexchange.common.model.Symbol;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+
+class BinancePropertiesTest {
+
+    @Test
+    void shouldBuildCombinedStreamUrlCorrectly() {
+        BinanceProperties properties = new BinanceProperties();
+        properties.setWsBaseUrl("wss://stream.binance.com:9443");
+        properties.setSymbols(List.of("BTC_USDT", "ETH_USDT"));
+        properties.setStreams(List.of("trade", "kline_1m"));
+
+        String url = properties.buildCombinedStreamUrl();
+
+        assertThat(url)
+                .isEqualTo(
+                        "wss://stream.binance.com:9443/stream?streams="
+                                + "btcusdt@trade/btcusdt@kline_1m/ethusdt@trade/ethusdt@kline_1m");
+    }
+
+    @Test
+    void shouldHandleTrailingSlashInBaseUrl() {
+        BinanceProperties properties = new BinanceProperties();
+        properties.setWsBaseUrl("wss://stream.binance.com:9443/");
+        properties.setSymbols(List.of("BTC_USDT"));
+        properties.setStreams(List.of("ticker"));
+
+        String url = properties.buildCombinedStreamUrl();
+
+        assertThat(url).isEqualTo("wss://stream.binance.com:9443/stream?streams=btcusdt@ticker");
+    }
+
+    @Test
+    void shouldHandleEmptySymbolsOrStreams() {
+        BinanceProperties properties = new BinanceProperties();
+        properties.setWsBaseUrl("wss://stream.binance.com:9443");
+        properties.setSymbols(List.of());
+        properties.setStreams(List.of());
+
+        String url = properties.buildCombinedStreamUrl();
+
+        assertThat(url).isEqualTo("wss://stream.binance.com:9443/stream");
+    }
+
+    @Test
+    void shouldGenerateSymbolLookupMap() {
+        BinanceProperties properties = new BinanceProperties();
+        properties.setSymbols(List.of("BTC_USDT", "ETH_USDT"));
+
+        Map<String, Symbol> map = properties.getSymbolLookupMap();
+
+        assertThat(map)
+                .containsEntry("btcusdt", Symbol.of("BTC_USDT"))
+                .containsEntry("BTCUSDT", Symbol.of("BTC_USDT"))
+                .containsEntry("ethusdt", Symbol.of("ETH_USDT"))
+                .containsEntry("ETHUSDT", Symbol.of("ETH_USDT"));
+    }
+
+    @Test
+    void shouldSetAndGetProperties() {
+        BinanceProperties properties = new BinanceProperties();
+        properties.setEnabled(false);
+        properties.setRolloverInterval(Duration.ofHours(12));
+        properties.setWatchdogTimeout(Duration.ofMinutes(5));
+
+        BinanceProperties.ReconnectProperties reconnect =
+                new BinanceProperties.ReconnectProperties();
+        reconnect.setInitialBackoff(Duration.ofMillis(500));
+        reconnect.setMultiplier(1.5);
+        reconnect.setMaxBackoff(Duration.ofSeconds(15));
+        reconnect.setHealthyThreshold(Duration.ofSeconds(30));
+        properties.setReconnect(reconnect);
+
+        assertThat(properties.isEnabled()).isFalse();
+        assertThat(properties.getRolloverInterval()).isEqualTo(Duration.ofHours(12));
+        assertThat(properties.getWatchdogTimeout()).isEqualTo(Duration.ofMinutes(5));
+        assertThat(properties.getReconnect().getInitialBackoff()).isEqualTo(Duration.ofMillis(500));
+        assertThat(properties.getReconnect().getMultiplier()).isEqualTo(1.5);
+        assertThat(properties.getReconnect().getMaxBackoff()).isEqualTo(Duration.ofSeconds(15));
+        assertThat(properties.getReconnect().getHealthyThreshold())
+                .isEqualTo(Duration.ofSeconds(30));
+    }
+}

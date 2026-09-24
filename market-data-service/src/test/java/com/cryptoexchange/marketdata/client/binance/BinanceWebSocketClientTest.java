@@ -1,0 +1,198 @@
+package com.cryptoexchange.marketdata.client.binance;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+
+import com.cryptoexchange.marketdata.client.binance.config.BinanceProperties;
+import com.cryptoexchange.marketdata.client.binance.parser.BinanceStreamParser;
+import com.cryptoexchange.marketdata.client.binance.reconnect.BackoffStrategy;
+import com.cryptoexchange.marketdata.port.MarketDataStreamListener;
+import java.lang.reflect.Field;
+import java.net.http.HttpClient;
+import java.net.http.WebSocket;
+import java.nio.ByteBuffer;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+class BinanceWebSocketClientTest {
+
+    private BinanceProperties properties;
+    private BinanceStreamParser parser;
+    private MarketDataStreamListener listener;
+    private HttpClient httpClient;
+    private BackoffStrategy backoffStrategy;
+    private BinanceWebSocketClient client;
+
+    @BeforeEach
+    void setUp() {
+        properties = new BinanceProperties();
+        properties.setWatchdogTimeout(Duration.ofMinutes(3));
+        parser = mock(BinanceStreamParser.class);
+        listener = mock(MarketDataStreamListener.class);
+        httpClient = mock(HttpClient.class);
+        backoffStrategy = mock(BackoffStrategy.class);
+        client =
+                new BinanceWebSocketClient(
+                        properties, parser, listener, httpClient, backoffStrategy);
+    }
+
+    @Test
+    void shouldReplyPongImmediatelyOnPingFrame() {
+        WebSocket mockSocket = mock(WebSocket.class);
+        setActiveSocket(client, mockSocket);
+
+        BinanceWebSocketClient.StreamWebSocketListener wsListener =
+                client.new StreamWebSocketListener(false);
+
+        ByteBuffer pingBuffer = ByteBuffer.wrap(new byte[] {1, 2, 3});
+        wsListener.onPing(mockSocket, pingBuffer);
+
+        verify(mockSocket).sendPong(pingBuffer);
+        verify(mockSocket).request(1);
+    }
+
+    @Test
+    void shouldUpdateLastMessageTimeOnPong() {
+        WebSocket mockSocket = mock(WebSocket.class);
+        setActiveSocket(client, mockSocket);
+
+        BinanceWebSocketClient.StreamWebSocketListener wsListener =
+                client.new StreamWebSocketListener(false);
+
+        ByteBuffer pongBuffer = ByteBuffer.wrap(new byte[] {1, 2, 3});
+        Instant before = Instant.now().minusSeconds(5);
+        setLastMessageTime(client, before);
+
+        wsListener.onPong(mockSocket, pongBuffer);
+
+        assertThat(client.getLastMessageTime()).isAfter(before);
+        verify(mockSocket).request(1);
+    }
+
+    @Test
+    void shouldCutoverActiveSocketAndClosePreviousOnFirstRolloverMessage() {
+        WebSocket oldSocket = mock(WebSocket.class);
+        WebSocket newSocket = mock(WebSocket.class);
+        setActiveSocket(client, oldSocket);
+
+        BinanceWebSocketClient.StreamWebSocketListener rolloverListener =
+                client.new StreamWebSocketListener(true);
+
+        String sampleMessage = "{\"stream\":\"btcusdt@trade\",\"data\":{}}";
+        rolloverListener.onText(newSocket, sampleMessage, true);
+
+        // Verify active socket pointer was swapped to newSocket
+        assertThat(client.getActiveSocket()).isSameAs(newSocket);
+
+        // Verify oldSocket was closed cleanly with status 1000 ("Proactive Rollover")
+        verify(oldSocket).sendClose(WebSocket.NORMAL_CLOSURE, "Proactive Rollover");
+
+        // Verify message was forwarded to parser
+        verify(parser).parseAndDispatch(eq(sampleMessage), eq(listener));
+        verify(newSocket).request(1);
+    }
+
+    @Test
+    void shouldIgnoreFramesFromOldSocketAfterRollover() {
+        WebSocket oldSocket = mock(WebSocket.class);
+        WebSocket newSocket = mock(WebSocket.class);
+        setActiveSocket(client, newSocket);
+
+        BinanceWebSocketClient.StreamWebSocketListener oldListener =
+                client.new StreamWebSocketListener(false);
+
+        String trailingMessage = "{\"stream\":\"btcusdt@trade\",\"data\":{\"trailing\":true}}";
+        oldListener.onText(oldSocket, trailingMessage, true);
+
+        // Should not parse messages from obsolete old socket
+        verify(parser, never()).parseAndDispatch(eq(trailingMessage), any());
+        verify(oldSocket).request(1);
+    }
+
+    @Test
+    void shouldAbortSocketWhenSilenceExceedsWatchdogTimeout() {
+        WebSocket mockSocket = mock(WebSocket.class);
+        setActiveSocket(client, mockSocket);
+        setRunning(client, true);
+
+        // Set last message time to 4 minutes ago (> 3 minutes watchdog threshold)
+        setLastMessageTime(client, Instant.now().minus(Duration.ofMinutes(4)));
+
+        client.checkWatchdog();
+
+        // Verify socket was aborted
+        verify(mockSocket).abort();
+        assertThat(client.getActiveSocket()).isNull();
+    }
+
+    @Test
+    void shouldNotAbortSocketWhenSilenceIsWithinWatchdogTimeout() {
+        WebSocket mockSocket = mock(WebSocket.class);
+        setActiveSocket(client, mockSocket);
+        setRunning(client, true);
+
+        // Set last message time to 30 seconds ago
+        setLastMessageTime(client, Instant.now().minusSeconds(30));
+
+        client.checkWatchdog();
+
+        // Verify socket was NOT aborted
+        verify(mockSocket, never()).abort();
+        assertThat(client.getActiveSocket()).isSameAs(mockSocket);
+    }
+
+    @Test
+    void shouldStopCleanlyAndCloseActiveSocket() {
+        WebSocket mockSocket = mock(WebSocket.class);
+        setActiveSocket(client, mockSocket);
+        setRunning(client, true);
+
+        client.stop();
+
+        assertThat(client.isRunning()).isFalse();
+        assertThat(client.getActiveSocket()).isNull();
+        verify(mockSocket).sendClose(eq(WebSocket.NORMAL_CLOSURE), any());
+        verify(backoffStrategy).reset();
+    }
+
+    private void setActiveSocket(BinanceWebSocketClient client, WebSocket socket) {
+        try {
+            Field field = BinanceWebSocketClient.class.getDeclaredField("activeSocket");
+            field.setAccessible(true);
+            @SuppressWarnings("unchecked")
+            AtomicReference<WebSocket> ref = (AtomicReference<WebSocket>) field.get(client);
+            ref.set(socket);
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    private void setLastMessageTime(BinanceWebSocketClient client, Instant time) {
+        try {
+            Field field = BinanceWebSocketClient.class.getDeclaredField("lastMessageTime");
+            field.setAccessible(true);
+            field.set(client, time);
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    private void setRunning(BinanceWebSocketClient client, boolean running) {
+        try {
+            Field field = BinanceWebSocketClient.class.getDeclaredField("running");
+            field.setAccessible(true);
+            java.util.concurrent.atomic.AtomicBoolean ref =
+                    (java.util.concurrent.atomic.AtomicBoolean) field.get(client);
+            ref.set(running);
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+}
