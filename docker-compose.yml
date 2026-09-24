@@ -217,6 +217,7 @@ services:
       - ./config/docker/promtail/promtail-config.yml:/etc/promtail/config.yml:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - promtail_data:/data/promtail
     depends_on:
       loki:
         condition: service_healthy
@@ -272,3 +273,5 @@ volumes:
     name: crypto_grafana_data
   loki_data:
     name: crypto_loki_data
+  promtail_data:
+    name: crypto_promtail_data

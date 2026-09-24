@@ -34,27 +34,19 @@ scrape_configs:
           env: 'local-host'
 
   # Scrape Spring Boot services running inside Docker container network
+  # Note: Targets are initialized as empty ([]); uncomment when microservices are added to docker-compose.yml
   - job_name: 'spring-boot-containers'
     metrics_path: '/actuator/prometheus'
     scrape_timeout: 5s
     static_configs:
-      - targets: ['api-gateway:8080']
-        labels:
-          service: 'api-gateway'
-          env: 'docker'
-      - targets: ['auth-service:8081']
-        labels:
-          service: 'auth-service'
-          env: 'docker'
-      - targets: ['trading-service:8082']
-        labels:
-          service: 'trading-service'
-          env: 'docker'
-      - targets: ['wallet-service:8083']
-        labels:
-          service: 'wallet-service'
-          env: 'docker'
-      - targets: ['market-data-service:8084']
-        labels:
-          service: 'market-data-service'
-          env: 'docker'
+      - targets: []
+        # targets: ['api-gateway:8080']
+        # labels: { service: 'api-gateway', env: 'docker' }
+        # targets: ['auth-service:8081']
+        # labels: { service: 'auth-service', env: 'docker' }
+        # targets: ['trading-service:8082']
+        # labels: { service: 'trading-service', env: 'docker' }
+        # targets: ['wallet-service:8083']
+        # labels: { service: 'wallet-service', env: 'docker' }
+        # targets: ['market-data-service:8084']
+        # labels: { service: 'market-data-service', env: 'docker' }
