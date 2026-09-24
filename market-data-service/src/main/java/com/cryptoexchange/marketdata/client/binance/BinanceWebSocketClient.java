@@ -11,6 +11,7 @@ import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -43,6 +44,7 @@ public class BinanceWebSocketClient implements SmartLifecycle {
     private final BackoffStrategy backoffStrategy;
 
     private final AtomicReference<WebSocket> activeSocket = new AtomicReference<>();
+    private final AtomicReference<WebSocket> candidateSocket = new AtomicReference<>();
     private final AtomicBoolean reconnecting = new AtomicBoolean(false);
     private final AtomicBoolean running = new AtomicBoolean(false);
 
@@ -92,15 +94,24 @@ public class BinanceWebSocketClient implements SmartLifecycle {
         running.set(true);
         lastMessageTime = Instant.now();
 
+        // Platform thread scheduler dispatching lightweight virtual threads (JEP 444 compliant)
         scheduler =
-                Executors.newScheduledThreadPool(
-                        2, Thread.ofVirtual().name("binance-ws-task-", 0).factory());
+                Executors.newSingleThreadScheduledExecutor(
+                        runnable ->
+                                Thread.ofPlatform()
+                                        .name("binance-ws-scheduler")
+                                        .daemon()
+                                        .unstarted(runnable));
 
         connect();
 
         // Start watchdog task (runs every 30 seconds)
         watchdogTask =
-                scheduler.scheduleWithFixedDelay(this::checkWatchdog, 30, 30, TimeUnit.SECONDS);
+                scheduler.scheduleWithFixedDelay(
+                        () -> Thread.startVirtualThread(this::checkWatchdog),
+                        30,
+                        30,
+                        TimeUnit.SECONDS);
 
         // Schedule first rollover at 23h50m
         scheduleRollover(properties.getRolloverInterval());
@@ -122,20 +133,8 @@ public class BinanceWebSocketClient implements SmartLifecycle {
             rolloverTask.cancel(true);
         }
 
-        WebSocket socket = activeSocket.getAndSet(null);
-        if (socket != null) {
-            try {
-                socket.sendClose(WebSocket.NORMAL_CLOSURE, "Application shutting down")
-                        .orTimeout(500, TimeUnit.MILLISECONDS)
-                        .exceptionally(
-                                ex -> {
-                                    socket.abort();
-                                    return null;
-                                });
-            } catch (Exception e) {
-                socket.abort();
-            }
-        }
+        closeSocket(activeSocket.getAndSet(null), "Application shutting down");
+        closeSocket(candidateSocket.getAndSet(null), "Application shutting down");
 
         if (scheduler != null && !scheduler.isShutdown()) {
             scheduler.shutdownNow();
@@ -143,6 +142,26 @@ public class BinanceWebSocketClient implements SmartLifecycle {
 
         backoffStrategy.reset();
         log.info("Binance WebSocket client stopped");
+    }
+
+    private void closeSocket(WebSocket socket, String reason) {
+        if (socket != null) {
+            try {
+                CompletableFuture<WebSocket> closeFuture =
+                        socket.sendClose(WebSocket.NORMAL_CLOSURE, reason);
+                if (closeFuture != null) {
+                    closeFuture
+                            .orTimeout(500, TimeUnit.MILLISECONDS)
+                            .exceptionally(
+                                    ex -> {
+                                        socket.abort();
+                                        return null;
+                                    });
+                }
+            } catch (Exception e) {
+                socket.abort();
+            }
+        }
     }
 
     @Override
@@ -201,10 +220,12 @@ public class BinanceWebSocketClient implements SmartLifecycle {
 
             if (scheduler != null && !scheduler.isShutdown()) {
                 scheduler.schedule(
-                        () -> {
-                            reconnecting.set(false);
-                            connect();
-                        },
+                        () ->
+                                Thread.startVirtualThread(
+                                        () -> {
+                                            reconnecting.set(false);
+                                            connect();
+                                        }),
                         backoff.toMillis(),
                         TimeUnit.MILLISECONDS);
             }
@@ -240,13 +261,16 @@ public class BinanceWebSocketClient implements SmartLifecycle {
         }
 
         rolloverTask =
-                scheduler.schedule(this::executeRollover, delay.toMillis(), TimeUnit.MILLISECONDS);
+                scheduler.schedule(
+                        () -> Thread.startVirtualThread(this::executeRollover),
+                        delay.toMillis(),
+                        TimeUnit.MILLISECONDS);
     }
 
     /**
      * Executes proactive connection rollover (23h50m): Opens a new connection in parallel. Upon the
-     * first valid message received, atomically swaps the active socket pointer and closes the old
-     * connection.
+     * first valid parsed message received on the new connection, atomically swaps the active socket
+     * pointer and closes the old connection.
      */
     void executeRollover() {
         if (!running.get()) {
@@ -269,13 +293,39 @@ public class BinanceWebSocketClient implements SmartLifecycle {
                                 scheduleRollover(Duration.ofMinutes(1));
                             } else {
                                 log.info(
-                                        "New rollover connection established. Waiting for first data frame to cut over.");
+                                        "New rollover connection established. Waiting for first complete data frame to cut over.");
+                                candidateSocket.set(newSocket);
                             }
                         });
     }
 
+    private void handleDisconnection(WebSocket webSocket, String reason, Throwable error) {
+        if (error != null) {
+            log.error("WebSocket encountered error: {}", error.getMessage());
+        } else {
+            log.info("WebSocket closed: reason={}", reason);
+        }
+
+        if (webSocket == candidateSocket.get()) {
+            log.warn(
+                    "Rollover candidate socket disconnected before cutover, retrying rollover in 1 minute");
+            candidateSocket.compareAndSet(webSocket, null);
+            scheduleRollover(Duration.ofMinutes(1));
+            return;
+        }
+
+        if (running.get() && webSocket == activeSocket.get()) {
+            activeSocket.compareAndSet(webSocket, null);
+            scheduleReconnect();
+        }
+    }
+
     public WebSocket getActiveSocket() {
         return activeSocket.get();
+    }
+
+    public WebSocket getCandidateSocket() {
+        return candidateSocket.get();
     }
 
     public Instant getLastMessageTime() {
@@ -305,31 +355,31 @@ public class BinanceWebSocketClient implements SmartLifecycle {
 
         @Override
         public CompletionStage<?> onText(WebSocket webSocket, CharSequence data, boolean last) {
-            // Check if this socket is a rollover candidate waiting for its first message
-            if (isRolloverCandidate.compareAndSet(true, false)) {
-                WebSocket oldSocket = activeSocket.getAndSet(webSocket);
-                log.info(
-                        "Rollover verified with first message. Cutover complete. Closing previous connection.");
-                if (oldSocket != null) {
-                    try {
-                        oldSocket.sendClose(WebSocket.NORMAL_CLOSURE, "Proactive Rollover");
-                    } catch (Exception e) {
-                        oldSocket.abort();
-                    }
-                }
-                // Schedule next rollover at 23h50m
-                scheduleRollover(properties.getRolloverInterval());
-            }
+            boolean isActive = (webSocket == activeSocket.get());
+            boolean isCandidate = isRolloverCandidate.get();
 
-            // Only process frames if this socket is the current active socket
-            if (webSocket == activeSocket.get()) {
+            if (isActive || isCandidate) {
                 lastMessageTime = Instant.now();
                 textBuffer.append(data);
 
                 if (last) {
                     String fullMessage = textBuffer.toString();
                     textBuffer.setLength(0);
-                    parser.parseAndDispatch(fullMessage, listener);
+
+                    boolean validMessage = parser.parseAndDispatch(fullMessage, listener);
+
+                    // Cutover ONLY on complete and successfully parsed valid domain message
+                    if (isCandidate
+                            && validMessage
+                            && isRolloverCandidate.compareAndSet(true, false)) {
+                        WebSocket oldSocket = activeSocket.getAndSet(webSocket);
+                        candidateSocket.compareAndSet(webSocket, null);
+                        log.info(
+                                "Rollover verified with complete valid message. Cutover complete. Closing previous connection.");
+                        closeSocket(oldSocket, "Rollover");
+                        backoffStrategy.recordConnected();
+                        scheduleRollover(properties.getRolloverInterval());
+                    }
                 }
             }
 
@@ -339,7 +389,7 @@ public class BinanceWebSocketClient implements SmartLifecycle {
 
         @Override
         public CompletionStage<?> onPing(WebSocket webSocket, ByteBuffer message) {
-            if (webSocket == activeSocket.get()) {
+            if (webSocket == activeSocket.get() || isRolloverCandidate.get()) {
                 lastMessageTime = Instant.now();
                 log.debug("Received ping from Binance, replying with pong immediately");
                 webSocket.sendPong(message);
@@ -360,21 +410,13 @@ public class BinanceWebSocketClient implements SmartLifecycle {
 
         @Override
         public CompletionStage<?> onClose(WebSocket webSocket, int statusCode, String reason) {
-            log.info("WebSocket closed: code={}, reason={}", statusCode, reason);
-            if (running.get() && webSocket == activeSocket.get()) {
-                activeSocket.compareAndSet(webSocket, null);
-                scheduleReconnect();
-            }
+            handleDisconnection(webSocket, "code=" + statusCode + ", reason=" + reason, null);
             return null;
         }
 
         @Override
         public void onError(WebSocket webSocket, Throwable error) {
-            log.error("WebSocket encountered error: {}", error.getMessage());
-            if (running.get() && webSocket == activeSocket.get()) {
-                activeSocket.compareAndSet(webSocket, null);
-                scheduleReconnect();
-            }
+            handleDisconnection(webSocket, "error", error);
         }
     }
 }

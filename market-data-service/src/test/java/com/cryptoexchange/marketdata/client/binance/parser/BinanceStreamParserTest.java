@@ -16,6 +16,7 @@ import com.cryptoexchange.marketdata.domain.reference.ReferenceTicker;
 import com.cryptoexchange.marketdata.domain.reference.ReferenceTrade;
 import com.cryptoexchange.marketdata.port.MarketDataStreamListener;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
@@ -26,6 +27,7 @@ import org.mockito.ArgumentCaptor;
 class BinanceStreamParserTest {
 
     private BinanceProperties properties;
+    private SimpleMeterRegistry meterRegistry;
     private BinanceStreamParser parser;
     private MarketDataStreamListener listener;
 
@@ -33,7 +35,8 @@ class BinanceStreamParserTest {
     void setUp() {
         properties = new BinanceProperties();
         properties.setSymbols(List.of("BTC_USDT", "ETH_USDT"));
-        parser = new BinanceStreamParser(new ObjectMapper(), properties);
+        meterRegistry = new SimpleMeterRegistry();
+        parser = new BinanceStreamParser(new ObjectMapper(), properties, meterRegistry);
         listener = mock(MarketDataStreamListener.class);
     }
 
@@ -57,7 +60,8 @@ class BinanceStreamParserTest {
                 }
                 """;
 
-        parser.parseAndDispatch(payload, listener);
+        boolean result = parser.parseAndDispatch(payload, listener);
+        assertThat(result).isTrue();
 
         ArgumentCaptor<ReferenceTrade> captor = ArgumentCaptor.forClass(ReferenceTrade.class);
         verify(listener).onTrade(captor.capture());
@@ -67,8 +71,7 @@ class BinanceStreamParserTest {
         assertThat(trade.price()).isEqualTo(new BigDecimal("28500.50"));
         assertThat(trade.quantity()).isEqualTo(new BigDecimal("0.01500"));
         assertThat(trade.timestamp()).isEqualTo(Instant.ofEpochMilli(1672515782130L));
-        assertThat(trade.takerSide())
-                .isEqualTo(OrderSide.SELL); // m=true -> buyer is maker -> taker is seller
+        assertThat(trade.takerSide()).isEqualTo(OrderSide.SELL);
         assertThat(trade.externalTradeId()).isEqualTo("12345678");
     }
 
@@ -92,14 +95,15 @@ class BinanceStreamParserTest {
                 }
                 """;
 
-        parser.parseAndDispatch(payload, listener);
+        boolean result = parser.parseAndDispatch(payload, listener);
+        assertThat(result).isTrue();
 
         ArgumentCaptor<ReferenceTrade> captor = ArgumentCaptor.forClass(ReferenceTrade.class);
         verify(listener).onTrade(captor.capture());
 
         ReferenceTrade trade = captor.getValue();
         assertThat(trade.symbol()).isEqualTo(Symbol.of("ETH_USDT"));
-        assertThat(trade.takerSide()).isEqualTo(OrderSide.BUY); // m=false -> buyer is taker
+        assertThat(trade.takerSide()).isEqualTo(OrderSide.BUY);
     }
 
     @Test
@@ -128,7 +132,8 @@ class BinanceStreamParserTest {
                 }
                 """;
 
-        parser.parseAndDispatch(payload, listener);
+        boolean result = parser.parseAndDispatch(payload, listener);
+        assertThat(result).isTrue();
 
         ArgumentCaptor<ReferenceCandle> captor = ArgumentCaptor.forClass(ReferenceCandle.class);
         verify(listener).onCandle(captor.capture());
@@ -167,7 +172,8 @@ class BinanceStreamParserTest {
                 }
                 """;
 
-        parser.parseAndDispatch(payload, listener);
+        boolean result = parser.parseAndDispatch(payload, listener);
+        assertThat(result).isTrue();
 
         ArgumentCaptor<ReferenceTicker> captor = ArgumentCaptor.forClass(ReferenceTicker.class);
         verify(listener).onTicker(captor.capture());
@@ -185,7 +191,6 @@ class BinanceStreamParserTest {
 
     @Test
     void shouldParseDepthFrameAndInjectSymbolFromStream() {
-        // Binance depth payload does NOT contain symbol in data!
         String payload =
                 """
                 {
@@ -204,7 +209,8 @@ class BinanceStreamParserTest {
                 }
                 """;
 
-        parser.parseAndDispatch(payload, listener);
+        boolean result = parser.parseAndDispatch(payload, listener);
+        assertThat(result).isTrue();
 
         ArgumentCaptor<ReferenceOrderBook> captor =
                 ArgumentCaptor.forClass(ReferenceOrderBook.class);
@@ -241,7 +247,8 @@ class BinanceStreamParserTest {
                 }
                 """;
 
-        parser.parseAndDispatch(payload, listener);
+        boolean result = parser.parseAndDispatch(payload, listener);
+        assertThat(result).isFalse();
 
         verify(listener, never()).onTrade(any());
     }
@@ -249,28 +256,37 @@ class BinanceStreamParserTest {
     @Test
     void shouldHandleControlFrameGracefully() {
         String payload = "{\"result\":null,\"id\":1}";
-        parser.parseAndDispatch(payload, listener);
+        boolean result = parser.parseAndDispatch(payload, listener);
+        assertThat(result).isFalse();
         verify(listener, never()).onTrade(any());
     }
 
     @Test
-    void shouldHandleErrorFrameGracefully() {
+    void shouldHandleErrorFrameAndIncrementMetric() {
         String payload = "{\"error\":{\"code\":-1121,\"msg\":\"Invalid symbol\"}}";
-        parser.parseAndDispatch(payload, listener);
+        boolean result = parser.parseAndDispatch(payload, listener);
+        assertThat(result).isFalse();
         verify(listener, never()).onTrade(any());
+
+        double errorCount = meterRegistry.get("marketdata.binance.parse.errors").counter().count();
+        assertThat(errorCount).isEqualTo(1.0);
     }
 
     @Test
-    void shouldHandleMalformedJsonWithoutCrashing() {
-        parser.parseAndDispatch("{invalid json", listener);
+    void shouldHandleMalformedJsonAndIncrementMetric() {
+        boolean result = parser.parseAndDispatch("{invalid json", listener);
+        assertThat(result).isFalse();
         verify(listener, never()).onTrade(any());
+
+        double errorCount = meterRegistry.get("marketdata.binance.parse.errors").counter().count();
+        assertThat(errorCount).isEqualTo(1.0);
     }
 
     @Test
     void shouldHandleNullOrEmptyPayloadGracefully() {
-        parser.parseAndDispatch(null, listener);
-        parser.parseAndDispatch("", listener);
-        parser.parseAndDispatch("   ", listener);
+        assertThat(parser.parseAndDispatch(null, listener)).isFalse();
+        assertThat(parser.parseAndDispatch("", listener)).isFalse();
+        assertThat(parser.parseAndDispatch("   ", listener)).isFalse();
         verify(listener, never()).onTrade(any());
     }
 }

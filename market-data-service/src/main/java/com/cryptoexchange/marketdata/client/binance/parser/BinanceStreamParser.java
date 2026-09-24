@@ -17,6 +17,8 @@ import com.cryptoexchange.marketdata.domain.reference.ReferenceTrade;
 import com.cryptoexchange.marketdata.port.MarketDataStreamListener;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -25,6 +27,7 @@ import java.util.Map;
 import java.util.Objects;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
@@ -36,11 +39,27 @@ public class BinanceStreamParser {
     private static final Logger log = LoggerFactory.getLogger(BinanceStreamParser.class);
 
     private final ObjectMapper objectMapper;
-    private final BinanceProperties properties;
+    private final Map<String, Symbol> cachedSymbolMap;
+    private final Counter parseErrorCounter;
+
+    @Autowired
+    public BinanceStreamParser(
+            ObjectMapper objectMapper,
+            BinanceProperties properties,
+            @Autowired(required = false) MeterRegistry meterRegistry) {
+        this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper cannot be null");
+        Objects.requireNonNull(properties, "properties cannot be null");
+        this.cachedSymbolMap = properties.getSymbolLookupMap();
+        this.parseErrorCounter =
+                meterRegistry != null
+                        ? Counter.builder("marketdata.binance.parse.errors")
+                                .description("Count of failed Binance WebSocket frame parses")
+                                .register(meterRegistry)
+                        : null;
+    }
 
     public BinanceStreamParser(ObjectMapper objectMapper, BinanceProperties properties) {
-        this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper cannot be null");
-        this.properties = Objects.requireNonNull(properties, "properties cannot be null");
+        this(objectMapper, properties, null);
     }
 
     /**
@@ -48,10 +67,11 @@ public class BinanceStreamParser {
      *
      * @param payload inbound text frame
      * @param listener market data stream listener
+     * @return true if a domain event was successfully parsed and dispatched, false otherwise
      */
-    public void parseAndDispatch(String payload, MarketDataStreamListener listener) {
+    public boolean parseAndDispatch(String payload, MarketDataStreamListener listener) {
         if (payload == null || payload.isBlank()) {
-            return;
+            return false;
         }
 
         try {
@@ -59,12 +79,13 @@ public class BinanceStreamParser {
 
             if (rootNode.has("error")) {
                 log.error("Binance WebSocket stream error payload: {}", payload);
-                return;
+                incrementErrorMetric();
+                return false;
             }
 
             if (!rootNode.has("stream") || !rootNode.has("data")) {
                 log.debug("Binance control frame received: {}", payload);
-                return;
+                return false;
             }
 
             String stream = rootNode.get("stream").asText();
@@ -73,16 +94,16 @@ public class BinanceStreamParser {
             int separatorIdx = stream.indexOf('@');
             if (separatorIdx == -1) {
                 log.warn("Invalid stream name format: {}", stream);
-                return;
+                incrementErrorMetric();
+                return false;
             }
 
             String wireSymbol = stream.substring(0, separatorIdx);
             String streamType = stream.substring(separatorIdx + 1);
 
-            Map<String, Symbol> symbolMap = properties.getSymbolLookupMap();
-            Symbol symbol = symbolMap.get(wireSymbol.toLowerCase());
+            Symbol symbol = cachedSymbolMap.get(wireSymbol.toLowerCase());
             if (symbol == null) {
-                symbol = symbolMap.get(wireSymbol.toUpperCase());
+                symbol = cachedSymbolMap.get(wireSymbol.toUpperCase());
             }
 
             if (symbol == null) {
@@ -90,25 +111,37 @@ public class BinanceStreamParser {
                         "Ignoring stream for unconfigured or unmapped symbol '{}' in stream '{}'",
                         wireSymbol,
                         stream);
-                return;
+                return false;
             }
 
             if (streamType.equals("trade")) {
                 parseTrade(dataNode, symbol, listener);
+                return true;
             } else if (streamType.startsWith("kline")) {
-                parseKline(dataNode, symbol, listener);
+                return parseKline(dataNode, symbol, listener);
             } else if (streamType.equals("ticker")) {
                 parseTicker(dataNode, symbol, listener);
+                return true;
             } else if (streamType.startsWith("depth")) {
                 parseDepth(dataNode, symbol, listener);
+                return true;
             } else {
                 log.debug("Unhandled stream type '{}' for symbol '{}'", streamType, symbol);
+                return false;
             }
         } catch (Exception e) {
             log.warn(
                     "Failed to parse Binance WebSocket frame: payload='{}', error={}",
                     payload,
                     e.getMessage());
+            incrementErrorMetric();
+            return false;
+        }
+    }
+
+    private void incrementErrorMetric() {
+        if (parseErrorCounter != null) {
+            parseErrorCounter.increment();
         }
     }
 
@@ -127,38 +160,39 @@ public class BinanceStreamParser {
         listener.onTrade(trade);
     }
 
-    private void parseKline(JsonNode dataNode, Symbol symbol, MarketDataStreamListener listener)
+    private boolean parseKline(JsonNode dataNode, Symbol symbol, MarketDataStreamListener listener)
             throws Exception {
         BinanceRawKline raw = objectMapper.treeToValue(dataNode, BinanceRawKline.class);
-        BinanceRawKlineDetail k = raw.kline();
-        if (k == null) {
-            return;
+        BinanceRawKlineDetail klineDetail = raw.kline();
+        if (klineDetail == null) {
+            return false;
         }
 
         CandleInterval interval;
         try {
-            interval = CandleInterval.fromCode(k.interval());
+            interval = CandleInterval.fromCode(klineDetail.interval());
         } catch (IllegalArgumentException e) {
             log.warn(
                     "Skipping kline with unsupported interval '{}': {}",
-                    k.interval(),
+                    klineDetail.interval(),
                     e.getMessage());
-            return;
+            return false;
         }
 
         ReferenceCandle candle =
                 new ReferenceCandle(
                         symbol,
                         interval,
-                        Instant.ofEpochMilli(k.openTime()),
-                        Instant.ofEpochMilli(k.closeTime()),
-                        k.open(),
-                        k.high(),
-                        k.low(),
-                        k.close(),
-                        k.volume(),
-                        k.isClosed());
+                        Instant.ofEpochMilli(klineDetail.openTime()),
+                        Instant.ofEpochMilli(klineDetail.closeTime()),
+                        klineDetail.open(),
+                        klineDetail.high(),
+                        klineDetail.low(),
+                        klineDetail.close(),
+                        klineDetail.volume(),
+                        klineDetail.isClosed());
         listener.onCandle(candle);
+        return true;
     }
 
     private void parseTicker(JsonNode dataNode, Symbol symbol, MarketDataStreamListener listener)

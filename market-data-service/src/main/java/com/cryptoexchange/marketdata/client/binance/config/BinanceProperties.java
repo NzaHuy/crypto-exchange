@@ -71,28 +71,11 @@ public class BinanceProperties {
     }
 
     public ReconnectProperties getReconnect() {
-        if (reconnect == null) {
-            return new ReconnectProperties();
-        }
-        ReconnectProperties copy = new ReconnectProperties();
-        copy.setInitialBackoff(reconnect.getInitialBackoff());
-        copy.setMultiplier(reconnect.getMultiplier());
-        copy.setMaxBackoff(reconnect.getMaxBackoff());
-        copy.setHealthyThreshold(reconnect.getHealthyThreshold());
-        return copy;
+        return new ReconnectProperties(this.reconnect);
     }
 
     public void setReconnect(ReconnectProperties reconnect) {
-        if (reconnect != null) {
-            ReconnectProperties copy = new ReconnectProperties();
-            copy.setInitialBackoff(reconnect.getInitialBackoff());
-            copy.setMultiplier(reconnect.getMultiplier());
-            copy.setMaxBackoff(reconnect.getMaxBackoff());
-            copy.setHealthyThreshold(reconnect.getHealthyThreshold());
-            this.reconnect = copy;
-        } else {
-            this.reconnect = new ReconnectProperties();
-        }
+        this.reconnect = new ReconnectProperties(reconnect);
     }
 
     /**
@@ -154,6 +137,17 @@ public class BinanceProperties {
         private double multiplier = 2.0;
         private Duration maxBackoff = Duration.ofSeconds(30);
         private Duration healthyThreshold = Duration.ofSeconds(60);
+
+        public ReconnectProperties() {}
+
+        public ReconnectProperties(ReconnectProperties other) {
+            if (other != null) {
+                this.initialBackoff = other.initialBackoff;
+                this.multiplier = other.multiplier;
+                this.maxBackoff = other.maxBackoff;
+                this.healthyThreshold = other.healthyThreshold;
+            }
+        }
 
         public Duration getInitialBackoff() {
             return initialBackoff;

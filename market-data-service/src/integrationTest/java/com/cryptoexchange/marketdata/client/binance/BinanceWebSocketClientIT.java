@@ -218,6 +218,71 @@ class BinanceWebSocketClientIT {
     }
 
     @Test
+    void shouldIngestTickerEvent() throws Exception {
+        CountDownLatch tickerLatch = new CountDownLatch(1);
+        listener.setTickerLatch(tickerLatch);
+
+        String sampleTickerJson =
+                """
+                {
+                  "stream": "btcusdt@ticker",
+                  "data": {
+                    "e": "24hrTicker",
+                    "E": 1672515782136,
+                    "s": "BTCUSDT",
+                    "p": "500.00",
+                    "P": "0.77",
+                    "w": "65100.00",
+                    "x": "64500.00",
+                    "c": "65000.00",
+                    "Q": "10.00",
+                    "b": "64999.00",
+                    "B": "5.00",
+                    "a": "65001.00",
+                    "A": "4.00",
+                    "o": "64500.00",
+                    "h": "65500.00",
+                    "l": "64000.00",
+                    "v": "1000.00",
+                    "q": "65000000.00",
+                    "O": 1672429382130,
+                    "C": 1672515782130,
+                    "F": 100,
+                    "L": 200,
+                    "n": 101
+                  }
+                }
+                """;
+
+        mockWebServer.enqueue(
+                new MockResponse()
+                        .withWebSocketUpgrade(
+                                new WebSocketListener() {
+                                    @Override
+                                    public void onOpen(WebSocket webSocket, Response response) {
+                                        webSocket.send(sampleTickerJson);
+                                    }
+
+                                    @Override
+                                    public void onClosing(
+                                            WebSocket webSocket, int code, String reason) {
+                                        webSocket.close(code, reason);
+                                    }
+                                }));
+
+        client.start();
+
+        assertThat(tickerLatch.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(listener.receivedTickers).hasSize(1);
+        ReferenceTicker ticker = listener.receivedTickers.get(0);
+        assertThat(ticker.symbol()).isEqualTo(Symbol.of("BTC_USDT"));
+        assertThat(ticker.lastPrice()).isEqualTo(new BigDecimal("65000.00"));
+        assertThat(ticker.highPrice()).isEqualTo(new BigDecimal("65500.00"));
+        assertThat(ticker.lowPrice()).isEqualTo(new BigDecimal("64000.00"));
+        assertThat(ticker.volume()).isEqualTo(new BigDecimal("1000.00"));
+    }
+
+    @Test
     void shouldReconnectWhenServerClosesConnection() throws Exception {
         CountDownLatch firstConnectLatch = new CountDownLatch(1);
         CountDownLatch reconnectLatch = new CountDownLatch(1);
@@ -267,6 +332,7 @@ class BinanceWebSocketClientIT {
         private volatile CountDownLatch tradeLatch;
         private volatile CountDownLatch klineLatch;
         private volatile CountDownLatch depthLatch;
+        private volatile CountDownLatch tickerLatch;
 
         void setTradeLatch(CountDownLatch latch) {
             this.tradeLatch = latch;
@@ -278,6 +344,10 @@ class BinanceWebSocketClientIT {
 
         void setDepthLatch(CountDownLatch latch) {
             this.depthLatch = latch;
+        }
+
+        void setTickerLatch(CountDownLatch latch) {
+            this.tickerLatch = latch;
         }
 
         @Override
@@ -299,6 +369,9 @@ class BinanceWebSocketClientIT {
         @Override
         public void onTicker(ReferenceTicker ticker) {
             receivedTickers.add(ticker);
+            if (tickerLatch != null) {
+                tickerLatch.countDown();
+            }
         }
 
         @Override

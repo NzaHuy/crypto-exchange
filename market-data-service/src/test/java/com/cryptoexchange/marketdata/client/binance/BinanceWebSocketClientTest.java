@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import com.cryptoexchange.marketdata.client.binance.config.BinanceProperties;
 import com.cryptoexchange.marketdata.client.binance.parser.BinanceStreamParser;
@@ -77,7 +78,7 @@ class BinanceWebSocketClientTest {
     }
 
     @Test
-    void shouldCutoverActiveSocketAndClosePreviousOnFirstRolloverMessage() {
+    void shouldCutoverActiveSocketAndClosePreviousOnFirstValidCompleteRolloverMessage() {
         WebSocket oldSocket = mock(WebSocket.class);
         WebSocket newSocket = mock(WebSocket.class);
         setActiveSocket(client, oldSocket);
@@ -86,16 +87,61 @@ class BinanceWebSocketClientTest {
                 client.new StreamWebSocketListener(true);
 
         String sampleMessage = "{\"stream\":\"btcusdt@trade\",\"data\":{}}";
+        when(parser.parseAndDispatch(eq(sampleMessage), eq(listener))).thenReturn(true);
+
         rolloverListener.onText(newSocket, sampleMessage, true);
 
         // Verify active socket pointer was swapped to newSocket
         assertThat(client.getActiveSocket()).isSameAs(newSocket);
 
-        // Verify oldSocket was closed cleanly with status 1000 ("Proactive Rollover")
-        verify(oldSocket).sendClose(WebSocket.NORMAL_CLOSURE, "Proactive Rollover");
+        // Verify oldSocket was closed cleanly with status 1000 ("Rollover")
+        verify(oldSocket).sendClose(WebSocket.NORMAL_CLOSURE, "Rollover");
+
+        // Verify backoff strategy recorded connection
+        verify(backoffStrategy).recordConnected();
 
         // Verify message was forwarded to parser
         verify(parser).parseAndDispatch(eq(sampleMessage), eq(listener));
+        verify(newSocket).request(1);
+    }
+
+    @Test
+    void shouldNotCutoverOnFragmentedRolloverMessage() {
+        WebSocket oldSocket = mock(WebSocket.class);
+        WebSocket newSocket = mock(WebSocket.class);
+        setActiveSocket(client, oldSocket);
+
+        BinanceWebSocketClient.StreamWebSocketListener rolloverListener =
+                client.new StreamWebSocketListener(true);
+
+        String partialChunk = "{\"stream\":\"btcusdt@trade\"";
+        rolloverListener.onText(newSocket, partialChunk, false);
+
+        // Active socket should remain oldSocket
+        assertThat(client.getActiveSocket()).isSameAs(oldSocket);
+        verify(oldSocket, never()).sendClose(any(Integer.class), any());
+        verify(parser, never()).parseAndDispatch(any(), any());
+        verify(newSocket).request(1);
+    }
+
+    @Test
+    void shouldNotCutoverWhenRolloverMessageParsingFails() {
+        WebSocket oldSocket = mock(WebSocket.class);
+        WebSocket newSocket = mock(WebSocket.class);
+        setActiveSocket(client, oldSocket);
+
+        BinanceWebSocketClient.StreamWebSocketListener rolloverListener =
+                client.new StreamWebSocketListener(true);
+
+        String invalidMessage = "{\"error\":{\"code\":-1121}}";
+        when(parser.parseAndDispatch(eq(invalidMessage), eq(listener))).thenReturn(false);
+
+        rolloverListener.onText(newSocket, invalidMessage, true);
+
+        // Active socket should remain oldSocket because parse failed / was not valid domain event
+        assertThat(client.getActiveSocket()).isSameAs(oldSocket);
+        verify(oldSocket, never()).sendClose(any(Integer.class), any());
+        verify(backoffStrategy, never()).recordConnected();
         verify(newSocket).request(1);
     }
 
