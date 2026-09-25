@@ -1,0 +1,331 @@
+package com.cryptoexchange.gateway;
+
+import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
+import static com.github.tomakehurst.wiremock.client.WireMock.post;
+import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
+import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.cryptoexchange.common.response.ApiErrorResponse;
+import com.github.tomakehurst.wiremock.WireMockServer;
+import java.net.URI;
+import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.cloud.gateway.route.Route;
+import org.springframework.cloud.gateway.route.RouteLocator;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.reactive.server.WebTestClient;
+import org.springframework.web.reactive.socket.WebSocketMessage;
+import org.springframework.web.reactive.socket.client.ReactorNettyWebSocketClient;
+import reactor.core.publisher.Mono;
+import reactor.netty.DisposableServer;
+import reactor.netty.http.server.HttpServer;
+
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+class GatewayRouteIT {
+
+    private static WireMockServer wireMockServer;
+    private static DisposableServer mockWsServer;
+
+    @LocalServerPort private int port;
+
+    @Autowired private RouteLocator routeLocator;
+
+    private WebTestClient webTestClient;
+
+    @BeforeAll
+    static void startServers() {
+        wireMockServer = new WireMockServer(wireMockConfig().dynamicPort());
+        wireMockServer.start();
+
+        mockWsServer =
+                HttpServer.create()
+                        .port(0)
+                        .handle(
+                                (req, res) ->
+                                        res.sendWebsocket(
+                                                (in, out) ->
+                                                        out.sendString(
+                                                                Mono.just("mock-ws-message"))))
+                        .bindNow();
+    }
+
+    @AfterAll
+    static void stopServers() {
+        if (wireMockServer != null) {
+            wireMockServer.stop();
+        }
+        if (mockWsServer != null) {
+            mockWsServer.disposeNow();
+        }
+    }
+
+    @DynamicPropertySource
+    static void configureProperties(DynamicPropertyRegistry registry) {
+        registry.add("gateway.routes.auth-service-url", () -> wireMockServer.baseUrl());
+        registry.add("gateway.routes.trading-service-url", () -> wireMockServer.baseUrl());
+        registry.add("gateway.routes.wallet-service-url", () -> wireMockServer.baseUrl());
+        registry.add("gateway.routes.market-data-service-url", () -> wireMockServer.baseUrl());
+        registry.add(
+                "gateway.routes.market-data-ws-url", () -> "ws://localhost:" + mockWsServer.port());
+    }
+
+    @BeforeEach
+    void setUp() {
+        wireMockServer.resetAll();
+        webTestClient = WebTestClient.bindToServer().baseUrl("http://localhost:" + port).build();
+    }
+
+    @Test
+    @DisplayName("Should rewrite /api/v1/auth/** and forward to auth-service")
+    void authRoute_shouldRewritePathAndForward() {
+        wireMockServer.stubFor(
+                post(urlEqualTo("/login"))
+                        .willReturn(
+                                okJson("{\"token\":\"jwt-test-token\"}")
+                                        .withHeader("Content-Type", "application/json")));
+
+        webTestClient
+                .post()
+                .uri("/api/v1/auth/login")
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{\"email\":\"user@example.com\",\"password\":\"Secret123\"}")
+                .exchange()
+                .expectStatus()
+                .isOk()
+                .expectBody()
+                .jsonPath("$.token")
+                .isEqualTo("jwt-test-token");
+
+        wireMockServer.verify(postRequestedFor(urlEqualTo("/login")));
+    }
+
+    @Test
+    @DisplayName("Should rewrite /api/v1/trading/** and forward to trading-service")
+    void tradingRoute_shouldRewritePathAndForward() {
+        wireMockServer.stubFor(
+                post(urlEqualTo("/orders"))
+                        .willReturn(
+                                okJson("{\"orderId\":\"order-123\",\"status\":\"NEW\"}")
+                                        .withHeader("Content-Type", "application/json")));
+
+        webTestClient
+                .post()
+                .uri("/api/v1/trading/orders")
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{\"symbol\":\"BTC_USDT\",\"side\":\"BUY\",\"quantity\":1}")
+                .exchange()
+                .expectStatus()
+                .isOk()
+                .expectBody()
+                .jsonPath("$.orderId")
+                .isEqualTo("order-123");
+
+        wireMockServer.verify(postRequestedFor(urlEqualTo("/orders")));
+    }
+
+    @Test
+    @DisplayName("Should rewrite /api/v1/wallet/** and forward to wallet-service")
+    void walletRoute_shouldRewritePathAndForward() {
+        wireMockServer.stubFor(
+                get(urlEqualTo("/balances"))
+                        .willReturn(
+                                okJson("{\"data\":[{\"asset\":\"USDT\",\"available\":\"1000\"}]}")
+                                        .withHeader("Content-Type", "application/json")));
+
+        webTestClient
+                .get()
+                .uri("/api/v1/wallet/balances")
+                .exchange()
+                .expectStatus()
+                .isOk()
+                .expectBody()
+                .jsonPath("$.data[0].asset")
+                .isEqualTo("USDT");
+
+        wireMockServer.verify(getRequestedFor(urlEqualTo("/balances")));
+    }
+
+    @Test
+    @DisplayName("Should rewrite /api/v1/market/** and forward to market-data-service")
+    void marketRoute_shouldRewritePathAndForward() {
+        wireMockServer.stubFor(
+                get(urlEqualTo("/ticker"))
+                        .willReturn(
+                                okJson("{\"symbol\":\"BTC_USDT\",\"lastPrice\":\"65000.00\"}")
+                                        .withHeader("Content-Type", "application/json")));
+
+        webTestClient
+                .get()
+                .uri("/api/v1/market/ticker")
+                .exchange()
+                .expectStatus()
+                .isOk()
+                .expectBody()
+                .jsonPath("$.symbol")
+                .isEqualTo("BTC_USDT");
+
+        wireMockServer.verify(getRequestedFor(urlEqualTo("/ticker")));
+    }
+
+    @Test
+    @DisplayName("Should rewrite /api/v1/market without trailing slash to / and forward")
+    void marketRoute_shouldRewritePathWithoutTrailingSlashAndForward() {
+        wireMockServer.stubFor(
+                get(urlEqualTo("/"))
+                        .willReturn(
+                                okJson("{\"status\":\"UP\"}")
+                                        .withHeader("Content-Type", "application/json")));
+
+        webTestClient
+                .get()
+                .uri("/api/v1/market")
+                .exchange()
+                .expectStatus()
+                .isOk()
+                .expectBody()
+                .jsonPath("$.status")
+                .isEqualTo("UP");
+
+        wireMockServer.verify(getRequestedFor(urlEqualTo("/")));
+    }
+
+    @Test
+    @DisplayName("Should preserve query parameters when routing through gateway")
+    void queryParams_shouldBePreservedThroughGateway() {
+        wireMockServer.stubFor(
+                get(urlEqualTo("/klines?symbol=BTC_USDT&interval=1m"))
+                        .willReturn(okJson("[]").withHeader("Content-Type", "application/json")));
+
+        webTestClient
+                .get()
+                .uri("/api/v1/market/klines?symbol=BTC_USDT&interval=1m")
+                .exchange()
+                .expectStatus()
+                .isOk()
+                .expectBody(String.class)
+                .isEqualTo("[]");
+
+        wireMockServer.verify(
+                getRequestedFor(urlEqualTo("/klines?symbol=BTC_USDT&interval=1m"))
+                        .withQueryParam("symbol", equalTo("BTC_USDT"))
+                        .withQueryParam("interval", equalTo("1m")));
+    }
+
+    @Test
+    @DisplayName(
+            "Should block direct /internal/** requests with 403 Forbidden and ApiErrorResponse")
+    void internalPath_shouldBeBlockedAtGateway() {
+        ApiErrorResponse response =
+                webTestClient
+                        .get()
+                        .uri("/internal/v1/wallets/reserve")
+                        .exchange()
+                        .expectStatus()
+                        .isForbidden()
+                        .expectHeader()
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .expectBody(ApiErrorResponse.class)
+                        .returnResult()
+                        .getResponseBody();
+
+        assertThat(response).isNotNull();
+        assertThat(response.status()).isEqualTo(403);
+        assertThat(response.code()).isEqualTo("FORBIDDEN");
+        assertThat(response.message())
+                .isEqualTo("Access to internal endpoints is blocked at API Gateway");
+        assertThat(response.path()).isEqualTo("/internal/v1/wallets/reserve");
+        assertThat(response.traceId()).isNotBlank();
+
+        assertThat(wireMockServer.getAllServeEvents()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("Should block path-traversal attempts to access /internal/ with 403 Forbidden")
+    void internalPathTraversal_shouldBeBlockedAtGateway() {
+        webTestClient
+                .get()
+                .uri("/api/v1/wallet/../internal/test")
+                .exchange()
+                .expectStatus()
+                .isForbidden()
+                .expectHeader()
+                .contentType(MediaType.APPLICATION_JSON);
+
+        assertThat(wireMockServer.getAllServeEvents()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("Should block requests ending with /internal with 403 Forbidden")
+    void internalPathSuffix_shouldBeBlockedAtGateway() {
+        webTestClient
+                .get()
+                .uri("/api/v1/wallet/internal")
+                .exchange()
+                .expectStatus()
+                .isForbidden()
+                .expectHeader()
+                .contentType(MediaType.APPLICATION_JSON);
+
+        assertThat(wireMockServer.getAllServeEvents()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("Should configure standardized routes including market-data and WebSocket")
+    void routes_shouldBeProperlyConfiguredInRouteLocator() {
+        List<Route> routes = routeLocator.getRoutes().collectList().block();
+        assertThat(routes).isNotNull();
+
+        List<String> routeIds = routes.stream().map(Route::getId).toList();
+        assertThat(routeIds)
+                .contains(
+                        "auth-service-route",
+                        "trading-service-route",
+                        "wallet-service-route",
+                        "market-data-service-route",
+                        "market-data-ws-route");
+
+        Route wsRoute =
+                routes.stream()
+                        .filter(r -> "market-data-ws-route".equals(r.getId()))
+                        .findFirst()
+                        .orElseThrow();
+        assertThat(wsRoute.getUri().toString()).isEqualTo("ws://localhost:" + mockWsServer.port());
+        assertThat(wsRoute.getPredicate().toString()).contains("/ws");
+    }
+
+    @Test
+    @DisplayName("Should forward WebSocket requests on /ws through gateway to downstream service")
+    void webSocketRoute_shouldForwardWebSocketTraffic() {
+        ReactorNettyWebSocketClient client = new ReactorNettyWebSocketClient();
+        URI uri = URI.create("ws://localhost:" + port + "/ws");
+        AtomicReference<String> receivedPayload = new AtomicReference<>();
+
+        client.execute(
+                        uri,
+                        session ->
+                                session.receive()
+                                        .map(WebSocketMessage::getPayloadAsText)
+                                        .take(1)
+                                        .doOnNext(receivedPayload::set)
+                                        .then())
+                .block(Duration.ofSeconds(5));
+
+        assertThat(receivedPayload.get()).isEqualTo("mock-ws-message");
+    }
+}

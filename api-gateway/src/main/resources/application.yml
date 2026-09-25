@@ -1,5 +1,19 @@
 spring:
   application:
     name: api-gateway
+  cloud:
+    gateway:
+      httpclient:
+        connect-timeout: 3000
+        response-timeout: 5s
+
 server:
   port: 8080
+
+gateway:
+  routes:
+    auth-service-url: ${AUTH_SERVICE_URL:http://auth-service:8081}
+    trading-service-url: ${TRADING_SERVICE_URL:http://trading-service:8082}
+    wallet-service-url: ${WALLET_SERVICE_URL:http://wallet-service:8083}
+    market-data-service-url: ${MARKET_DATA_SERVICE_URL:http://market-data-service:8084}
+    market-data-ws-url: ${MARKET_DATA_WS_URL:ws://market-data-service:8084}
