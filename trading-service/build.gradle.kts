@@ -6,6 +6,7 @@ val libs = extensions.getByType<VersionCatalogsExtension>().named("libs")
 
 dependencies {
     implementation(project(":common"))
+    implementation(libs.findLibrary("fastutil").get())
     implementation(libs.findLibrary("spring-boot-starter-web").get())
     implementation(libs.findLibrary("spring-boot-starter-data-jpa").get())
     implementation(libs.findBundle("flyway").get())
