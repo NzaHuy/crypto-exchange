@@ -92,7 +92,10 @@ public class BinanceProperties {
             }
             String canonicalStr = raw.trim().toUpperCase();
             if (!canonicalStr.contains("_")) {
-                continue;
+                throw new IllegalArgumentException(
+                        "Configured symbol '"
+                                + raw
+                                + "' is invalid. Symbols must be in canonical 'BASE_QUOTE' format (e.g. 'BTC_USDT').");
             }
             Symbol symbol = Symbol.of(canonicalStr);
             String binanceFormat = toWireSymbol(canonicalStr);
@@ -116,10 +119,17 @@ public class BinanceProperties {
 
         List<String> combined = new ArrayList<>();
         for (String rawSymbol : getSymbols()) {
-            String wireSymbol = toWireSymbol(rawSymbol);
-            if (wireSymbol.isEmpty()) {
+            if (rawSymbol == null || rawSymbol.isBlank()) {
                 continue;
             }
+            String canonicalStr = rawSymbol.trim().toUpperCase();
+            if (!canonicalStr.contains("_")) {
+                throw new IllegalArgumentException(
+                        "Configured symbol '"
+                                + rawSymbol
+                                + "' is invalid. Symbols must be in canonical 'BASE_QUOTE' format (e.g. 'BTC_USDT').");
+            }
+            String wireSymbol = toWireSymbol(canonicalStr);
             for (String stream : getStreams()) {
                 if (stream != null && !stream.isBlank()) {
                     combined.add(wireSymbol + "@" + stream.trim());

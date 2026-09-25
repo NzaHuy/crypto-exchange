@@ -1,6 +1,7 @@
 package com.cryptoexchange.marketdata.client.binance.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.cryptoexchange.common.model.Symbol;
 import java.time.Duration;
@@ -92,5 +93,25 @@ class BinancePropertiesTest {
         assertThat(properties.getReconnect().getMaxBackoff()).isEqualTo(Duration.ofSeconds(15));
         assertThat(properties.getReconnect().getHealthyThreshold())
                 .isEqualTo(Duration.ofSeconds(30));
+    }
+
+    @Test
+    void shouldThrowIllegalArgumentExceptionWhenSymbolFormatIsInvalidInLookupMap() {
+        BinanceProperties properties = new BinanceProperties();
+        properties.setSymbols(List.of("BTCUSDT"));
+
+        assertThatThrownBy(properties::getSymbolLookupMap)
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Configured symbol 'BTCUSDT' is invalid");
+    }
+
+    @Test
+    void shouldThrowIllegalArgumentExceptionWhenSymbolFormatIsInvalidInUrlBuilder() {
+        BinanceProperties properties = new BinanceProperties();
+        properties.setSymbols(List.of("btcusdt"));
+
+        assertThatThrownBy(properties::buildCombinedStreamUrl)
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Configured symbol 'btcusdt' is invalid");
     }
 }

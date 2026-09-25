@@ -8,16 +8,19 @@ import org.junit.jupiter.api.Test;
 
 class BackoffStrategyTest {
 
+    private ReconnectProperties defaultProperties() {
+        ReconnectProperties properties = new ReconnectProperties();
+        properties.setInitialBackoff(Duration.ofSeconds(1));
+        properties.setMultiplier(2.0);
+        properties.setMaxBackoff(Duration.ofSeconds(30));
+        properties.setHealthyThreshold(Duration.ofSeconds(60));
+        return properties;
+    }
+
     @Test
     void shouldComputeExponentialBackoffWithoutJitter() {
         // Use a jitter function that returns the bound itself (maximum value)
-        BackoffStrategy strategy =
-                new BackoffStrategy(
-                        Duration.ofSeconds(1),
-                        2.0,
-                        Duration.ofSeconds(30),
-                        Duration.ofSeconds(60),
-                        bound -> bound);
+        BackoffStrategy strategy = new BackoffStrategy(defaultProperties(), bound -> bound);
 
         // Attempt 0: 1000ms * 2^0 = 1000ms
         assertThat(strategy.computeNextBackoff()).isEqualTo(Duration.ofMillis(1000));
@@ -47,11 +50,7 @@ class BackoffStrategyTest {
     void shouldProduceValuesWithinJitterRange() {
         BackoffStrategy strategy =
                 new BackoffStrategy(
-                        Duration.ofSeconds(1),
-                        2.0,
-                        Duration.ofSeconds(30),
-                        Duration.ofSeconds(60),
-                        bound -> (long) (bound * 0.5)); // 50% jitter
+                        defaultProperties(), bound -> (long) (bound * 0.5)); // 50% jitter
 
         Duration backoff = strategy.computeNextBackoff();
         assertThat(backoff).isEqualTo(Duration.ofMillis(500));
@@ -59,13 +58,7 @@ class BackoffStrategyTest {
 
     @Test
     void shouldResetImmediately() {
-        BackoffStrategy strategy =
-                new BackoffStrategy(
-                        Duration.ofSeconds(1),
-                        2.0,
-                        Duration.ofSeconds(30),
-                        Duration.ofSeconds(60),
-                        bound -> bound);
+        BackoffStrategy strategy = new BackoffStrategy(defaultProperties(), bound -> bound);
 
         strategy.computeNextBackoff();
         strategy.computeNextBackoff();
@@ -73,6 +66,19 @@ class BackoffStrategyTest {
 
         strategy.reset();
         assertThat(strategy.getAttemptCount()).isEqualTo(0);
+    }
+
+    @Test
+    @SuppressWarnings("deprecation")
+    void shouldSupportDeprecatedConstructor() {
+        BackoffStrategy strategy =
+                new BackoffStrategy(
+                        Duration.ofSeconds(1),
+                        2.0,
+                        Duration.ofSeconds(30),
+                        Duration.ofSeconds(60),
+                        bound -> bound);
+        assertThat(strategy.computeNextBackoff()).isEqualTo(Duration.ofMillis(1000));
     }
 
     @Test

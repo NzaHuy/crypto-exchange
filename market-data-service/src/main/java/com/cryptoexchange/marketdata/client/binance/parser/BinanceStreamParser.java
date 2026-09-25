@@ -99,21 +99,17 @@ public class BinanceStreamParser {
                 return false;
             }
 
-            String wireSymbol = stream.substring(0, separatorIdx);
-            String streamType = stream.substring(separatorIdx + 1);
-
-            Symbol symbol = cachedSymbolMap.get(wireSymbol.toLowerCase());
+            Symbol symbol = resolveSymbol(stream);
             if (symbol == null) {
-                symbol = cachedSymbolMap.get(wireSymbol.toUpperCase());
-            }
-
-            if (symbol == null) {
+                String wireSymbol = stream.substring(0, separatorIdx);
                 log.warn(
                         "Ignoring stream for unconfigured or unmapped symbol '{}' in stream '{}'",
                         wireSymbol,
                         stream);
                 return false;
             }
+
+            String streamType = stream.substring(separatorIdx + 1);
 
             if (streamType.equals("trade")) {
                 parseTrade(dataNode, symbol, listener);
@@ -156,20 +152,26 @@ public class BinanceStreamParser {
             }
 
             String stream = rootNode.get("stream").asText();
-            int separatorIdx = stream.indexOf('@');
-            if (separatorIdx == -1) {
-                return false;
-            }
-
-            String wireSymbol = stream.substring(0, separatorIdx);
-            Symbol symbol = cachedSymbolMap.get(wireSymbol.toLowerCase());
-            if (symbol == null) {
-                symbol = cachedSymbolMap.get(wireSymbol.toUpperCase());
-            }
-            return symbol != null;
+            return resolveSymbol(stream) != null;
         } catch (JsonProcessingException | RuntimeException e) {
             return false;
         }
+    }
+
+    private Symbol resolveSymbol(String stream) {
+        if (stream == null) {
+            return null;
+        }
+        int separatorIdx = stream.indexOf('@');
+        if (separatorIdx == -1) {
+            return null;
+        }
+        String wireSymbol = stream.substring(0, separatorIdx);
+        Symbol symbol = cachedSymbolMap.get(wireSymbol.toLowerCase());
+        if (symbol == null) {
+            symbol = cachedSymbolMap.get(wireSymbol.toUpperCase());
+        }
+        return symbol;
     }
 
     private void incrementErrorMetric() {

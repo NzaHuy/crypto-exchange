@@ -30,28 +30,47 @@ public class BackoffStrategy {
     }
 
     public BackoffStrategy(ReconnectProperties properties, LongFunction<Long> jitterFunction) {
-        this(
-                Objects.requireNonNull(properties, "properties cannot be null").getInitialBackoff(),
-                properties.getMultiplier(),
-                properties.getMaxBackoff(),
-                properties.getHealthyThreshold(),
-                jitterFunction);
+        Objects.requireNonNull(properties, "properties cannot be null");
+        this.initialBackoff =
+                Objects.requireNonNull(
+                        properties.getInitialBackoff(), "initialBackoff cannot be null");
+        this.multiplier = properties.getMultiplier();
+        this.maxBackoff =
+                Objects.requireNonNull(properties.getMaxBackoff(), "maxBackoff cannot be null");
+        this.healthyThreshold =
+                Objects.requireNonNull(
+                        properties.getHealthyThreshold(), "healthyThreshold cannot be null");
+        this.jitterFunction =
+                Objects.requireNonNull(jitterFunction, "jitterFunction cannot be null");
     }
 
+    /**
+     * @deprecated Use {@link #BackoffStrategy(ReconnectProperties, LongFunction)} instead to bundle
+     *     timing parameters.
+     */
+    @Deprecated
     public BackoffStrategy(
             Duration initialBackoff,
             double multiplier,
             Duration maxBackoff,
             Duration healthyThreshold,
             LongFunction<Long> jitterFunction) {
-        this.initialBackoff =
-                Objects.requireNonNull(initialBackoff, "initialBackoff cannot be null");
-        this.multiplier = multiplier;
-        this.maxBackoff = Objects.requireNonNull(maxBackoff, "maxBackoff cannot be null");
-        this.healthyThreshold =
-                Objects.requireNonNull(healthyThreshold, "healthyThreshold cannot be null");
-        this.jitterFunction =
-                Objects.requireNonNull(jitterFunction, "jitterFunction cannot be null");
+        this(
+                createProperties(initialBackoff, multiplier, maxBackoff, healthyThreshold),
+                jitterFunction);
+    }
+
+    private static ReconnectProperties createProperties(
+            Duration initialBackoff,
+            double multiplier,
+            Duration maxBackoff,
+            Duration healthyThreshold) {
+        ReconnectProperties p = new ReconnectProperties();
+        p.setInitialBackoff(initialBackoff);
+        p.setMultiplier(multiplier);
+        p.setMaxBackoff(maxBackoff);
+        p.setHealthyThreshold(healthyThreshold);
+        return p;
     }
 
     /** Marks the moment a connection was successfully established. */

@@ -1,6 +1,7 @@
 package com.cryptoexchange.marketdata.client.binance;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
 import com.cryptoexchange.common.enums.OrderSide;
 import com.cryptoexchange.common.model.Symbol;
@@ -17,6 +18,7 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.net.http.HttpClient;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -25,6 +27,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import okhttp3.Response;
 import okhttp3.WebSocket;
 import okhttp3.WebSocketListener;
+import okhttp3.internal.ws.RealWebSocket;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
 import org.junit.jupiter.api.AfterEach;
@@ -56,12 +59,7 @@ class BinanceWebSocketClientIT {
         listener = new TestMarketDataStreamListener();
 
         BackoffStrategy backoffStrategy =
-                new BackoffStrategy(
-                        Duration.ofMillis(50),
-                        2.0,
-                        Duration.ofMillis(200),
-                        Duration.ofSeconds(1),
-                        bound -> Math.min(50L, bound));
+                new BackoffStrategy(properties.getReconnect(), bound -> Math.min(50L, bound));
 
         client =
                 new BinanceWebSocketClient(
@@ -434,6 +432,47 @@ class BinanceWebSocketClientIT {
         assertThat(firstSocketClosedLatch.await(5, TimeUnit.SECONDS)).isTrue();
         assertThat(closeCodeRef.get()).isEqualTo(1000);
         assertThat(closeReasonRef.get()).isEqualTo("Rollover");
+    }
+
+    @Test
+    void shouldRespondWithPongWhenServerSendsPing() throws Exception {
+        CountDownLatch connectedLatch = new CountDownLatch(1);
+        AtomicReference<WebSocket> serverSocketRef = new AtomicReference<>();
+
+        mockWebServer.enqueue(
+                new MockResponse()
+                        .withWebSocketUpgrade(
+                                new WebSocketListener() {
+                                    @Override
+                                    public void onOpen(WebSocket webSocket, Response response) {
+                                        serverSocketRef.set(webSocket);
+                                        connectedLatch.countDown();
+                                    }
+                                }));
+
+        client.start();
+        assertThat(connectedLatch.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(serverSocketRef.get()).isNotNull();
+
+        WebSocket serverWs = serverSocketRef.get();
+        assertThat(serverWs).isInstanceOf(RealWebSocket.class);
+        RealWebSocket realWs = (RealWebSocket) serverWs;
+
+        int initialPongCount = realWs.receivedPongCount();
+        Instant timestampBefore = client.getLastMessageTime();
+
+        // Server initiates a Ping frame to the client
+        realWs.writePingFrame$okhttp();
+
+        // Client must reply with a Pong frame immediately, and server registers received pong
+        await().atMost(Duration.ofSeconds(5))
+                .untilAsserted(
+                        () -> {
+                            assertThat(realWs.receivedPongCount()).isGreaterThan(initialPongCount);
+                            assertThat(client.getLastMessageTime()).isNotNull();
+                            assertThat(client.getLastMessageTime())
+                                    .isAfterOrEqualTo(timestampBefore);
+                        });
     }
 
     private static class TestMarketDataStreamListener implements MarketDataStreamListener {
