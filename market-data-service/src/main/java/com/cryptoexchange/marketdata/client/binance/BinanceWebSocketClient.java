@@ -7,12 +7,10 @@ import com.cryptoexchange.marketdata.port.MarketDataStreamListener;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.WebSocket;
-import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -178,7 +176,7 @@ public class BinanceWebSocketClient implements SmartLifecycle {
         String streamUrl = properties.buildCombinedStreamUrl();
         log.info("Connecting to Binance Combined Stream URL: {}", streamUrl);
 
-        openWebSocket(new StreamWebSocketListener(false))
+        openWebSocket(createSession(false))
                 .whenComplete(
                         (webSocket, error) -> {
                             if (error != null) {
@@ -198,13 +196,41 @@ public class BinanceWebSocketClient implements SmartLifecycle {
                         });
     }
 
-    /** Opens an asynchronous WebSocket connection for the given listener. */
-    private CompletableFuture<WebSocket> openWebSocket(StreamWebSocketListener listener) {
+    /** Opens an asynchronous WebSocket connection for the given session. */
+    private CompletableFuture<WebSocket> openWebSocket(BinanceStreamSession session) {
         String streamUrl = properties.buildCombinedStreamUrl();
         return httpClient
                 .newWebSocketBuilder()
                 .connectTimeout(Duration.ofSeconds(10))
-                .buildAsync(URI.create(streamUrl), listener);
+                .buildAsync(URI.create(streamUrl), session);
+    }
+
+    BinanceStreamSession createSession(boolean isCandidate) {
+        return new BinanceStreamSession(
+                parser,
+                listener,
+                activeSocket::get,
+                isCandidate,
+                webSocket -> {
+                    if (!isCandidate) {
+                        activeSocket.set(webSocket);
+                    } else {
+                        candidateSocket.set(webSocket);
+                    }
+                },
+                time -> this.lastMessageTime = time,
+                this::handleRolloverCutover,
+                this::handleDisconnection);
+    }
+
+    void handleRolloverCutover(WebSocket newSocket) {
+        WebSocket oldSocket = activeSocket.getAndSet(newSocket);
+        candidateSocket.compareAndSet(newSocket, null);
+        log.info(
+                "Rollover verified with complete valid message. Cutover complete. Closing previous connection.");
+        closeSocket(oldSocket, "Rollover");
+        backoffStrategy.recordConnected();
+        scheduleRollover(properties.getRolloverInterval());
     }
 
     /** Schedules a reconnection attempt with exponential backoff and full jitter. */
@@ -281,7 +307,7 @@ public class BinanceWebSocketClient implements SmartLifecycle {
 
         log.info("Initiating proactive connection rollover at 23h50m...");
 
-        openWebSocket(new StreamWebSocketListener(true))
+        openWebSocket(createSession(true))
                 .whenComplete(
                         (newSocket, error) -> {
                             if (error != null) {
@@ -333,93 +359,15 @@ public class BinanceWebSocketClient implements SmartLifecycle {
         return backoffStrategy;
     }
 
-    /**
-     * WebSocket listener handling incoming text messages, ping/pong frames, and rollover cutover.
-     */
-    class StreamWebSocketListener implements WebSocket.Listener {
+    void setActiveSocketForTesting(WebSocket socket) {
+        this.activeSocket.set(socket);
+    }
 
-        private final AtomicBoolean isRolloverCandidate;
-        private final StringBuilder textBuffer = new StringBuilder();
+    void setLastMessageTimeForTesting(Instant time) {
+        this.lastMessageTime = time;
+    }
 
-        StreamWebSocketListener(boolean isRolloverCandidate) {
-            this.isRolloverCandidate = new AtomicBoolean(isRolloverCandidate);
-        }
-
-        @Override
-        public void onOpen(WebSocket webSocket) {
-            if (!isRolloverCandidate.get()) {
-                activeSocket.set(webSocket);
-            } else {
-                candidateSocket.set(webSocket);
-            }
-            webSocket.request(1);
-        }
-
-        @Override
-        public CompletionStage<?> onText(WebSocket webSocket, CharSequence data, boolean last) {
-            boolean isActive = (webSocket == activeSocket.get());
-            boolean isCandidate = isRolloverCandidate.get();
-
-            if (isActive || isCandidate) {
-                lastMessageTime = Instant.now();
-                textBuffer.append(data);
-
-                if (last) {
-                    String fullMessage = textBuffer.toString();
-                    textBuffer.setLength(0);
-
-                    // Cutover on first valid frame probe without duplicate dispatch to listener
-                    if (isCandidate) {
-                        boolean validMessage = parser.isValidFrame(fullMessage);
-                        if (validMessage && isRolloverCandidate.compareAndSet(true, false)) {
-                            WebSocket oldSocket = activeSocket.getAndSet(webSocket);
-                            candidateSocket.compareAndSet(webSocket, null);
-                            log.info(
-                                    "Rollover verified with complete valid message. Cutover complete. Closing previous connection.");
-                            closeSocket(oldSocket, "Rollover");
-                            backoffStrategy.recordConnected();
-                            scheduleRollover(properties.getRolloverInterval());
-                        }
-                    } else if (isActive) {
-                        parser.parseAndDispatch(fullMessage, listener);
-                    }
-                }
-            }
-
-            webSocket.request(1);
-            return null;
-        }
-
-        @Override
-        public CompletionStage<?> onPing(WebSocket webSocket, ByteBuffer message) {
-            webSocket.request(1);
-            if (webSocket == activeSocket.get() || isRolloverCandidate.get()) {
-                lastMessageTime = Instant.now();
-                log.debug("Received ping from Binance, replying with pong immediately");
-                return webSocket.sendPong(message);
-            }
-            return null;
-        }
-
-        @Override
-        public CompletionStage<?> onPong(WebSocket webSocket, ByteBuffer message) {
-            if (webSocket == activeSocket.get()) {
-                lastMessageTime = Instant.now();
-                log.debug("Received pong from Binance");
-            }
-            webSocket.request(1);
-            return null;
-        }
-
-        @Override
-        public CompletionStage<?> onClose(WebSocket webSocket, int statusCode, String reason) {
-            handleDisconnection(webSocket, "code=" + statusCode + ", reason=" + reason, null);
-            return null;
-        }
-
-        @Override
-        public void onError(WebSocket webSocket, Throwable error) {
-            handleDisconnection(webSocket, "error", error);
-        }
+    void setRunningForTesting(boolean running) {
+        this.running.set(running);
     }
 }
