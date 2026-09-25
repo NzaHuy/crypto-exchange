@@ -46,7 +46,22 @@ scrape_configs:
         # labels: { service: 'auth-service', env: 'docker' }
         # targets: ['trading-service:8082']
         # labels: { service: 'trading-service', env: 'docker' }
-        # targets: ['wallet-service:8083']
-        # labels: { service: 'wallet-service', env: 'docker' }
         # targets: ['market-data-service:8084']
         # labels: { service: 'market-data-service', env: 'docker' }
+
+  # Scrape PostgreSQL Exporter
+  - job_name: 'postgres'
+    static_configs:
+      - targets: ['postgres-exporter:9187']
+        labels:
+          service: 'postgres'
+          env: 'docker'
+
+  # Scrape Redis Exporter
+  - job_name: 'redis'
+    static_configs:
+      - targets: ['redis-exporter:9121']
+        labels:
+          service: 'redis'
+          env: 'docker'
+

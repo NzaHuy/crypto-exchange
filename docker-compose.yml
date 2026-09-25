@@ -255,6 +255,52 @@ services:
     networks:
       - crypto-network
 
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.15.0
+    container_name: crypto-postgres-exporter
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${POSTGRES_EXPORTER_PORT:-9187}:9187"
+    environment:
+      DATA_SOURCE_NAME: "postgresql://${POSTGRES_USER:-crypto_admin}:${POSTGRES_PASSWORD:-crypto_secret}@postgres:5432/postgres?sslmode=disable"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:9187/ || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    profiles:
+      - observability
+    mem_limit: 64m
+    networks:
+      - crypto-network
+
+  redis-exporter:
+    image: oliver006/redis_exporter:v1.62.0
+    container_name: crypto-redis-exporter
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${REDIS_EXPORTER_PORT:-9121}:9121"
+    environment:
+      REDIS_ADDR: "redis:6379"
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:9121/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    profiles:
+      - observability
+    mem_limit: 64m
+    networks:
+      - crypto-network
+
 networks:
   crypto-network:
     name: crypto-network

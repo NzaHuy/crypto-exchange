@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+echo "=========================================================="
+echo " Crypto Exchange - Observability Stack Verification"
+echo "=========================================================="
+
+GREEN='\033[0;32m'
+RED='\033[0;31m'
+NC='\033[0m'
+
+pass() { echo -e "  [${GREEN}PASS${NC}] $1"; }
+fail() { echo -e "  [${RED}FAIL${NC}] $1"; exit 1; }
+
+echo "1. Checking Infrastructure Endpoints..."
+
+check_endpoint() {
+    local name="$1"
+    local url="$2"
+    if curl -fsSL -m 5 "$url" > /dev/null 2>&1; then
+        pass "$name is reachable ($url)"
+    else
+        echo "  [WARN] $name is not reachable ($url) - ensure 'docker compose --profile observability up -d' is running."
+    fi
+}
+
+check_endpoint "Prometheus" "http://localhost:9090/-/healthy"
+check_endpoint "Grafana" "http://localhost:3000/api/health"
+check_endpoint "Loki" "http://localhost:3100/ready"
+check_endpoint "Jaeger UI" "http://localhost:16686/"
+check_endpoint "PostgreSQL Exporter" "http://localhost:9187/"
+check_endpoint "Redis Exporter" "http://localhost:9121/health"
+
+echo ""
+echo "2. Checking Provisioned Grafana Dashboards..."
+DASHBOARD_DIR="config/docker/grafana/provisioning/dashboards/definitions"
+REQUIRED_DASHBOARDS=(
+    "jvm-micrometer-4701.json"
+    "spring-boot-http-10231.json"
+    "kafka-overview-7589.json"
+    "postgresql-database-9628.json"
+    "redis-overview-763.json"
+)
+
+for db in "${REQUIRED_DASHBOARDS[@]}"; do
+    if [ -f "$DASHBOARD_DIR/$db" ]; then
+        pass "Dashboard $db exists ($(wc -c < "$DASHBOARD_DIR/$db") bytes)"
+    else
+        fail "Dashboard $db is missing from $DASHBOARD_DIR"
+    fi
+done
+
+echo ""
+echo "3. Observability Verification Complete!"
