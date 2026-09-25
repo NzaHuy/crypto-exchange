@@ -1,0 +1,44 @@
+server:
+  http_listen_port: 9080
+  grpc_listen_port: 0
+  log_level: info
+
+positions:
+  filename: /data/promtail/positions.yaml
+
+clients:
+  - url: http://loki:3100/loki/api/v1/push
+
+scrape_configs:
+  - job_name: docker
+    docker_sd_configs:
+      - host: unix:///var/run/docker.sock
+        refresh_interval: 5s
+    relabel_configs:
+      # Drop Promtail and Loki containers to avoid infinite circular log loops
+      - source_labels: ['__meta_docker_container_name']
+        regex: '/?(crypto-promtail|crypto-loki)'
+        action: drop
+
+      # Only scrape containers belonging to this project (compose project: crypto-exchange)
+      - source_labels: ['__meta_docker_container_label_com_docker_compose_project']
+        regex: 'crypto-exchange'
+        action: keep
+
+      # Map container ID to Docker log file path on host volume
+      - source_labels: ['__meta_docker_container_id']
+        target_label: '__path__'
+        replacement: '/var/lib/docker/containers/$1/$1-json.log'
+
+      # Canonical container label (stripping leading slash)
+      - source_labels: ['__meta_docker_container_name']
+        regex: '/?(.*)'
+        target_label: 'container'
+
+      # Extract docker compose service name
+      - source_labels: ['__meta_docker_container_label_com_docker_compose_service']
+        target_label: 'compose_service'
+
+      # Extract log stream (stdout/stderr)
+      - source_labels: ['__meta_docker_container_log_stream']
+        target_label: 'stream'
