@@ -43,23 +43,23 @@ public class TracePropagationFilter implements GlobalFilter, Ordered {
         Span activeSpan = span;
         ServerHttpRequest.Builder requestBuilder = exchange.getRequest().mutate();
 
-        try (Tracer.SpanInScope ws = tracer.withSpan(activeSpan)) {
+        try (Tracer.SpanInScope spanInScope = tracer.withSpan(activeSpan)) {
             propagator.inject(
                     activeSpan.context(),
                     requestBuilder,
                     (builder, key, value) -> {
                         if (builder != null) {
-                            builder.header(key, value);
+                            builder.headers(h -> h.set(key, value));
                         }
                     });
         }
 
-        // Ensure W3C traceparent header is present on outgoing request
+        // Ensure W3C traceparent header is set cleanly on outgoing request
         String traceId = activeSpan.context().traceId();
         String spanId = activeSpan.context().spanId();
         if (traceId != null && spanId != null) {
             String traceparent = "00-" + traceId + "-" + spanId + "-01";
-            requestBuilder.header("traceparent", traceparent);
+            requestBuilder.headers(h -> h.set("traceparent", traceparent));
         }
 
         ServerWebExchange mutatedExchange =

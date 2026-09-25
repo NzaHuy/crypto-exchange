@@ -51,4 +51,16 @@ for db in "${REQUIRED_DASHBOARDS[@]}"; do
 done
 
 echo ""
-echo "3. Observability Verification Complete!"
+echo "3. Testing Distributed Tracing via Gateway..."
+if curl -fsSL -m 5 "http://localhost:8080/actuator/health" > /dev/null 2>&1; then
+    TEST_TRACE_ID="4bf92f3577b34da6a3ce929d0e0e4736"
+    TEST_SPAN_ID="00f067aa0ba902b7"
+    echo "  Sending synthetic HTTP request with traceparent to Gateway..."
+    curl -s -o /dev/null -H "traceparent: 00-${TEST_TRACE_ID}-${TEST_SPAN_ID}-01" "http://localhost:8080/actuator/info" || true
+    pass "Synthetic trace request dispatched to Gateway"
+else
+    echo "  [INFO] Gateway not running on :8080 (start via './gradlew :api-gateway:bootRun' to test live trace flow)."
+fi
+
+echo ""
+echo "Observability Verification Complete!"

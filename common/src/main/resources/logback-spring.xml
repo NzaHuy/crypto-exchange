@@ -31,13 +31,16 @@
                                 "service": "${springAppName}",
                                 "traceId": "%X{traceId:-}",
                                 "spanId": "%X{spanId:-}",
-                                "thread": "%thread",
-                                "logger": "%logger",
+                                "thread_name": "%thread",
+                                "logger_name": "%logger",
                                 "message": "%message"
                             }
                         </pattern>
                     </pattern>
-                    <mdc/>
+                    <mdc>
+                        <exclude>traceId</exclude>
+                        <exclude>spanId</exclude>
+                    </mdc>
                     <arguments/>
                     <stackTrace>
                         <throwableConverter class="net.logstash.logback.stacktrace.ShortenedThrowableConverter">
