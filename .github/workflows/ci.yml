@@ -34,6 +34,7 @@ jobs:
         id: filter
         uses: dorny/paths-filter@v3
         with:
+          predicate-quantifier: 'some-with-excludes'
           filters: |
             code:
               - '**'
@@ -52,6 +53,7 @@ jobs:
               - 'lombok.config'
               - '.github/workflows/ci.yml'
               - '.github/scripts/**'
+              - 'docker-compose*.yml'
               - '!**/*.md'
               - '!docs/**'
             api-gateway:
