@@ -18,6 +18,8 @@ import java.net.http.WebSocket;
 import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -45,18 +47,55 @@ class BinanceWebSocketClientTest {
     }
 
     @Test
-    void shouldReplyPongImmediatelyOnPingFrame() {
+    void shouldReplyPongImmediatelyOnPingFrameAndReturnCompletionStage() {
         WebSocket mockSocket = mock(WebSocket.class);
+        CompletableFuture<WebSocket> pongFuture = new CompletableFuture<>();
+        when(mockSocket.sendPong(any())).thenReturn(pongFuture);
         setActiveSocket(client, mockSocket);
 
         BinanceWebSocketClient.StreamWebSocketListener wsListener =
                 client.new StreamWebSocketListener(false);
 
         ByteBuffer pingBuffer = ByteBuffer.wrap(new byte[] {1, 2, 3});
-        wsListener.onPing(mockSocket, pingBuffer);
+        CompletionStage<?> stage = wsListener.onPing(mockSocket, pingBuffer);
 
+        assertThat(stage).isSameAs(pongFuture);
         verify(mockSocket).sendPong(pingBuffer);
         verify(mockSocket).request(1);
+    }
+
+    @Test
+    void shouldReplyPongWhenCandidateReceivesPing() {
+        WebSocket candidateSocket = mock(WebSocket.class);
+        CompletableFuture<WebSocket> pongFuture = new CompletableFuture<>();
+        when(candidateSocket.sendPong(any())).thenReturn(pongFuture);
+
+        BinanceWebSocketClient.StreamWebSocketListener candidateListener =
+                client.new StreamWebSocketListener(true);
+
+        ByteBuffer pingBuffer = ByteBuffer.wrap(new byte[] {4, 5, 6});
+        CompletionStage<?> stage = candidateListener.onPing(candidateSocket, pingBuffer);
+
+        assertThat(stage).isSameAs(pongFuture);
+        verify(candidateSocket).sendPong(pingBuffer);
+        verify(candidateSocket).request(1);
+    }
+
+    @Test
+    void shouldNotReplyPongWhenInactiveSocketReceivesPing() {
+        WebSocket oldSocket = mock(WebSocket.class);
+        WebSocket activeSocket = mock(WebSocket.class);
+        setActiveSocket(client, activeSocket);
+
+        BinanceWebSocketClient.StreamWebSocketListener oldListener =
+                client.new StreamWebSocketListener(false);
+
+        ByteBuffer pingBuffer = ByteBuffer.wrap(new byte[] {7, 8, 9});
+        CompletionStage<?> stage = oldListener.onPing(oldSocket, pingBuffer);
+
+        assertThat(stage).isNull();
+        verify(oldSocket, never()).sendPong(any());
+        verify(oldSocket).request(1);
     }
 
     @Test

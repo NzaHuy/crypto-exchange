@@ -13,7 +13,6 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 @ConfigurationProperties(prefix = "marketdata.binance")
 public class BinanceProperties {
 
-    private boolean enabled = true;
     private String wsBaseUrl = "wss://stream.binance.com:9443";
     private List<String> symbols = new ArrayList<>(List.of("BTC_USDT", "ETH_USDT"));
     private List<String> streams =
@@ -21,14 +20,6 @@ public class BinanceProperties {
     private Duration rolloverInterval = Duration.ofMinutes(1430); // 23h 50m
     private Duration watchdogTimeout = Duration.ofMinutes(3);
     private ReconnectProperties reconnect = new ReconnectProperties();
-
-    public boolean isEnabled() {
-        return enabled;
-    }
-
-    public void setEnabled(boolean enabled) {
-        this.enabled = enabled;
-    }
 
     public String getWsBaseUrl() {
         return wsBaseUrl;
@@ -79,6 +70,17 @@ public class BinanceProperties {
     }
 
     /**
+     * Converts a raw or formatted symbol (e.g. "BTC_USDT" or "btcusdt") into Binance wire format
+     * (lowercase, no separator, e.g. "btcusdt").
+     */
+    public static String toWireSymbol(String rawSymbol) {
+        if (rawSymbol == null || rawSymbol.isBlank()) {
+            return "";
+        }
+        return rawSymbol.trim().replace("_", "").toLowerCase();
+    }
+
+    /**
      * Builds a map from Binance wire format (both lowercase and uppercase, e.g. btcusdt, BTCUSDT)
      * to canonical {@link Symbol} (e.g. BTC_USDT).
      */
@@ -93,7 +95,7 @@ public class BinanceProperties {
                 continue;
             }
             Symbol symbol = Symbol.of(canonicalStr);
-            String binanceFormat = canonicalStr.replace("_", "").toLowerCase();
+            String binanceFormat = toWireSymbol(canonicalStr);
             map.put(binanceFormat, symbol);
             map.put(binanceFormat.toUpperCase(), symbol);
         }
@@ -114,10 +116,10 @@ public class BinanceProperties {
 
         List<String> combined = new ArrayList<>();
         for (String rawSymbol : getSymbols()) {
-            if (rawSymbol == null || rawSymbol.isBlank()) {
+            String wireSymbol = toWireSymbol(rawSymbol);
+            if (wireSymbol.isEmpty()) {
                 continue;
             }
-            String wireSymbol = rawSymbol.trim().replace("_", "").toLowerCase();
             for (String stream : getStreams()) {
                 if (stream != null && !stream.isBlank()) {
                     combined.add(wireSymbol + "@" + stream.trim());

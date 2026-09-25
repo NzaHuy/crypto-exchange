@@ -61,7 +61,10 @@ public class BinanceWebSocketClient implements SmartLifecycle {
                 properties,
                 parser,
                 listener,
-                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build(),
+                HttpClient.newBuilder()
+                        .executor(Executors.newVirtualThreadPerTaskExecutor())
+                        .connectTimeout(Duration.ofSeconds(10))
+                        .build(),
                 new BackoffStrategy(properties.getReconnect()));
     }
 
@@ -82,11 +85,6 @@ public class BinanceWebSocketClient implements SmartLifecycle {
     @Override
     public synchronized void start() {
         if (running.get()) {
-            return;
-        }
-
-        if (!properties.isEnabled()) {
-            log.info("Binance WebSocket client is disabled by configuration");
             return;
         }
 
@@ -112,9 +110,6 @@ public class BinanceWebSocketClient implements SmartLifecycle {
                         30,
                         30,
                         TimeUnit.SECONDS);
-
-        // Schedule first rollover at 23h50m
-        scheduleRollover(properties.getRolloverInterval());
     }
 
     @Override
@@ -183,16 +178,14 @@ public class BinanceWebSocketClient implements SmartLifecycle {
         String streamUrl = properties.buildCombinedStreamUrl();
         log.info("Connecting to Binance Combined Stream URL: {}", streamUrl);
 
-        httpClient
-                .newWebSocketBuilder()
-                .connectTimeout(Duration.ofSeconds(10))
-                .buildAsync(URI.create(streamUrl), new StreamWebSocketListener(false))
+        openWebSocket(new StreamWebSocketListener(false))
                 .whenComplete(
                         (webSocket, error) -> {
                             if (error != null) {
                                 log.error(
                                         "Failed to connect to Binance WebSocket: {}",
                                         error.getMessage());
+                                reconnecting.set(false);
                                 scheduleReconnect();
                             } else {
                                 log.info("Successfully connected to Binance Combined Stream");
@@ -200,8 +193,18 @@ public class BinanceWebSocketClient implements SmartLifecycle {
                                 backoffStrategy.recordConnected();
                                 lastMessageTime = Instant.now();
                                 reconnecting.set(false);
+                                scheduleRollover(properties.getRolloverInterval());
                             }
                         });
+    }
+
+    /** Opens an asynchronous WebSocket connection for the given listener. */
+    private CompletableFuture<WebSocket> openWebSocket(StreamWebSocketListener listener) {
+        String streamUrl = properties.buildCombinedStreamUrl();
+        return httpClient
+                .newWebSocketBuilder()
+                .connectTimeout(Duration.ofSeconds(10))
+                .buildAsync(URI.create(streamUrl), listener);
     }
 
     /** Schedules a reconnection attempt with exponential backoff and full jitter. */
@@ -220,12 +223,7 @@ public class BinanceWebSocketClient implements SmartLifecycle {
 
             if (scheduler != null && !scheduler.isShutdown()) {
                 scheduler.schedule(
-                        () ->
-                                Thread.startVirtualThread(
-                                        () -> {
-                                            reconnecting.set(false);
-                                            connect();
-                                        }),
+                        () -> Thread.startVirtualThread(this::connect),
                         backoff.toMillis(),
                         TimeUnit.MILLISECONDS);
             }
@@ -254,10 +252,14 @@ public class BinanceWebSocketClient implements SmartLifecycle {
         }
     }
 
-    /** Schedules connection rollover. */
+    /** Schedules connection rollover, canceling any existing scheduled rollover task. */
     synchronized void scheduleRollover(Duration delay) {
         if (!running.get() || scheduler == null || scheduler.isShutdown()) {
             return;
+        }
+
+        if (rolloverTask != null && !rolloverTask.isDone()) {
+            rolloverTask.cancel(false);
         }
 
         rolloverTask =
@@ -278,12 +280,8 @@ public class BinanceWebSocketClient implements SmartLifecycle {
         }
 
         log.info("Initiating proactive connection rollover at 23h50m...");
-        String streamUrl = properties.buildCombinedStreamUrl();
 
-        httpClient
-                .newWebSocketBuilder()
-                .connectTimeout(Duration.ofSeconds(10))
-                .buildAsync(URI.create(streamUrl), new StreamWebSocketListener(true))
+        openWebSocket(new StreamWebSocketListener(true))
                 .whenComplete(
                         (newSocket, error) -> {
                             if (error != null) {
@@ -350,6 +348,9 @@ public class BinanceWebSocketClient implements SmartLifecycle {
 
         @Override
         public void onOpen(WebSocket webSocket) {
+            if (!isRolloverCandidate.get()) {
+                activeSocket.set(webSocket);
+            }
             webSocket.request(1);
         }
 
@@ -389,12 +390,12 @@ public class BinanceWebSocketClient implements SmartLifecycle {
 
         @Override
         public CompletionStage<?> onPing(WebSocket webSocket, ByteBuffer message) {
+            webSocket.request(1);
             if (webSocket == activeSocket.get() || isRolloverCandidate.get()) {
                 lastMessageTime = Instant.now();
                 log.debug("Received ping from Binance, replying with pong immediately");
-                webSocket.sendPong(message);
+                return webSocket.sendPong(message);
             }
-            webSocket.request(1);
             return null;
         }
 

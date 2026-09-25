@@ -323,6 +323,99 @@ class BinanceWebSocketClientIT {
         assertThat(reconnectLatch.await(5, TimeUnit.SECONDS)).isTrue();
     }
 
+    @Test
+    void shouldPerformProactiveRolloverCleanly() throws Exception {
+        // Set short rollover interval to trigger proactively
+        properties.setRolloverInterval(Duration.ofMillis(300));
+
+        CountDownLatch firstConnectLatch = new CountDownLatch(1);
+        CountDownLatch rolloverConnectLatch = new CountDownLatch(1);
+        CountDownLatch firstSocketClosedLatch = new CountDownLatch(1);
+        CountDownLatch rolloverMessageLatch = new CountDownLatch(1);
+        listener.setTradeLatch(rolloverMessageLatch);
+
+        AtomicReference<String> closeReasonRef = new AtomicReference<>();
+        AtomicReference<Integer> closeCodeRef = new AtomicReference<>();
+
+        String rolloverTradeJson =
+                """
+                {
+                  "stream": "btcusdt@trade",
+                  "data": {
+                    "e": "trade",
+                    "E": 1672515782140,
+                    "s": "BTCUSDT",
+                    "t": 88776655,
+                    "p": "68000.00",
+                    "q": "0.10000",
+                    "T": 1672515782135,
+                    "m": false,
+                    "M": true
+                  }
+                }
+                """;
+
+        // Enqueue first connection (primary socket)
+        mockWebServer.enqueue(
+                new MockResponse()
+                        .withWebSocketUpgrade(
+                                new WebSocketListener() {
+                                    @Override
+                                    public void onOpen(WebSocket webSocket, Response response) {
+                                        firstConnectLatch.countDown();
+                                    }
+
+                                    @Override
+                                    public void onClosing(
+                                            WebSocket webSocket, int code, String reason) {
+                                        closeCodeRef.set(code);
+                                        closeReasonRef.set(reason);
+                                        firstSocketClosedLatch.countDown();
+                                        webSocket.close(code, reason);
+                                    }
+                                }));
+
+        // Enqueue second connection (rollover candidate socket)
+        mockWebServer.enqueue(
+                new MockResponse()
+                        .withWebSocketUpgrade(
+                                new WebSocketListener() {
+                                    @Override
+                                    public void onOpen(WebSocket webSocket, Response response) {
+                                        rolloverConnectLatch.countDown();
+                                        // Send a valid trade frame on the new socket to trigger
+                                        // cutover
+                                        webSocket.send(rolloverTradeJson);
+                                    }
+
+                                    @Override
+                                    public void onClosing(
+                                            WebSocket webSocket, int code, String reason) {
+                                        webSocket.close(code, reason);
+                                    }
+                                }));
+
+        client.start();
+
+        // 1. Initial connection established
+        assertThat(firstConnectLatch.await(5, TimeUnit.SECONDS)).isTrue();
+
+        // 2. Rollover connection established
+        assertThat(rolloverConnectLatch.await(5, TimeUnit.SECONDS)).isTrue();
+
+        // 3. Trade message on rollover connection parsed and received
+        assertThat(rolloverMessageLatch.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(listener.receivedTrades).hasSize(1);
+        ReferenceTrade trade = listener.receivedTrades.get(0);
+        assertThat(trade.externalTradeId()).isEqualTo("88776655");
+        assertThat(trade.price()).isEqualTo(new BigDecimal("68000.00"));
+
+        // 4. Old socket was cleanly closed with code 1000 ("Rollover")
+        assertThat(firstSocketClosedLatch.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(closeCodeRef.get()).isEqualTo(1000);
+        assertThat(closeReasonRef.get()).isEqualTo("Rollover");
+    }
+
     private static class TestMarketDataStreamListener implements MarketDataStreamListener {
         final List<ReferenceTrade> receivedTrades = new CopyOnWriteArrayList<>();
         final List<ReferenceCandle> receivedCandles = new CopyOnWriteArrayList<>();

@@ -36,7 +36,6 @@ management:
 marketdata:
   provider: binance
   binance:
-    enabled: true
     ws-base-url: ${BINANCE_WS_URL:wss://stream.binance.com:9443}
     symbols:
       - BTC_USDT

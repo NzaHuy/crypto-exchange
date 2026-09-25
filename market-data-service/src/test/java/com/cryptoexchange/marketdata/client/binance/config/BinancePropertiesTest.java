@@ -64,9 +64,16 @@ class BinancePropertiesTest {
     }
 
     @Test
+    void shouldNormalizeWireSymbolCorrectly() {
+        assertThat(BinanceProperties.toWireSymbol("BTC_USDT")).isEqualTo("btcusdt");
+        assertThat(BinanceProperties.toWireSymbol(" eth_usdt ")).isEqualTo("ethusdt");
+        assertThat(BinanceProperties.toWireSymbol(null)).isEmpty();
+        assertThat(BinanceProperties.toWireSymbol("   ")).isEmpty();
+    }
+
+    @Test
     void shouldSetAndGetProperties() {
         BinanceProperties properties = new BinanceProperties();
-        properties.setEnabled(false);
         properties.setRolloverInterval(Duration.ofHours(12));
         properties.setWatchdogTimeout(Duration.ofMinutes(5));
 
@@ -78,7 +85,6 @@ class BinancePropertiesTest {
         reconnect.setHealthyThreshold(Duration.ofSeconds(30));
         properties.setReconnect(reconnect);
 
-        assertThat(properties.isEnabled()).isFalse();
         assertThat(properties.getRolloverInterval()).isEqualTo(Duration.ofHours(12));
         assertThat(properties.getWatchdogTimeout()).isEqualTo(Duration.ofMinutes(5));
         assertThat(properties.getReconnect().getInitialBackoff()).isEqualTo(Duration.ofMillis(500));
