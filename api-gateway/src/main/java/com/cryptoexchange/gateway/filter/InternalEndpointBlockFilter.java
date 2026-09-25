@@ -39,7 +39,7 @@ public class InternalEndpointBlockFilter implements WebFilter, Ordered {
                     "Blocked request to internal endpoint. Path: {}, Client: {}",
                     normalizedPath,
                     exchange.getRequest().getRemoteAddress());
-            return blockInternalAccess(exchange, normalizedPath);
+            return blockInternalAccess(exchange);
         }
 
         return chain.filter(exchange);
@@ -61,7 +61,7 @@ public class InternalEndpointBlockFilter implements WebFilter, Ordered {
         return MATRIX_PARAM_PATTERN.matcher(lower).replaceAll("");
     }
 
-    private Mono<Void> blockInternalAccess(ServerWebExchange exchange, String path) {
+    private Mono<Void> blockInternalAccess(ServerWebExchange exchange) {
         return errorResponseRenderer.render(
                 exchange,
                 HttpStatus.FORBIDDEN,

@@ -1,5 +1,6 @@
 package com.cryptoexchange.gateway.error;
 
+import com.cryptoexchange.common.constant.HeaderConstants;
 import com.cryptoexchange.common.enums.ErrorCode;
 import java.net.ConnectException;
 import java.util.concurrent.TimeoutException;
@@ -27,66 +28,114 @@ public class GlobalErrorWebExceptionHandler implements ErrorWebExceptionHandler 
 
     private final ErrorResponseRenderer errorResponseRenderer;
 
+    private record ErrorMapping(
+            HttpStatusCode status, ErrorCode errorCode, String defaultMessage) {}
+
     @Override
     public Mono<Void> handle(ServerWebExchange exchange, Throwable ex) {
         if (exchange.getResponse().isCommitted()) {
             return Mono.error(ex);
         }
 
-        HttpStatusCode status = determineHttpStatus(ex);
-        ErrorCode errorCode = determineErrorCode(status, ex);
-        String message = determineMessage(status, errorCode, ex);
+        ErrorMapping mapping = mapException(ex);
+        String message = resolveMessage(mapping, ex);
+        String traceId = resolveTraceId(exchange);
 
         log.error(
-                "Gateway error occurred: status={}, code={}, path={}, exception={}",
-                status.value(),
-                errorCode.name(),
+                "Gateway error occurred: status={}, code={}, path={}, traceId={}, message={}",
+                mapping.status().value(),
+                mapping.errorCode().name(),
                 exchange.getRequest().getPath().value(),
+                traceId,
                 ex.getMessage());
 
-        return errorResponseRenderer.render(exchange, status, errorCode, message);
+        return errorResponseRenderer.render(
+                exchange, mapping.status(), mapping.errorCode(), message);
     }
 
-    private HttpStatusCode determineHttpStatus(Throwable ex) {
+    private ErrorMapping mapException(Throwable ex) {
         if (ex instanceof ResponseStatusException rse) {
-            return rse.getStatusCode();
+            HttpStatusCode status = rse.getStatusCode();
+            return switch (status.value()) {
+                case 404 ->
+                        new ErrorMapping(
+                                status,
+                                ErrorCode.RESOURCE_NOT_FOUND,
+                                "Requested route or resource not found");
+                case 405 ->
+                        new ErrorMapping(
+                                status,
+                                ErrorCode.METHOD_NOT_ALLOWED,
+                                ErrorCode.METHOD_NOT_ALLOWED.getDefaultMessage());
+                case 401 ->
+                        new ErrorMapping(
+                                status,
+                                ErrorCode.UNAUTHORIZED,
+                                ErrorCode.UNAUTHORIZED.getDefaultMessage());
+                case 403 ->
+                        new ErrorMapping(
+                                status,
+                                ErrorCode.FORBIDDEN,
+                                ErrorCode.FORBIDDEN.getDefaultMessage());
+                case 429 ->
+                        new ErrorMapping(
+                                status,
+                                ErrorCode.RATE_LIMIT_EXCEEDED,
+                                ErrorCode.RATE_LIMIT_EXCEEDED.getDefaultMessage());
+                case 502, 503 ->
+                        new ErrorMapping(
+                                status,
+                                ErrorCode.SERVICE_UNAVAILABLE,
+                                "Downstream service is temporarily unavailable");
+                case 504 ->
+                        new ErrorMapping(
+                                status,
+                                ErrorCode.SERVICE_UNAVAILABLE,
+                                "Downstream service timed out");
+                default ->
+                        new ErrorMapping(
+                                status,
+                                ErrorCode.INTERNAL_SERVER_ERROR,
+                                ErrorCode.INTERNAL_SERVER_ERROR.getDefaultMessage());
+            };
         }
-        if (ex instanceof TimeoutException
-                || (ex.getCause() != null && ex.getCause() instanceof TimeoutException)) {
-            return HttpStatus.GATEWAY_TIMEOUT;
+        if (ex instanceof TimeoutException || (ex.getCause() instanceof TimeoutException)) {
+            return new ErrorMapping(
+                    HttpStatus.GATEWAY_TIMEOUT,
+                    ErrorCode.SERVICE_UNAVAILABLE,
+                    "Downstream service timed out");
         }
-        if (ex instanceof ConnectException
-                || (ex.getCause() != null && ex.getCause() instanceof ConnectException)) {
-            return HttpStatus.SERVICE_UNAVAILABLE;
+        if (ex instanceof ConnectException || (ex.getCause() instanceof ConnectException)) {
+            return new ErrorMapping(
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    ErrorCode.SERVICE_UNAVAILABLE,
+                    "Downstream service is temporarily unavailable");
         }
-        return HttpStatus.INTERNAL_SERVER_ERROR;
+        return new ErrorMapping(
+                HttpStatus.INTERNAL_SERVER_ERROR,
+                ErrorCode.INTERNAL_SERVER_ERROR,
+                ErrorCode.INTERNAL_SERVER_ERROR.getDefaultMessage());
     }
 
-    private ErrorCode determineErrorCode(HttpStatusCode status, Throwable ex) {
-        return switch (status.value()) {
-            case 404 -> ErrorCode.RESOURCE_NOT_FOUND;
-            case 405 -> ErrorCode.METHOD_NOT_ALLOWED;
-            case 401 -> ErrorCode.UNAUTHORIZED;
-            case 403 -> ErrorCode.FORBIDDEN;
-            case 429 -> ErrorCode.RATE_LIMIT_EXCEEDED;
-            case 502, 503, 504 -> ErrorCode.SERVICE_UNAVAILABLE;
-            default -> ErrorCode.INTERNAL_SERVER_ERROR;
-        };
+    private String resolveMessage(ErrorMapping mapping, Throwable ex) {
+        if (ex instanceof ResponseStatusException rse) {
+            String reason = rse.getReason();
+            if (reason != null && !reason.isBlank()) {
+                return reason;
+            }
+        }
+        return mapping.defaultMessage();
     }
 
-    private String determineMessage(HttpStatusCode status, ErrorCode errorCode, Throwable ex) {
-        if (status.value() == 404) {
-            return "Requested route or resource not found";
+    private String resolveTraceId(ServerWebExchange exchange) {
+        String traceId = exchange.getRequest().getHeaders().getFirst(HeaderConstants.X_TRACE_ID);
+        if (traceId != null && !traceId.isBlank()) {
+            return traceId;
         }
-        if (status.value() == 504) {
-            return "Downstream service timed out";
+        traceId = exchange.getResponse().getHeaders().getFirst(HeaderConstants.X_TRACE_ID);
+        if (traceId != null && !traceId.isBlank()) {
+            return traceId;
         }
-        if (status.value() == 502 || status.value() == 503) {
-            return "Downstream service is temporarily unavailable";
-        }
-        if (ex instanceof ResponseStatusException rse && rse.getReason() != null) {
-            return rse.getReason();
-        }
-        return errorCode.getDefaultMessage();
+        return exchange.getRequest().getId();
     }
 }

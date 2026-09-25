@@ -7,7 +7,6 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.cryptoexchange.common.constant.HeaderConstants;
-import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -74,8 +73,7 @@ class TraceIdFilterTest {
         ServerWebExchange captured = captor.getValue();
         String generatedRequestId =
                 captured.getRequest().getHeaders().getFirst(HeaderConstants.X_TRACE_ID);
-        assertThat(generatedRequestId).isNotBlank();
-        assertThat(UUID.fromString(generatedRequestId)).isNotNull();
+        assertThat(generatedRequestId).isNotBlank().hasSize(32).matches("^[a-f0-9]{32}$");
 
         String responseTraceId =
                 exchange.getResponse().getHeaders().getFirst(HeaderConstants.X_TRACE_ID);
@@ -100,6 +98,6 @@ class TraceIdFilterTest {
         String generatedRequestId =
                 captured.getRequest().getHeaders().getFirst(HeaderConstants.X_TRACE_ID);
         assertThat(generatedRequestId).isNotEqualTo("inv@lid trace id!!!");
-        assertThat(UUID.fromString(generatedRequestId)).isNotNull();
+        assertThat(generatedRequestId).hasSize(32).matches("^[a-f0-9]{32}$");
     }
 }

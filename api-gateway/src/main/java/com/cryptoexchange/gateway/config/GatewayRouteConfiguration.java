@@ -28,7 +28,8 @@ public class GatewayRouteConfiguration {
                 properties.getMarketDataServiceUrl());
 
         routes.route(
-                "market-data-ws-route", r -> r.path("/ws").uri(properties.getMarketDataWsUrl()));
+                "market-data-ws-route",
+                r -> r.path("/ws", "/ws/**").uri(properties.getMarketDataWsUrl()));
 
         return routes.build();
     }

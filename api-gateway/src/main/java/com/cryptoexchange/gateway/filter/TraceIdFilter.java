@@ -3,7 +3,6 @@ package com.cryptoexchange.gateway.filter;
 import com.cryptoexchange.common.constant.HeaderConstants;
 import java.util.UUID;
 import java.util.regex.Pattern;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.Ordered;
 import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.stereotype.Component;
@@ -16,11 +15,10 @@ import reactor.core.publisher.Mono;
  * Ingress WebFilter establishing distributed trace correlation identifier (X-Trace-Id) with
  * HIGHEST_PRECEDENCE before route matching or security filters execute.
  */
-@Slf4j
 @Component
 public class TraceIdFilter implements WebFilter, Ordered {
 
-    private static final Pattern VALID_TRACE_ID = Pattern.compile("^[a-zA-Z0-9_-]{8,64}$");
+    private static final Pattern VALID_TRACE_ID = Pattern.compile("^[a-zA-Z0-9_-]{1,64}$");
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
@@ -62,7 +60,7 @@ public class TraceIdFilter implements WebFilter, Ordered {
                 return trimmed;
             }
         }
-        return UUID.randomUUID().toString();
+        return UUID.randomUUID().toString().replace("-", "");
     }
 
     @Override
