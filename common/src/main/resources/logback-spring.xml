@@ -5,7 +5,7 @@
     <springProperty scope="context" name="springAppName" source="spring.application.name" defaultValue="crypto-service"/>
 
     <!-- Local / Non-production Console Pattern with ANSI colors, traceId, and spanId -->
-    <springProfile name="!docker &amp; !staging &amp; !prod">
+    <springProfile name="!docker &amp; !staging &amp; !prod &amp; !json">
         <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
             <encoder>
                 <pattern>%clr(%d{yyyy-MM-dd HH:mm:ss.SSS}){faint} %clr(%5p) %clr([${springAppName},%X{traceId:-},%X{spanId:-}]){yellow} %clr(---){faint} %clr([%15.15t]){faint} %clr(%-40.40logger{39}){cyan} %clr(:){faint} %m%n%wEx</pattern>
@@ -16,8 +16,8 @@
         </root>
     </springProfile>
 
-    <!-- Docker / Staging / Production Structured JSON Output -->
-    <springProfile name="docker | staging | prod">
+    <!-- Docker / Staging / Production / Explicit JSON Structured Output -->
+    <springProfile name="docker | staging | prod | json">
         <appender name="JSON_CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
             <encoder class="net.logstash.logback.encoder.LoggingEventCompositeJsonEncoder">
                 <providers>

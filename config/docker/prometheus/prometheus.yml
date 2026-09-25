@@ -65,3 +65,11 @@ scrape_configs:
           service: 'redis'
           env: 'docker'
 
+  # Scrape Kafka Exporter
+  - job_name: 'kafka'
+    static_configs:
+      - targets: ['kafka-exporter:9308']
+        labels:
+          service: 'kafka'
+          env: 'docker'
+

@@ -41,21 +41,24 @@ public class TracePropagationFilter implements GlobalFilter, Ordered {
         }
 
         ServerHttpRequest.Builder requestBuilder = exchange.getRequest().mutate();
-        try (Tracer.SpanInScope spanInScope = tracer.withSpan(span)) {
-            propagator.inject(
-                    span.context(),
-                    requestBuilder,
-                    (builder, key, value) -> {
-                        if (builder != null) {
-                            builder.header(key, value);
-                        }
-                    });
-        }
+        propagator.inject(
+                span.context(),
+                requestBuilder,
+                (builder, key, value) -> {
+                    if (builder != null) {
+                        builder.header(key, value);
+                    }
+                });
+
+        exchange.getAttributes().put("MICROMETER_TRACE_SPAN", span);
 
         ServerWebExchange mutatedExchange =
                 exchange.mutate().request(requestBuilder.build()).build();
 
-        return chain.filter(mutatedExchange).doFinally(signalType -> span.end());
+        return chain.filter(mutatedExchange)
+                .doOnError(span::error)
+                .doFinally(signalType -> span.end())
+                .contextWrite(context -> context.put(Span.class, span));
     }
 
     @Override

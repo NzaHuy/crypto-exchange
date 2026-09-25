@@ -30,6 +30,7 @@ check_endpoint "Loki" "http://localhost:3100/ready"
 check_endpoint "Jaeger UI" "http://localhost:16686/"
 check_endpoint "PostgreSQL Exporter" "http://localhost:9187/"
 check_endpoint "Redis Exporter" "http://localhost:9121/health"
+check_endpoint "Kafka Exporter" "http://localhost:9308/"
 
 echo ""
 echo "2. Checking Provisioned Grafana Dashboards..."
