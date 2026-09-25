@@ -3,6 +3,7 @@ package com.cryptoexchange.marketdata.client.binance;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -124,11 +125,12 @@ class BinanceWebSocketClientTest {
 
         BinanceWebSocketClient.StreamWebSocketListener rolloverListener =
                 client.new StreamWebSocketListener(true);
+        rolloverListener.onOpen(newSocket);
 
-        String sampleMessage = "{\"stream\":\"btcusdt@trade\",\"data\":{}}";
-        when(parser.parseAndDispatch(eq(sampleMessage), eq(listener))).thenReturn(true);
+        String probeMessage = "{\"stream\":\"btcusdt@trade\",\"data\":{}}";
+        when(parser.isValidFrame(probeMessage)).thenReturn(true);
 
-        rolloverListener.onText(newSocket, sampleMessage, true);
+        rolloverListener.onText(newSocket, probeMessage, true);
 
         // Verify active socket pointer was swapped to newSocket
         assertThat(client.getActiveSocket()).isSameAs(newSocket);
@@ -139,9 +141,15 @@ class BinanceWebSocketClientTest {
         // Verify backoff strategy recorded connection
         verify(backoffStrategy).recordConnected();
 
-        // Verify message was forwarded to parser
-        verify(parser).parseAndDispatch(eq(sampleMessage), eq(listener));
-        verify(newSocket).request(1);
+        // Verify probe message was NOT dispatched to listener (avoids duplicate downstream writes)
+        verify(parser, never()).parseAndDispatch(any(), any());
+        verify(newSocket, atLeastOnce()).request(1);
+
+        // Subsequent message on the now-active socket IS dispatched to listener
+        String nextMessage = "{\"stream\":\"btcusdt@trade\",\"data\":{\"t\":1}}";
+        when(parser.parseAndDispatch(eq(nextMessage), eq(listener))).thenReturn(true);
+        rolloverListener.onText(newSocket, nextMessage, true);
+        verify(parser).parseAndDispatch(eq(nextMessage), eq(listener));
     }
 
     @Test
@@ -159,6 +167,7 @@ class BinanceWebSocketClientTest {
         // Active socket should remain oldSocket
         assertThat(client.getActiveSocket()).isSameAs(oldSocket);
         verify(oldSocket, never()).sendClose(any(Integer.class), any());
+        verify(parser, never()).isValidFrame(any());
         verify(parser, never()).parseAndDispatch(any(), any());
         verify(newSocket).request(1);
     }
@@ -173,11 +182,11 @@ class BinanceWebSocketClientTest {
                 client.new StreamWebSocketListener(true);
 
         String invalidMessage = "{\"error\":{\"code\":-1121}}";
-        when(parser.parseAndDispatch(eq(invalidMessage), eq(listener))).thenReturn(false);
+        when(parser.isValidFrame(invalidMessage)).thenReturn(false);
 
         rolloverListener.onText(newSocket, invalidMessage, true);
 
-        // Active socket should remain oldSocket because parse failed / was not valid domain event
+        // Active socket should remain oldSocket because probe validation failed
         assertThat(client.getActiveSocket()).isSameAs(oldSocket);
         verify(oldSocket, never()).sendClose(any(Integer.class), any());
         verify(backoffStrategy, never()).recordConnected();

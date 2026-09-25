@@ -25,11 +25,17 @@ public class BackoffStrategy {
 
     public BackoffStrategy(ReconnectProperties properties) {
         this(
-                properties.getInitialBackoff(),
+                properties,
+                bound -> bound <= 0 ? 0L : ThreadLocalRandom.current().nextLong(bound + 1));
+    }
+
+    public BackoffStrategy(ReconnectProperties properties, LongFunction<Long> jitterFunction) {
+        this(
+                Objects.requireNonNull(properties, "properties cannot be null").getInitialBackoff(),
                 properties.getMultiplier(),
                 properties.getMaxBackoff(),
                 properties.getHealthyThreshold(),
-                bound -> bound <= 0 ? 0L : ThreadLocalRandom.current().nextLong(bound + 1));
+                jitterFunction);
     }
 
     public BackoffStrategy(

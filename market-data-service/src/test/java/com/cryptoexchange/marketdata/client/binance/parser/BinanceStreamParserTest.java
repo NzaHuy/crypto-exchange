@@ -289,4 +289,20 @@ class BinanceStreamParserTest {
         assertThat(parser.parseAndDispatch("   ", listener)).isFalse();
         verify(listener, never()).onTrade(any());
     }
+
+    @Test
+    void shouldValidateFrameCorrectly() {
+        String validTrade = "{\"stream\":\"btcusdt@trade\",\"data\":{\"t\":1}}";
+        String unconfiguredSymbol = "{\"stream\":\"dogeusdt@trade\",\"data\":{\"t\":1}}";
+        String invalidStream = "{\"stream\":\"invalid\",\"data\":{\"t\":1}}";
+        String errorFrame = "{\"error\":{\"code\":-1121}}";
+
+        assertThat(parser.isValidFrame(validTrade)).isTrue();
+        assertThat(parser.isValidFrame(unconfiguredSymbol)).isFalse();
+        assertThat(parser.isValidFrame(invalidStream)).isFalse();
+        assertThat(parser.isValidFrame(errorFrame)).isFalse();
+        assertThat(parser.isValidFrame(null)).isFalse();
+        assertThat(parser.isValidFrame("")).isFalse();
+        assertThat(parser.isValidFrame("{invalid")).isFalse();
+    }
 }

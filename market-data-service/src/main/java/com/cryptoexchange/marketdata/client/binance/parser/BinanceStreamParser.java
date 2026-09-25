@@ -15,6 +15,7 @@ import com.cryptoexchange.marketdata.domain.reference.ReferenceOrderBook;
 import com.cryptoexchange.marketdata.domain.reference.ReferenceTicker;
 import com.cryptoexchange.marketdata.domain.reference.ReferenceTrade;
 import com.cryptoexchange.marketdata.port.MarketDataStreamListener;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.Counter;
@@ -135,6 +136,38 @@ public class BinanceStreamParser {
                     payload,
                     e.getMessage());
             incrementErrorMetric();
+            return false;
+        }
+    }
+
+    /**
+     * Validates that the payload is a well-formed Binance data frame for a configured symbol,
+     * without dispatching it to any listener (used as a verification probe during rollover).
+     */
+    public boolean isValidFrame(String payload) {
+        if (payload == null || payload.isBlank()) {
+            return false;
+        }
+
+        try {
+            JsonNode rootNode = objectMapper.readTree(payload);
+            if (rootNode.has("error") || !rootNode.has("stream") || !rootNode.has("data")) {
+                return false;
+            }
+
+            String stream = rootNode.get("stream").asText();
+            int separatorIdx = stream.indexOf('@');
+            if (separatorIdx == -1) {
+                return false;
+            }
+
+            String wireSymbol = stream.substring(0, separatorIdx);
+            Symbol symbol = cachedSymbolMap.get(wireSymbol.toLowerCase());
+            if (symbol == null) {
+                symbol = cachedSymbolMap.get(wireSymbol.toUpperCase());
+            }
+            return symbol != null;
+        } catch (JsonProcessingException | RuntimeException e) {
             return false;
         }
     }

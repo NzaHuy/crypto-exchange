@@ -2,6 +2,7 @@ package com.cryptoexchange.marketdata.client.binance.reconnect;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.cryptoexchange.marketdata.client.binance.config.BinanceProperties.ReconnectProperties;
 import java.time.Duration;
 import org.junit.jupiter.api.Test;
 
@@ -72,5 +73,48 @@ class BackoffStrategyTest {
 
         strategy.reset();
         assertThat(strategy.getAttemptCount()).isEqualTo(0);
+    }
+
+    @Test
+    void shouldResetAttemptCountWhenConnectionWasHealthyBeyondThreshold() throws Exception {
+        ReconnectProperties properties = new ReconnectProperties();
+        properties.setInitialBackoff(Duration.ofSeconds(1));
+        properties.setMultiplier(2.0);
+        properties.setMaxBackoff(Duration.ofSeconds(30));
+        properties.setHealthyThreshold(Duration.ofMillis(100));
+
+        BackoffStrategy strategy = new BackoffStrategy(properties, bound -> bound);
+
+        strategy.computeNextBackoff();
+        strategy.computeNextBackoff();
+        assertThat(strategy.getAttemptCount()).isEqualTo(2);
+
+        strategy.recordConnected();
+        Thread.sleep(150);
+
+        Duration nextBackoff = strategy.computeNextBackoff();
+        assertThat(nextBackoff).isEqualTo(Duration.ofMillis(1000));
+        assertThat(strategy.getAttemptCount()).isEqualTo(1);
+    }
+
+    @Test
+    void shouldNotResetAttemptCountWhenConnectionWasHealthyBelowThreshold() {
+        ReconnectProperties properties = new ReconnectProperties();
+        properties.setInitialBackoff(Duration.ofSeconds(1));
+        properties.setMultiplier(2.0);
+        properties.setMaxBackoff(Duration.ofSeconds(30));
+        properties.setHealthyThreshold(Duration.ofMinutes(5));
+
+        BackoffStrategy strategy = new BackoffStrategy(properties, bound -> bound);
+
+        strategy.computeNextBackoff();
+        strategy.computeNextBackoff();
+        assertThat(strategy.getAttemptCount()).isEqualTo(2);
+
+        strategy.recordConnected();
+
+        Duration nextBackoff = strategy.computeNextBackoff();
+        assertThat(nextBackoff).isEqualTo(Duration.ofMillis(4000));
+        assertThat(strategy.getAttemptCount()).isEqualTo(3);
     }
 }

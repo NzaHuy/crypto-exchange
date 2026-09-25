@@ -337,6 +337,24 @@ class BinanceWebSocketClientIT {
         AtomicReference<String> closeReasonRef = new AtomicReference<>();
         AtomicReference<Integer> closeCodeRef = new AtomicReference<>();
 
+        String probeTradeJson =
+                """
+                {
+                  "stream": "btcusdt@trade",
+                  "data": {
+                    "e": "trade",
+                    "E": 1672515782138,
+                    "s": "BTCUSDT",
+                    "t": 11112222,
+                    "p": "67000.00",
+                    "q": "0.10000",
+                    "T": 1672515782130,
+                    "m": false,
+                    "M": true
+                  }
+                }
+                """;
+
         String rolloverTradeJson =
                 """
                 {
@@ -383,8 +401,10 @@ class BinanceWebSocketClientIT {
                                     @Override
                                     public void onOpen(WebSocket webSocket, Response response) {
                                         rolloverConnectLatch.countDown();
-                                        // Send a valid trade frame on the new socket to trigger
+                                        // 1. Send probe frame to verify new connection and trigger
                                         // cutover
+                                        webSocket.send(probeTradeJson);
+                                        // 2. Send active stream frame on the new connection
                                         webSocket.send(rolloverTradeJson);
                                     }
 

@@ -292,7 +292,6 @@ public class BinanceWebSocketClient implements SmartLifecycle {
                             } else {
                                 log.info(
                                         "New rollover connection established. Waiting for first complete data frame to cut over.");
-                                candidateSocket.set(newSocket);
                             }
                         });
     }
@@ -350,6 +349,8 @@ public class BinanceWebSocketClient implements SmartLifecycle {
         public void onOpen(WebSocket webSocket) {
             if (!isRolloverCandidate.get()) {
                 activeSocket.set(webSocket);
+            } else {
+                candidateSocket.set(webSocket);
             }
             webSocket.request(1);
         }
@@ -367,19 +368,20 @@ public class BinanceWebSocketClient implements SmartLifecycle {
                     String fullMessage = textBuffer.toString();
                     textBuffer.setLength(0);
 
-                    boolean validMessage = parser.parseAndDispatch(fullMessage, listener);
-
-                    // Cutover ONLY on complete and successfully parsed valid domain message
-                    if (isCandidate
-                            && validMessage
-                            && isRolloverCandidate.compareAndSet(true, false)) {
-                        WebSocket oldSocket = activeSocket.getAndSet(webSocket);
-                        candidateSocket.compareAndSet(webSocket, null);
-                        log.info(
-                                "Rollover verified with complete valid message. Cutover complete. Closing previous connection.");
-                        closeSocket(oldSocket, "Rollover");
-                        backoffStrategy.recordConnected();
-                        scheduleRollover(properties.getRolloverInterval());
+                    // Cutover on first valid frame probe without duplicate dispatch to listener
+                    if (isCandidate) {
+                        boolean validMessage = parser.isValidFrame(fullMessage);
+                        if (validMessage && isRolloverCandidate.compareAndSet(true, false)) {
+                            WebSocket oldSocket = activeSocket.getAndSet(webSocket);
+                            candidateSocket.compareAndSet(webSocket, null);
+                            log.info(
+                                    "Rollover verified with complete valid message. Cutover complete. Closing previous connection.");
+                            closeSocket(oldSocket, "Rollover");
+                            backoffStrategy.recordConnected();
+                            scheduleRollover(properties.getRolloverInterval());
+                        }
+                    } else if (isActive) {
+                        parser.parseAndDispatch(fullMessage, listener);
                     }
                 }
             }
