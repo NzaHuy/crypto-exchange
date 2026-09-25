@@ -12,8 +12,8 @@ import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
 /**
- * Global filter ensuring every request passing through the API Gateway carries a valid W3C
- * traceparent header to downstream microservices.
+ * Global filter ensuring every request passing through the API Gateway participates in distributed
+ * tracing and carries a valid W3C traceparent header to downstream microservices.
  */
 @Component
 public class TracePropagationFilter implements GlobalFilter, Ordered {
@@ -29,50 +29,33 @@ public class TracePropagationFilter implements GlobalFilter, Ordered {
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
         String existingTraceparent = exchange.getRequest().getHeaders().getFirst("traceparent");
+        Span span;
         if (existingTraceparent != null && !existingTraceparent.isBlank()) {
-            return chain.filter(exchange);
-        }
-
-        Span span = tracer.currentSpan();
-        boolean createdNew = false;
-        if (span == null) {
+            Span.Builder spanBuilder =
+                    propagator.extract(
+                            exchange.getRequest(),
+                            (carrier, key) -> carrier.getHeaders().getFirst(key));
+            span = spanBuilder.name("gateway-request").start();
+        } else {
             span = tracer.nextSpan().name("gateway-request").start();
-            createdNew = true;
         }
 
-        Span activeSpan = span;
         ServerHttpRequest.Builder requestBuilder = exchange.getRequest().mutate();
-
-        try (Tracer.SpanInScope spanInScope = tracer.withSpan(activeSpan)) {
+        try (Tracer.SpanInScope spanInScope = tracer.withSpan(span)) {
             propagator.inject(
-                    activeSpan.context(),
+                    span.context(),
                     requestBuilder,
                     (builder, key, value) -> {
                         if (builder != null) {
-                            builder.headers(h -> h.set(key, value));
+                            builder.header(key, value);
                         }
                     });
         }
 
-        // Ensure W3C traceparent header is set cleanly on outgoing request
-        String traceId = activeSpan.context().traceId();
-        String spanId = activeSpan.context().spanId();
-        if (traceId != null && spanId != null) {
-            String traceparent = "00-" + traceId + "-" + spanId + "-01";
-            requestBuilder.headers(h -> h.set("traceparent", traceparent));
-        }
-
         ServerWebExchange mutatedExchange =
                 exchange.mutate().request(requestBuilder.build()).build();
-        boolean shouldClose = createdNew;
 
-        return chain.filter(mutatedExchange)
-                .doFinally(
-                        signalType -> {
-                            if (shouldClose) {
-                                activeSpan.end();
-                            }
-                        });
+        return chain.filter(mutatedExchange).doFinally(signalType -> span.end());
     }
 
     @Override

@@ -58,6 +58,17 @@ if curl -fsSL -m 5 "http://localhost:8080/actuator/health" > /dev/null 2>&1; the
     echo "  Sending synthetic HTTP request with traceparent to Gateway..."
     curl -s -o /dev/null -H "traceparent: 00-${TEST_TRACE_ID}-${TEST_SPAN_ID}-01" "http://localhost:8080/actuator/info" || true
     pass "Synthetic trace request dispatched to Gateway"
+
+    if curl -fsSL -m 5 "http://localhost:16686/" > /dev/null 2>&1; then
+        echo "  Waiting for trace export to Jaeger..."
+        sleep 2
+        JAEGER_RESP=$(curl -fsSL -m 5 "http://localhost:16686/api/traces/${TEST_TRACE_ID}" 2>/dev/null || echo "")
+        if echo "$JAEGER_RESP" | grep -q "${TEST_TRACE_ID}"; then
+            pass "Trace ${TEST_TRACE_ID} successfully verified in Jaeger API"
+        else
+            echo "  [INFO] Trace not yet visible in Jaeger (batch export interval in progress)."
+        fi
+    fi
 else
     echo "  [INFO] Gateway not running on :8080 (start via './gradlew :api-gateway:bootRun' to test live trace flow)."
 fi

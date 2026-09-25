@@ -2,10 +2,12 @@ package com.cryptoexchange.gateway.config;
 
 import io.micrometer.common.KeyValue;
 import io.micrometer.observation.ObservationPredicate;
+import io.opentelemetry.api.trace.propagation.W3CTraceContextPropagator;
+import io.opentelemetry.context.propagation.TextMapPropagator;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-/** Configuration for filtering telemetry observations. */
+/** Configuration for filtering telemetry observations and setting up trace propagation. */
 @Configuration(proxyBeanMethods = false)
 public class ObservationConfig {
 
@@ -24,5 +26,10 @@ public class ObservationConfig {
             }
             return true;
         };
+    }
+
+    @Bean
+    public TextMapPropagator w3cTextMapPropagator() {
+        return W3CTraceContextPropagator.getInstance();
     }
 }
