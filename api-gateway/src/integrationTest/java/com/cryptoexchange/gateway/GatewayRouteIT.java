@@ -10,6 +10,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.cryptoexchange.common.constant.HeaderConstants;
 import com.cryptoexchange.common.response.ApiErrorResponse;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import java.net.URI;
@@ -327,5 +328,120 @@ class GatewayRouteIT {
                 .block(Duration.ofSeconds(5));
 
         assertThat(receivedPayload.get()).isEqualTo("mock-ws-message");
+    }
+
+    @Test
+    @DisplayName("Should propagate client X-Trace-Id downstream and in response headers")
+    void shouldPropagateClientTraceIdDownstreamAndInResponse() {
+        wireMockServer.stubFor(
+                get(urlEqualTo("/ticker"))
+                        .willReturn(
+                                okJson("{\"symbol\":\"BTC_USDT\"}")
+                                        .withHeader("Content-Type", "application/json")));
+
+        webTestClient
+                .get()
+                .uri("/api/v1/market/ticker")
+                .header(HeaderConstants.X_TRACE_ID, "custom-trace-id-12345")
+                .exchange()
+                .expectStatus()
+                .isOk()
+                .expectHeader()
+                .valueEquals(HeaderConstants.X_TRACE_ID, "custom-trace-id-12345");
+
+        wireMockServer.verify(
+                getRequestedFor(urlEqualTo("/ticker"))
+                        .withHeader(HeaderConstants.X_TRACE_ID, equalTo("custom-trace-id-12345")));
+    }
+
+    @Test
+    @DisplayName("Should generate and return X-Trace-Id when omitted by client")
+    void shouldGenerateAndReturnTraceIdWhenMissing() {
+        wireMockServer.stubFor(
+                get(urlEqualTo("/ticker"))
+                        .willReturn(
+                                okJson("{\"symbol\":\"BTC_USDT\"}")
+                                        .withHeader("Content-Type", "application/json")));
+
+        String responseTraceId =
+                webTestClient
+                        .get()
+                        .uri("/api/v1/market/ticker")
+                        .exchange()
+                        .expectStatus()
+                        .isOk()
+                        .expectHeader()
+                        .exists(HeaderConstants.X_TRACE_ID)
+                        .returnResult(String.class)
+                        .getResponseHeaders()
+                        .getFirst(HeaderConstants.X_TRACE_ID);
+
+        assertThat(responseTraceId).isNotBlank();
+        wireMockServer.verify(
+                getRequestedFor(urlEqualTo("/ticker"))
+                        .withHeader(HeaderConstants.X_TRACE_ID, equalTo(responseTraceId)));
+    }
+
+    @Test
+    @DisplayName("Should strip spoofed X-User-Id and X-User-Role headers before forwarding")
+    void shouldStripSpoofedIdentityHeadersBeforeForwarding() {
+        wireMockServer.stubFor(
+                get(urlEqualTo("/balances"))
+                        .willReturn(
+                                okJson("{\"data\":[]}")
+                                        .withHeader("Content-Type", "application/json")));
+
+        webTestClient
+                .get()
+                .uri("/api/v1/wallet/balances")
+                .header(HeaderConstants.X_USER_ID, "spoofed-user-id")
+                .header(HeaderConstants.X_USER_ROLE, "ADMIN")
+                .exchange()
+                .expectStatus()
+                .isOk();
+
+        wireMockServer.verify(
+                getRequestedFor(urlEqualTo("/balances"))
+                        .withoutHeader(HeaderConstants.X_USER_ID)
+                        .withoutHeader(HeaderConstants.X_USER_ROLE));
+    }
+
+    @Test
+    @DisplayName("Should return RFC 7807 ApiErrorResponse when accessing unknown route (404)")
+    void shouldHandleUnknownRouteWithUniformApiErrorResponse() {
+        ApiErrorResponse response =
+                webTestClient
+                        .get()
+                        .uri("/api/v1/non-existent-route")
+                        .exchange()
+                        .expectStatus()
+                        .isNotFound()
+                        .expectHeader()
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .expectBody(ApiErrorResponse.class)
+                        .returnResult()
+                        .getResponseBody();
+
+        assertThat(response).isNotNull();
+        assertThat(response.status()).isEqualTo(404);
+        assertThat(response.code()).isEqualTo("RESOURCE_NOT_FOUND");
+        assertThat(response.path()).isEqualTo("/api/v1/non-existent-route");
+        assertThat(response.traceId()).isNotBlank();
+    }
+
+    @Test
+    @DisplayName("Should expose Actuator health and Prometheus metrics endpoints")
+    void shouldExposeActuatorEndpointsForObservability() {
+        webTestClient
+                .get()
+                .uri("/actuator/health")
+                .exchange()
+                .expectStatus()
+                .isOk()
+                .expectBody()
+                .jsonPath("$.status")
+                .isEqualTo("UP");
+
+        webTestClient.get().uri("/actuator/prometheus").exchange().expectStatus().isOk();
     }
 }

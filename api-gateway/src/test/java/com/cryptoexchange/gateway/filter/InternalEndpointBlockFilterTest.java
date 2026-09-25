@@ -7,6 +7,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.cryptoexchange.gateway.error.ErrorResponseRenderer;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -27,15 +28,15 @@ class InternalEndpointBlockFilterTest {
 
     @BeforeEach
     void setUp() {
-        filter = new InternalEndpointBlockFilter(new ObjectMapper());
+        filter = new InternalEndpointBlockFilter(new ErrorResponseRenderer(new ObjectMapper()));
         chain = mock(WebFilterChain.class);
         when(chain.filter(any())).thenReturn(Mono.empty());
     }
 
     @Test
-    @DisplayName("Should have HIGHEST_PRECEDENCE order")
+    @DisplayName("Should have HIGHEST_PRECEDENCE + 2 order")
     void shouldHaveHighestPrecedence() {
-        assertThat(filter.getOrder()).isEqualTo(Ordered.HIGHEST_PRECEDENCE);
+        assertThat(filter.getOrder()).isEqualTo(Ordered.HIGHEST_PRECEDENCE + 2);
     }
 
     @Test
