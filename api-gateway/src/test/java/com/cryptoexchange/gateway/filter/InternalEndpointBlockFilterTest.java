@@ -39,11 +39,18 @@ class InternalEndpointBlockFilterTest {
         assertThat(filter.getOrder()).isEqualTo(Ordered.HIGHEST_PRECEDENCE + 2);
     }
 
-    @Test
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "/api/v1/auth/login",
+                "/api/v1/wallet/transfers/internal",
+                "/api/v1/market/stats/internal",
+                "/api/v1/trading/orders/internal-audit"
+            })
     @DisplayName("Should pass non-internal requests downstream")
-    void shouldPassNonInternalRequests() {
+    void shouldPassNonInternalRequests(String path) {
         MockServerWebExchange exchange =
-                MockServerWebExchange.from(MockServerHttpRequest.get("/api/v1/auth/login").build());
+                MockServerWebExchange.from(MockServerHttpRequest.get(path).build());
 
         filter.filter(exchange, chain).block();
 

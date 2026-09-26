@@ -80,7 +80,14 @@ public class ErrorResponseRenderer {
         return response.writeWith(Mono.just(buffer));
     }
 
-    private String resolveTraceId(ServerWebExchange exchange) {
+    /**
+     * Resolves the trace identifier for the exchange, checking request headers, response headers,
+     * or falling back to the request ID.
+     *
+     * @param exchange the reactive server web exchange
+     * @return non-null trace identifier
+     */
+    public String resolveTraceId(ServerWebExchange exchange) {
         String traceId = exchange.getRequest().getHeaders().getFirst(HeaderConstants.X_TRACE_ID);
         if (traceId != null && !traceId.isBlank()) {
             return traceId;

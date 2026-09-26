@@ -95,4 +95,47 @@ class GlobalErrorWebExceptionHandlerTest {
         assertThat(error.status()).isEqualTo(500);
         assertThat(error.code()).isEqualTo("INTERNAL_SERVER_ERROR");
     }
+
+    @Test
+    @DisplayName("Should handle deeply-nested ConnectException as 503 SERVICE_UNAVAILABLE")
+    void shouldHandleDeeplyNestedConnectException() throws Exception {
+        MockServerWebExchange exchange =
+                MockServerWebExchange.from(
+                        MockServerHttpRequest.get("/api/v1/trading/orders").build());
+        Exception ex =
+                new RuntimeException(
+                        "Wrapper level 1",
+                        new IllegalStateException(
+                                "Wrapper level 2", new ConnectException("Connection refused")));
+
+        handler.handle(exchange, ex).block();
+
+        assertThat(exchange.getResponse().getStatusCode())
+                .isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        String body = exchange.getResponse().getBodyAsString().block();
+        ApiErrorResponse error = objectMapper.readValue(body, ApiErrorResponse.class);
+        assertThat(error.status()).isEqualTo(503);
+        assertThat(error.code()).isEqualTo("SERVICE_UNAVAILABLE");
+    }
+
+    @Test
+    @DisplayName("Should sanitize 5xx ResponseStatusException reason to default message")
+    void shouldSanitize5xxResponseStatusExceptionMessage() throws Exception {
+        MockServerWebExchange exchange =
+                MockServerWebExchange.from(
+                        MockServerHttpRequest.get("/api/v1/trading/orders").build());
+        ResponseStatusException ex =
+                new ResponseStatusException(
+                        HttpStatus.INTERNAL_SERVER_ERROR,
+                        "Sensitive database connection leaked info");
+
+        handler.handle(exchange, ex).block();
+
+        assertThat(exchange.getResponse().getStatusCode())
+                .isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+        String body = exchange.getResponse().getBodyAsString().block();
+        ApiErrorResponse error = objectMapper.readValue(body, ApiErrorResponse.class);
+        assertThat(error.message()).doesNotContain("Sensitive database connection leaked info");
+        assertThat(error.message()).isEqualTo("An internal server error occurred");
+    }
 }

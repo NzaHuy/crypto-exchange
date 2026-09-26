@@ -104,7 +104,7 @@ The Gateway implements a two-tier defense:
 1. **Zero Route Mapping**: No public route is mapped to `/internal/**`.
 2. **`InternalEndpointBlockFilter`**: Registered with `Ordered.HIGHEST_PRECEDENCE + 2`. It intercepts requests before route matching or handler mapping:
    - Sanitizes URI paths: converts to lowercase and strips matrix parameters (e.g., `/internal;jsessionid=...`).
-   - Evaluates prefix (`/internal/`), equality (`/internal`), sub-segment (`.../internal/...`), and suffix (`.../internal`).
+   - Evaluates prefix (`/internal/`), equality (`/internal`), sub-segment (`.../internal/...`), and service-prefixed root (`/api/v1/{service}/internal`).
    - Immediately terminates the request and returns an RFC 7807 problem details response via `ErrorResponseRenderer`.
 
 ---

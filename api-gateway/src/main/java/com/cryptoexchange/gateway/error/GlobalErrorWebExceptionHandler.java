@@ -1,6 +1,5 @@
 package com.cryptoexchange.gateway.error;
 
-import com.cryptoexchange.common.constant.HeaderConstants;
 import com.cryptoexchange.common.enums.ErrorCode;
 import java.net.ConnectException;
 import java.util.concurrent.TimeoutException;
@@ -39,7 +38,7 @@ public class GlobalErrorWebExceptionHandler implements ErrorWebExceptionHandler 
 
         ErrorMapping mapping = mapException(ex);
         String message = resolveMessage(mapping, ex);
-        String traceId = resolveTraceId(exchange);
+        String traceId = errorResponseRenderer.resolveTraceId(exchange);
 
         log.error(
                 "Gateway error occurred: status={}, code={}, path={}, traceId={}, message={}",
@@ -99,13 +98,13 @@ public class GlobalErrorWebExceptionHandler implements ErrorWebExceptionHandler 
                                 ErrorCode.INTERNAL_SERVER_ERROR.getDefaultMessage());
             };
         }
-        if (ex instanceof TimeoutException || (ex.getCause() instanceof TimeoutException)) {
+        if (hasCause(ex, TimeoutException.class)) {
             return new ErrorMapping(
                     HttpStatus.GATEWAY_TIMEOUT,
                     ErrorCode.SERVICE_UNAVAILABLE,
                     "Downstream service timed out");
         }
-        if (ex instanceof ConnectException || (ex.getCause() instanceof ConnectException)) {
+        if (hasCause(ex, ConnectException.class)) {
             return new ErrorMapping(
                     HttpStatus.SERVICE_UNAVAILABLE,
                     ErrorCode.SERVICE_UNAVAILABLE,
@@ -118,7 +117,7 @@ public class GlobalErrorWebExceptionHandler implements ErrorWebExceptionHandler 
     }
 
     private String resolveMessage(ErrorMapping mapping, Throwable ex) {
-        if (ex instanceof ResponseStatusException rse) {
+        if (ex instanceof ResponseStatusException rse && !mapping.status().is5xxServerError()) {
             String reason = rse.getReason();
             if (reason != null && !reason.isBlank()) {
                 return reason;
@@ -127,15 +126,16 @@ public class GlobalErrorWebExceptionHandler implements ErrorWebExceptionHandler 
         return mapping.defaultMessage();
     }
 
-    private String resolveTraceId(ServerWebExchange exchange) {
-        String traceId = exchange.getRequest().getHeaders().getFirst(HeaderConstants.X_TRACE_ID);
-        if (traceId != null && !traceId.isBlank()) {
-            return traceId;
+    private static boolean hasCause(Throwable ex, Class<? extends Throwable> expectedType) {
+        Throwable current = ex;
+        int depth = 0;
+        while (current != null && depth < 10) {
+            if (expectedType.isInstance(current)) {
+                return true;
+            }
+            current = current.getCause();
+            depth++;
         }
-        traceId = exchange.getResponse().getHeaders().getFirst(HeaderConstants.X_TRACE_ID);
-        if (traceId != null && !traceId.isBlank()) {
-            return traceId;
-        }
-        return exchange.getRequest().getId();
+        return false;
     }
 }

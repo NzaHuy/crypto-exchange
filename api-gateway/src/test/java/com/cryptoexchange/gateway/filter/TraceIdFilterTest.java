@@ -52,10 +52,10 @@ class TraceIdFilterTest {
         verify(chain).filter(captor.capture());
 
         ServerWebExchange captured = captor.getValue();
-        assertThat(captured.getRequest().getHeaders().getFirst(HeaderConstants.X_TRACE_ID))
-                .isEqualTo(existingTraceId);
-        assertThat(exchange.getResponse().getHeaders().getFirst(HeaderConstants.X_TRACE_ID))
-                .isEqualTo(existingTraceId);
+        assertThat(captured.getRequest().getHeaders().get(HeaderConstants.X_TRACE_ID))
+                .containsExactly(existingTraceId);
+        assertThat(exchange.getResponse().getHeaders().get(HeaderConstants.X_TRACE_ID))
+                .containsExactly(existingTraceId);
     }
 
     @Test

@@ -26,6 +26,8 @@ public class InternalEndpointBlockFilter implements WebFilter, Ordered {
     private static final String INTERNAL_PATH_PREFIX = "/internal";
     private static final String INTERNAL_PATH_SEGMENT = "/internal/";
     private static final Pattern MATRIX_PARAM_PATTERN = Pattern.compile(";[^/]*");
+    private static final Pattern SERVICE_INTERNAL_ROOT_PATTERN =
+            Pattern.compile("^/api/v[0-9]+/[^/]+/internal$");
 
     private final ErrorResponseRenderer errorResponseRenderer;
 
@@ -53,7 +55,7 @@ public class InternalEndpointBlockFilter implements WebFilter, Ordered {
         return sanitized.equals(INTERNAL_PATH_PREFIX)
                 || sanitized.startsWith(INTERNAL_PATH_SEGMENT)
                 || sanitized.contains(INTERNAL_PATH_SEGMENT)
-                || sanitized.endsWith(INTERNAL_PATH_PREFIX);
+                || SERVICE_INTERNAL_ROOT_PATTERN.matcher(sanitized).matches();
     }
 
     private String sanitizePath(String path) {

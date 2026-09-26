@@ -48,7 +48,11 @@ public class TraceIdFilter implements WebFilter, Ordered {
 
         // Forward X-Trace-Id in request headers to downstream services
         ServerHttpRequest mutatedRequest =
-                exchange.getRequest().mutate().header(HeaderConstants.X_TRACE_ID, traceId).build();
+                exchange.getRequest()
+                        .mutate()
+                        .headers(
+                                httpHeaders -> httpHeaders.set(HeaderConstants.X_TRACE_ID, traceId))
+                        .build();
 
         return chain.filter(exchange.mutate().request(mutatedRequest).build());
     }
