@@ -49,7 +49,7 @@ public class GlobalErrorWebExceptionHandler implements ErrorWebExceptionHandler 
                 ex.getMessage());
 
         return errorResponseRenderer.render(
-                exchange, mapping.status(), mapping.errorCode(), message);
+                exchange, mapping.status(), mapping.errorCode(), message, traceId);
     }
 
     private ErrorMapping mapException(Throwable ex) {

@@ -48,6 +48,25 @@ public class ErrorResponseRenderer {
             HttpStatusCode httpStatus,
             ErrorCode errorCode,
             String message) {
+        return render(exchange, httpStatus, errorCode, message, resolveTraceId(exchange));
+    }
+
+    /**
+     * Renders an RFC 7807 ApiErrorResponse with the given status, error code, message, and traceId.
+     *
+     * @param exchange the reactive server web exchange
+     * @param httpStatus the HTTP status code to return
+     * @param errorCode the domain error code
+     * @param message the human-readable error description
+     * @param traceId the distributed trace correlation identifier
+     * @return completion Mono
+     */
+    public Mono<Void> render(
+            ServerWebExchange exchange,
+            HttpStatusCode httpStatus,
+            ErrorCode errorCode,
+            String message,
+            String traceId) {
         if (exchange.getResponse().isCommitted()) {
             return Mono.empty();
         }
@@ -57,16 +76,19 @@ public class ErrorResponseRenderer {
         response.getHeaders().setContentType(MediaType.APPLICATION_JSON);
 
         String path = exchange.getRequest().getPath().value();
-        String traceId = resolveTraceId(exchange);
+        String effectiveTraceId =
+                (traceId != null && !traceId.isBlank()) ? traceId : resolveTraceId(exchange);
 
-        if (!response.getHeaders().containsKey(HeaderConstants.X_TRACE_ID) && !traceId.isBlank()) {
-            response.getHeaders().set(HeaderConstants.X_TRACE_ID, traceId);
+        if (!response.getHeaders().containsKey(HeaderConstants.X_TRACE_ID)
+                && !effectiveTraceId.isBlank()) {
+            response.getHeaders().set(HeaderConstants.X_TRACE_ID, effectiveTraceId);
         }
 
         String msg =
                 (message != null && !message.isBlank()) ? message : errorCode.getDefaultMessage();
         ApiErrorResponse errorResponse =
-                ApiErrorResponse.of(httpStatus.value(), errorCode.name(), msg, path, traceId);
+                ApiErrorResponse.of(
+                        httpStatus.value(), errorCode.name(), msg, path, effectiveTraceId);
 
         byte[] bytes;
         try {

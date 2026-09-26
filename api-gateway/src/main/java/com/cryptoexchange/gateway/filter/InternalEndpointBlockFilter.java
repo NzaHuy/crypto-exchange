@@ -53,7 +53,6 @@ public class InternalEndpointBlockFilter implements WebFilter, Ordered {
         }
         String sanitized = sanitizePath(path);
         return sanitized.equals(INTERNAL_PATH_PREFIX)
-                || sanitized.startsWith(INTERNAL_PATH_SEGMENT)
                 || sanitized.contains(INTERNAL_PATH_SEGMENT)
                 || SERVICE_INTERNAL_ROOT_PATTERN.matcher(sanitized).matches();
     }

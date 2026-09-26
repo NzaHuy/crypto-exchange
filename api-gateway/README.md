@@ -120,7 +120,7 @@ The Gateway implements a two-tier defense:
   "message": "Requested route or resource not found",
   "timestamp": 1727254500000,
   "path": "/api/v1/unknown",
-  "traceId": "c8a14b98-1234-5678-abcd-ef0123456789",
+  "traceId": "c8a14b9812345678abcdef0123456789",
   "errors": []
 }
 ```
@@ -136,7 +136,7 @@ Mapping rules:
 
 ## Observability & Distributed Tracing
 
-- **Correlation Tracing**: `TraceIdFilter` validates incoming `X-Trace-Id` or generates a UUIDv4. Propagates to downstream request headers and client response headers.
+- **Correlation Tracing**: `TraceIdFilter` validates incoming `X-Trace-Id` or generates a 32-character hex traceId (UUID without hyphens, conforming to OpenTelemetry / W3C standards). Propagates to downstream request headers and client response headers.
 - **Metrics Scraping**: Exposes `/actuator/prometheus` using `micrometer-registry-prometheus` for Prometheus scraping configured in ADR 0009.
 - **Health Checks**: Exposes `/actuator/health` with `UP` status for container orchestrators and load balancers.
 
