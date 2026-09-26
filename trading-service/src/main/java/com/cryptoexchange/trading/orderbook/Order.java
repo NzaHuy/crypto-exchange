@@ -2,12 +2,14 @@ package com.cryptoexchange.trading.orderbook;
 
 import com.cryptoexchange.common.enums.OrderSide;
 import com.cryptoexchange.common.enums.OrderStatus;
+import com.cryptoexchange.common.enums.OrderType;
+import com.cryptoexchange.common.enums.TimeInForce;
 import java.util.Objects;
 import java.util.UUID;
 
 /**
  * Intrusive doubly linked list node representing an active or resting order. Package-private
- * pointers (prev, next, bucket) avoid wrapper node allocations (Zero-GC).
+ * pointers (prev, next, parentBucket) avoid wrapper node allocations (Zero-GC).
  */
 public final class Order {
 
@@ -15,6 +17,8 @@ public final class Order {
     private final UUID externalOrderId;
     private final UUID userId;
     private final OrderSide side;
+    private final OrderType type;
+    private final TimeInForce timeInForce;
     private final long price;
     private final long initialQuantity;
     private long remainingQuantity;
@@ -24,7 +28,7 @@ public final class Order {
     // Intrusive pointers for FIFO queue inside PriceBucket
     Order prev;
     Order next;
-    PriceBucket bucket;
+    PriceBucket parentBucket;
 
     public Order(
             long orderId,
@@ -34,7 +38,17 @@ public final class Order {
             long price,
             long quantity,
             long timestamp) {
-        this(orderId, externalOrderId, userId, side, price, quantity, OrderStatus.NEW, timestamp);
+        this(
+                orderId,
+                externalOrderId,
+                userId,
+                side,
+                OrderType.LIMIT,
+                TimeInForce.GTC,
+                price,
+                quantity,
+                OrderStatus.NEW,
+                timestamp);
     }
 
     public Order(
@@ -42,6 +56,30 @@ public final class Order {
             UUID externalOrderId,
             UUID userId,
             OrderSide side,
+            long price,
+            long quantity,
+            OrderStatus status,
+            long timestamp) {
+        this(
+                orderId,
+                externalOrderId,
+                userId,
+                side,
+                OrderType.LIMIT,
+                TimeInForce.GTC,
+                price,
+                quantity,
+                status,
+                timestamp);
+    }
+
+    public Order(
+            long orderId,
+            UUID externalOrderId,
+            UUID userId,
+            OrderSide side,
+            OrderType type,
+            TimeInForce timeInForce,
             long price,
             long quantity,
             OrderStatus status,
@@ -59,6 +97,8 @@ public final class Order {
         this.externalOrderId = externalOrderId;
         this.userId = Objects.requireNonNull(userId, "userId must not be null");
         this.side = Objects.requireNonNull(side, "side must not be null");
+        this.type = Objects.requireNonNull(type, "type must not be null");
+        this.timeInForce = Objects.requireNonNull(timeInForce, "timeInForce must not be null");
         this.price = price;
         this.initialQuantity = quantity;
         this.remainingQuantity = quantity;
@@ -82,6 +122,14 @@ public final class Order {
         return side;
     }
 
+    public OrderType getType() {
+        return type;
+    }
+
+    public TimeInForce getTimeInForce() {
+        return timeInForce;
+    }
+
     public long getPrice() {
         return price;
     }
@@ -102,33 +150,8 @@ public final class Order {
         return timestamp;
     }
 
-    PriceBucket getBucket() {
-        return bucket;
-    }
-
-    public boolean isFilled() {
-        return remainingQuantity == 0;
-    }
-
-    /**
-     * Reduces the remaining quantity of this order (used during trade execution).
-     *
-     * @param delta the quantity to deduct
-     */
-    public void reduceQuantity(long delta) {
-        if (delta <= 0) {
-            throw new IllegalArgumentException("Delta must be positive");
-        }
-        if (delta > remainingQuantity) {
-            throw new IllegalArgumentException(
-                    "Delta " + delta + " exceeds remaining quantity " + remainingQuantity);
-        }
-        this.remainingQuantity -= delta;
-        if (this.remainingQuantity == 0) {
-            this.status = OrderStatus.FILLED;
-        } else {
-            this.status = OrderStatus.PARTIALLY_FILLED;
-        }
+    PriceBucket getParentBucket() {
+        return parentBucket;
     }
 
     void setStatus(OrderStatus status) {

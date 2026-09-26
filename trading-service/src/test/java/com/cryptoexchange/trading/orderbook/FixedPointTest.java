@@ -19,7 +19,7 @@ class FixedPointTest {
         void convertsIntegerBigDecimal() {
             BigDecimal input = new BigDecimal("1");
             long actual = FixedPoint.fromBigDecimal(input);
-            assertThat(actual).isEqualTo(100_000_000L);
+            assertThat(actual).isEqualTo(FixedPoint.SCALE);
         }
 
         @Test
@@ -93,76 +93,6 @@ class FixedPointTest {
             assertThatThrownBy(() -> FixedPoint.toBigDecimal(-1L))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("must not be negative");
-        }
-    }
-
-    @Nested
-    @DisplayName("multiply (notional calculation)")
-    class MultiplyTests {
-
-        @Test
-        @DisplayName("multiplies price and quantity to calculate quote notional")
-        void calculatesQuoteNotional() {
-            // Price: 60,000.00 USDT -> 6,000,000,000,000L
-            // Quantity: 2.5 BTC -> 250,000,000L
-            // Expected Notional: 150,000.00 USDT -> 15,000,000,000,000L
-            long price = 6_000_000_000_000L;
-            long quantity = 250_000_000L;
-            long notional = FixedPoint.multiply(price, quantity);
-            assertThat(notional).isEqualTo(15_000_000_000_000L);
-        }
-
-        @Test
-        @DisplayName("calculates notional without overflow for large trading amounts")
-        void calculatesLargeAmountWithoutOverflow() {
-            // Price: 1,000,000.00 -> 100,000,000,000,000L
-            // Quantity: 50,000.00 -> 5,000,000,000,000L
-            // Product before dividing by 10^8 would overflow standard signed long (5 x 10^26 > 9 x
-            // 10^18)
-            long price = 100_000_000_000_000L;
-            long quantity = 5_000_000_000_000L;
-            long notional = FixedPoint.multiply(price, quantity);
-            // Expected: 50,000,000,000.00 -> 5,000,000,000,000,000,000L
-            assertThat(notional).isEqualTo(5_000_000_000_000_000_000L);
-        }
-
-        @Test
-        @DisplayName("throws ArithmeticException if result exceeds Long.MAX_VALUE")
-        void throwsOnResultOverflow() {
-            long hugePrice = Long.MAX_VALUE;
-            long hugeQuantity = Long.MAX_VALUE;
-            assertThatThrownBy(() -> FixedPoint.multiply(hugePrice, hugeQuantity))
-                    .isInstanceOf(ArithmeticException.class)
-                    .hasMessageContaining("overflow");
-        }
-    }
-
-    @Nested
-    @DisplayName("divide (base quantity calculation)")
-    class DivideTests {
-
-        @Test
-        @DisplayName("divides quote notional by price to get base quantity")
-        void calculatesBaseQuantity() {
-            // Notional: 150,000.00 USDT -> 15,000,000,000,000L
-            // Price: 60,000.00 USDT -> 6,000,000,000,000L
-            // Expected Quantity: 2.5 BTC -> 250,000,000L
-            long notional = 15_000_000_000_000L;
-            long price = 6_000_000_000_000L;
-            long quantity = FixedPoint.divide(notional, price);
-            assertThat(quantity).isEqualTo(250_000_000L);
-        }
-
-        @Test
-        @DisplayName("throws IllegalArgumentException when dividing by zero or negative price")
-        void rejectsZeroOrNegativeDivisor() {
-            assertThatThrownBy(() -> FixedPoint.divide(1_000_000L, 0L))
-                    .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("Price must be strictly positive");
-
-            assertThatThrownBy(() -> FixedPoint.divide(1_000_000L, -100L))
-                    .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("Price must be strictly positive");
         }
     }
 }

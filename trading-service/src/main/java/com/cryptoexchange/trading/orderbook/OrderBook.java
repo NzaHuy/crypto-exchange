@@ -2,6 +2,8 @@ package com.cryptoexchange.trading.orderbook;
 
 import com.cryptoexchange.common.enums.OrderSide;
 import com.cryptoexchange.common.enums.OrderStatus;
+import com.cryptoexchange.common.enums.OrderType;
+import com.cryptoexchange.common.enums.TimeInForce;
 import com.cryptoexchange.common.model.Symbol;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
@@ -44,26 +46,45 @@ public class OrderBook {
      *
      * @param order the limit order to add
      * @return true if added successfully, false if orderId already exists
+     * @throws IllegalArgumentException if order is null, not LIMIT type, not GTC time-in-force, or
+     *     not in NEW status
      */
     public boolean addRestingOrder(Order order) {
         if (order == null) {
             throw new IllegalArgumentException("order must not be null");
         }
+        if (order.getType() != OrderType.LIMIT) {
+            throw new IllegalArgumentException("Only LIMIT orders can rest on the order book");
+        }
+        if (order.getTimeInForce() != TimeInForce.GTC) {
+            throw new IllegalArgumentException(
+                    "Only GTC limit orders are supported for resting book");
+        }
+        if (order.getStatus() != OrderStatus.NEW) {
+            throw new IllegalArgumentException(
+                    "Only orders with NEW status can be added to the resting book");
+        }
         if (ordersById.containsKey(order.getOrderId())) {
             return false;
         }
 
-        Long2ObjectRBTreeMap<PriceBucket> bookSide =
-                (order.getSide() == OrderSide.BUY) ? bids : asks;
+        Long2ObjectRBTreeMap<PriceBucket> bookSide = bookSide(order.getSide());
         long price = order.getPrice();
 
         PriceBucket bucket = bookSide.get(price);
+        boolean isNewBucket = false;
         if (bucket == null) {
             bucket = new PriceBucket(price);
-            bookSide.put(price, bucket);
+            isNewBucket = true;
         }
 
+        // Append order first before linking bucket into tree to prevent empty bucket leaks on
+        // failure
         bucket.append(order);
+
+        if (isNewBucket) {
+            bookSide.put(price, bucket);
+        }
         ordersById.put(order.getOrderId(), order);
         return true;
     }
@@ -81,15 +102,11 @@ public class OrderBook {
             return null;
         }
 
-        PriceBucket bucket = order.getBucket();
+        PriceBucket bucket = order.parentBucket;
         if (bucket != null) {
             bucket.remove(order);
             if (bucket.isEmpty()) {
-                if (order.getSide() == OrderSide.BUY) {
-                    bids.remove(bucket.getPrice());
-                } else {
-                    asks.remove(bucket.getPrice());
-                }
+                bookSide(order.getSide()).remove(bucket.getPrice());
             }
         }
 
@@ -148,31 +165,27 @@ public class OrderBook {
      */
     public OrderBookDepth getDepth(int maxLevels) {
         int limit = maxLevels > 0 ? maxLevels : 10;
+        return new OrderBookDepth(
+                symbol, toPriceLevelViews(bids, limit), toPriceLevelViews(asks, limit));
+    }
 
-        List<PriceLevelView> bidViews = new ArrayList<>(Math.min(limit, bids.size()));
+    private Long2ObjectRBTreeMap<PriceBucket> bookSide(OrderSide side) {
+        return (side == OrderSide.BUY) ? bids : asks;
+    }
+
+    private List<PriceLevelView> toPriceLevelViews(
+            Long2ObjectRBTreeMap<PriceBucket> side, int limit) {
+        List<PriceLevelView> views = new ArrayList<>(Math.min(limit, side.size()));
         int count = 0;
-        for (Long2ObjectMap.Entry<PriceBucket> entry : bids.long2ObjectEntrySet()) {
+        for (Long2ObjectMap.Entry<PriceBucket> entry : side.long2ObjectEntrySet()) {
             PriceBucket bucket = entry.getValue();
-            bidViews.add(
+            views.add(
                     new PriceLevelView(
                             bucket.getPrice(), bucket.getTotalVolume(), bucket.getOrderCount()));
             if (++count >= limit) {
                 break;
             }
         }
-
-        List<PriceLevelView> askViews = new ArrayList<>(Math.min(limit, asks.size()));
-        count = 0;
-        for (Long2ObjectMap.Entry<PriceBucket> entry : asks.long2ObjectEntrySet()) {
-            PriceBucket bucket = entry.getValue();
-            askViews.add(
-                    new PriceLevelView(
-                            bucket.getPrice(), bucket.getTotalVolume(), bucket.getOrderCount()));
-            if (++count >= limit) {
-                break;
-            }
-        }
-
-        return new OrderBookDepth(symbol, bidViews, askViews);
+        return views;
     }
 }

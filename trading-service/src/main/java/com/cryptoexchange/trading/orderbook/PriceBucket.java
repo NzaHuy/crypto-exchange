@@ -36,11 +36,11 @@ final class PriceBucket {
                             + " does not match bucket price "
                             + this.price);
         }
-        if (order.bucket != null) {
+        if (order.parentBucket != null) {
             throw new IllegalStateException("Order is already attached to a bucket");
         }
 
-        order.bucket = this;
+        order.parentBucket = this;
         order.prev = tail;
         order.next = null;
 
@@ -61,7 +61,7 @@ final class PriceBucket {
      * @param order the order to remove
      */
     public void remove(Order order) {
-        if (order == null || order.bucket != this) {
+        if (order == null || order.parentBucket != this) {
             return;
         }
 
@@ -82,7 +82,7 @@ final class PriceBucket {
 
         order.prev = null;
         order.next = null;
-        order.bucket = null;
+        order.parentBucket = null;
     }
 
     public boolean isEmpty() {

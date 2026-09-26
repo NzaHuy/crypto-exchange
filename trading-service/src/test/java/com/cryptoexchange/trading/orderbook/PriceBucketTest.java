@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Test;
 
 class PriceBucketTest {
 
-    private static final long PRICE = 60_000_00000000L; // 60,000.00
+    private static final long PRICE = 60_000 * FixedPoint.SCALE; // 60,000.00
     private PriceBucket bucket;
 
     @BeforeEach
@@ -40,23 +40,23 @@ class PriceBucketTest {
         @Test
         @DisplayName("appends single order correctly setting head and tail")
         void appendsSingleOrder() {
-            Order order = createOrder(1L, 100_000_000L, 1000L);
+            Order order = createOrder(1L, FixedPoint.SCALE, 1000L);
             bucket.append(order);
 
             assertThat(bucket.getHead()).isSameAs(order);
             assertThat(bucket.getTail()).isSameAs(order);
             assertThat(bucket.getOrderCount()).isEqualTo(1);
-            assertThat(bucket.getTotalVolume()).isEqualTo(100_000_000L);
+            assertThat(bucket.getTotalVolume()).isEqualTo(FixedPoint.SCALE);
             assertThat(bucket.isEmpty()).isFalse();
-            assertThat(order.getBucket()).isSameAs(bucket);
+            assertThat(order.getParentBucket()).isSameAs(bucket);
         }
 
         @Test
         @DisplayName("appends multiple orders preserving FIFO arrival order")
         void appendsMultipleOrdersFIFO() {
-            Order o1 = createOrder(1L, 100_000_000L, 1000L);
-            Order o2 = createOrder(2L, 200_000_000L, 2000L);
-            Order o3 = createOrder(3L, 300_000_000L, 3000L);
+            Order o1 = createOrder(1L, FixedPoint.SCALE, 1000L);
+            Order o2 = createOrder(2L, 2 * FixedPoint.SCALE, 2000L);
+            Order o3 = createOrder(3L, 3 * FixedPoint.SCALE, 3000L);
 
             bucket.append(o1);
             bucket.append(o2);
@@ -65,7 +65,7 @@ class PriceBucketTest {
             assertThat(bucket.getHead()).isSameAs(o1);
             assertThat(bucket.getTail()).isSameAs(o3);
             assertThat(bucket.getOrderCount()).isEqualTo(3);
-            assertThat(bucket.getTotalVolume()).isEqualTo(600_000_000L);
+            assertThat(bucket.getTotalVolume()).isEqualTo(6 * FixedPoint.SCALE);
 
             // Forward traversal
             assertThat(o1.prev).isNull();
@@ -88,8 +88,8 @@ class PriceBucketTest {
                             UUID.randomUUID(),
                             UUID.randomUUID(),
                             OrderSide.BUY,
-                            50_000_00000000L,
-                            100_000_000L,
+                            50_000 * FixedPoint.SCALE,
+                            FixedPoint.SCALE,
                             1000L);
 
             assertThatThrownBy(() -> bucket.append(wrongPriceOrder))
@@ -105,9 +105,9 @@ class PriceBucketTest {
         @Test
         @DisplayName("unlinks middle order without breaking linked list integrity")
         void unlinksMiddleOrder() {
-            Order o1 = createOrder(1L, 100_000_000L, 1000L);
-            Order o2 = createOrder(2L, 200_000_000L, 2000L);
-            Order o3 = createOrder(3L, 300_000_000L, 3000L);
+            Order o1 = createOrder(1L, FixedPoint.SCALE, 1000L);
+            Order o2 = createOrder(2L, 2 * FixedPoint.SCALE, 2000L);
+            Order o3 = createOrder(3L, 3 * FixedPoint.SCALE, 3000L);
 
             bucket.append(o1);
             bucket.append(o2);
@@ -116,7 +116,7 @@ class PriceBucketTest {
             bucket.remove(o2);
 
             assertThat(bucket.getOrderCount()).isEqualTo(2);
-            assertThat(bucket.getTotalVolume()).isEqualTo(400_000_000L);
+            assertThat(bucket.getTotalVolume()).isEqualTo(4 * FixedPoint.SCALE);
             assertThat(bucket.getHead()).isSameAs(o1);
             assertThat(bucket.getTail()).isSameAs(o3);
 
@@ -126,14 +126,14 @@ class PriceBucketTest {
             // Removed order is unlinked
             assertThat(o2.prev).isNull();
             assertThat(o2.next).isNull();
-            assertThat(o2.getBucket()).isNull();
+            assertThat(o2.getParentBucket()).isNull();
         }
 
         @Test
         @DisplayName("unlinks head order updating head pointer")
         void unlinksHeadOrder() {
-            Order o1 = createOrder(1L, 100_000_000L, 1000L);
-            Order o2 = createOrder(2L, 200_000_000L, 2000L);
+            Order o1 = createOrder(1L, FixedPoint.SCALE, 1000L);
+            Order o2 = createOrder(2L, 2 * FixedPoint.SCALE, 2000L);
 
             bucket.append(o1);
             bucket.append(o2);
@@ -141,7 +141,7 @@ class PriceBucketTest {
             bucket.remove(o1);
 
             assertThat(bucket.getOrderCount()).isEqualTo(1);
-            assertThat(bucket.getTotalVolume()).isEqualTo(200_000_000L);
+            assertThat(bucket.getTotalVolume()).isEqualTo(2 * FixedPoint.SCALE);
             assertThat(bucket.getHead()).isSameAs(o2);
             assertThat(bucket.getTail()).isSameAs(o2);
             assertThat(o2.prev).isNull();
@@ -150,8 +150,8 @@ class PriceBucketTest {
         @Test
         @DisplayName("unlinks tail order updating tail pointer")
         void unlinksTailOrder() {
-            Order o1 = createOrder(1L, 100_000_000L, 1000L);
-            Order o2 = createOrder(2L, 200_000_000L, 2000L);
+            Order o1 = createOrder(1L, FixedPoint.SCALE, 1000L);
+            Order o2 = createOrder(2L, 2 * FixedPoint.SCALE, 2000L);
 
             bucket.append(o1);
             bucket.append(o2);
@@ -159,7 +159,7 @@ class PriceBucketTest {
             bucket.remove(o2);
 
             assertThat(bucket.getOrderCount()).isEqualTo(1);
-            assertThat(bucket.getTotalVolume()).isEqualTo(100_000_000L);
+            assertThat(bucket.getTotalVolume()).isEqualTo(FixedPoint.SCALE);
             assertThat(bucket.getHead()).isSameAs(o1);
             assertThat(bucket.getTail()).isSameAs(o1);
             assertThat(o1.next).isNull();
@@ -168,7 +168,7 @@ class PriceBucketTest {
         @Test
         @DisplayName("unlinks the only order leaving empty bucket")
         void unlinksSoleOrderLeavingEmptyBucket() {
-            Order o1 = createOrder(1L, 100_000_000L, 1000L);
+            Order o1 = createOrder(1L, FixedPoint.SCALE, 1000L);
             bucket.append(o1);
 
             bucket.remove(o1);
