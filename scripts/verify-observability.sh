@@ -52,7 +52,7 @@ for db in "${REQUIRED_DASHBOARDS[@]}"; do
 done
 
 echo ""
-echo "3. Testing Distributed Tracing via Gateway..."
+echo "3. Testing Gateway Ingress & Trace Propagation to Jaeger..."
 if curl -fsSL -m 5 "http://localhost:8080/actuator/health" > /dev/null 2>&1; then
     TEST_TRACE_ID="4bf92f3577b34da6a3ce929d0e0e4736"
     TEST_SPAN_ID="00f067aa0ba902b7"
@@ -65,13 +65,16 @@ if curl -fsSL -m 5 "http://localhost:8080/actuator/health" > /dev/null 2>&1; the
         sleep 2
         JAEGER_RESP=$(curl -fsSL -m 5 "http://localhost:16686/api/traces/${TEST_TRACE_ID}" 2>/dev/null || echo "")
         if echo "$JAEGER_RESP" | grep -q "${TEST_TRACE_ID}"; then
-            pass "Trace ${TEST_TRACE_ID} successfully verified in Jaeger API"
+            SPANS=$(echo "$JAEGER_RESP" | grep -o '"operationName":"[^"]*"' | cut -d'"' -f4 | sort -u | tr '\n' ', ' || echo "gateway-request")
+            pass "Trace ${TEST_TRACE_ID} successfully verified in Jaeger API (Spans: ${SPANS%, })"
         else
             echo "  [INFO] Trace not yet visible in Jaeger (batch export interval in progress)."
         fi
     fi
+    echo "  [NOTE] Multi-service saga tracing (Gateway -> Trading -> Wallet) will be verified once business REST endpoints are implemented in upcoming domain issues."
 else
     echo "  [INFO] Gateway not running on :8080 (start via './gradlew :api-gateway:bootRun' to test live trace flow)."
+    echo "  [NOTE] Multi-service saga tracing (Gateway -> Trading -> Wallet) will be verified once business REST endpoints are implemented in upcoming domain issues."
 fi
 
 echo ""

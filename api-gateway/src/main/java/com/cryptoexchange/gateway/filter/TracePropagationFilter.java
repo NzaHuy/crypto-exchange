@@ -50,8 +50,6 @@ public class TracePropagationFilter implements GlobalFilter, Ordered {
                     }
                 });
 
-        exchange.getAttributes().put("MICROMETER_TRACE_SPAN", span);
-
         ServerWebExchange mutatedExchange =
                 exchange.mutate().request(requestBuilder.build()).build();
 

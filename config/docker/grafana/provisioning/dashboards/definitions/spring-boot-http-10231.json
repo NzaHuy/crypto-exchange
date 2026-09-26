@@ -55,7 +55,7 @@
       }
     ]
   },
-  "description": "Spring Boot Micrometer",
+  "description": "Spring Boot HTTP Statistics and Telemetry Metrics",
   "editable": true,
   "gnetId": 10231,
   "graphTooltip": 1,
@@ -63,6 +63,103 @@
   "iteration": 1525877374388,
   "links": [],
   "panels": [
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "id": 200,
+      "panels": [],
+      "title": "HTTP Server Requests",
+      "type": "row"
+    },
+    {
+      "title": "HTTP Request Rate by URI (req/s)",
+      "type": "graph",
+      "id": 201,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 1
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(http_server_requests_seconds_count{application=\"$application\"}[1m])) by (uri, method, status)",
+          "format": "time_series",
+          "legendFormat": "{{method}} {{uri}} [{{status}}]",
+          "refId": "A"
+        }
+      ],
+      "xaxis": { "mode": "time", "show": true },
+      "yaxes": [
+        { "format": "reqps", "show": true },
+        { "format": "short", "show": false }
+      ]
+    },
+    {
+      "title": "HTTP Average Request Duration (ms)",
+      "type": "graph",
+      "id": 202,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 1
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "(sum(rate(http_server_requests_seconds_sum{application=\"$application\"}[1m])) by (uri) / sum(rate(http_server_requests_seconds_count{application=\"$application\"}[1m])) by (uri)) * 1000",
+          "format": "time_series",
+          "legendFormat": "{{uri}}",
+          "refId": "A"
+        }
+      ],
+      "xaxis": { "mode": "time", "show": true },
+      "yaxes": [
+        { "format": "ms", "show": true },
+        { "format": "short", "show": false }
+      ]
+    },
+    {
+      "title": "HTTP Error Responses (4xx, 5xx)",
+      "type": "graph",
+      "id": 203,
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 9
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(http_server_requests_seconds_count{application=\"$application\", status=~\"[45].*\"}[1m])) by (uri, status)",
+          "format": "time_series",
+          "legendFormat": "{{uri}} [{{status}}]",
+          "refId": "A"
+        }
+      ],
+      "xaxis": { "mode": "time", "show": true },
+      "yaxes": [
+        { "format": "reqps", "show": true },
+        { "format": "short", "show": false }
+      ]
+    },
     {
       "collapsed": false,
       "gridPos": {
@@ -3008,7 +3105,7 @@
     ]
   },
   "timezone": "browser",
-  "title": "Spring Boot Micrometer",
+  "title": "Spring Boot HTTP Statistics (10231)",
   "uid": "2HVL3NRiz",
   "version": 2
 }

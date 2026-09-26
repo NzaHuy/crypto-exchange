@@ -17,11 +17,6 @@ spring:
     open-in-view: false
     hibernate:
       ddl-auto: validate
-  kafka:
-    template:
-      observation-enabled: true
-    listener:
-      observation-enabled: true
 
 server:
   port: 8081
