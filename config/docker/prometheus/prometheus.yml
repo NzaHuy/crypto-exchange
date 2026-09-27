@@ -14,22 +14,27 @@ scrape_configs:
     static_configs:
       - targets: ['host.docker.internal:8080']
         labels:
+          application: 'api-gateway'
           service: 'api-gateway'
           env: 'local-host'
       - targets: ['host.docker.internal:8081']
         labels:
+          application: 'auth-service'
           service: 'auth-service'
           env: 'local-host'
       - targets: ['host.docker.internal:8082']
         labels:
+          application: 'trading-service'
           service: 'trading-service'
           env: 'local-host'
       - targets: ['host.docker.internal:8083']
         labels:
+          application: 'wallet-service'
           service: 'wallet-service'
           env: 'local-host'
       - targets: ['host.docker.internal:8084']
         labels:
+          application: 'market-data-service'
           service: 'market-data-service'
           env: 'local-host'
 

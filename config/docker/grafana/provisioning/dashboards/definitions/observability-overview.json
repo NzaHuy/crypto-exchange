@@ -266,8 +266,7 @@
             "uid": "loki"
           },
           "editorMode": "code",
-          "expr": "{job=\"docker\"}",
-          "queryType": "range",
+          "expr": "{container=~\".+\"}",
           "refId": "A"
         }
       ],
