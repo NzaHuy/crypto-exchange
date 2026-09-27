@@ -71,11 +71,10 @@ if curl -fsSL -m 5 "http://localhost:8080/actuator/health" > /dev/null 2>&1; the
             echo "  [INFO] Trace not yet visible in Jaeger (batch export interval in progress)."
         fi
     fi
-    echo "  [NOTE] Multi-service saga tracing (Gateway -> Trading -> Wallet) will be verified once business REST endpoints are implemented in upcoming domain issues."
 else
     echo "  [INFO] Gateway not running on :8080 (start via './gradlew :api-gateway:bootRun' to test live trace flow)."
-    echo "  [NOTE] Multi-service saga tracing (Gateway -> Trading -> Wallet) will be verified once business REST endpoints are implemented in upcoming domain issues."
 fi
+echo "  [NOTE] Multi-service saga tracing (Gateway -> Trading -> Wallet) will be verified once business REST endpoints are implemented in upcoming domain issues."
 
 echo ""
 echo "Observability Verification Complete!"

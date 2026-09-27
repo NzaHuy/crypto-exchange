@@ -6,8 +6,11 @@ import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.matching;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
+import static org.assertj.core.api.Assertions.assertThat;
 
 import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
+import com.github.tomakehurst.wiremock.verification.LoggedRequest;
+import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -89,17 +92,14 @@ class TracePropagationIT {
                 .isOk()
                 .expectBody();
 
-        var matchedRequests = wireMock.findAll(getRequestedFor(urlEqualTo("/api/v1/test/orders")));
-        org.junit.jupiter.api.Assertions.assertEquals(1, matchedRequests.size());
-        org.junit.jupiter.api.Assertions.assertEquals(
-                1,
-                matchedRequests.get(0).header("traceparent").values().size(),
-                "traceparent header should not be duplicated");
-        org.junit.jupiter.api.Assertions.assertTrue(
-                matchedRequests
-                        .get(0)
-                        .header("traceparent")
-                        .firstValue()
-                        .contains(existingTraceId));
+        List<LoggedRequest> matchedRequests =
+                wireMock.findAll(getRequestedFor(urlEqualTo("/api/v1/test/orders")));
+        assertThat(matchedRequests).hasSize(1);
+
+        LoggedRequest matchedRequest = matchedRequests.get(0);
+        assertThat(matchedRequest.header("traceparent").values())
+                .as("traceparent header should not be duplicated")
+                .hasSize(1);
+        assertThat(matchedRequest.header("traceparent").firstValue()).contains(existingTraceId);
     }
 }

@@ -24,19 +24,27 @@
                     <timestamp>
                         <timeZone>UTC</timeZone>
                     </timestamp>
+                    <logLevel>
+                        <fieldName>level</fieldName>
+                    </logLevel>
                     <pattern>
                         <pattern>
                             {
-                                "level": "%level",
                                 "service": "${springAppName}",
                                 "traceId": "%X{traceId:-}",
-                                "spanId": "%X{spanId:-}",
-                                "thread_name": "%thread",
-                                "logger_name": "%logger",
-                                "message": "%message"
+                                "spanId": "%X{spanId:-}"
                             }
                         </pattern>
                     </pattern>
+                    <threadName>
+                        <fieldName>thread_name</fieldName>
+                    </threadName>
+                    <loggerName>
+                        <fieldName>logger_name</fieldName>
+                    </loggerName>
+                    <message>
+                        <fieldName>message</fieldName>
+                    </message>
                     <mdc>
                         <exclude>traceId</exclude>
                         <exclude>spanId</exclude>

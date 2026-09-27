@@ -18,6 +18,9 @@ import reactor.core.publisher.Mono;
 @Component
 public class TracePropagationFilter implements GlobalFilter, Ordered {
 
+    private static final String TRACEPARENT_HEADER = "traceparent";
+    private static final String SPAN_NAME = "gateway-request";
+
     private final Tracer tracer;
     private final Propagator propagator;
 
@@ -28,16 +31,17 @@ public class TracePropagationFilter implements GlobalFilter, Ordered {
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
-        String existingTraceparent = exchange.getRequest().getHeaders().getFirst("traceparent");
+        String existingTraceparent =
+                exchange.getRequest().getHeaders().getFirst(TRACEPARENT_HEADER);
         Span span;
         if (existingTraceparent != null && !existingTraceparent.isBlank()) {
             Span.Builder spanBuilder =
                     propagator.extract(
                             exchange.getRequest(),
                             (carrier, key) -> carrier.getHeaders().getFirst(key));
-            span = spanBuilder.name("gateway-request").start();
+            span = spanBuilder.name(SPAN_NAME).start();
         } else {
-            span = tracer.nextSpan().name("gateway-request").start();
+            span = tracer.nextSpan().name(SPAN_NAME).start();
         }
 
         ServerHttpRequest.Builder requestBuilder = exchange.getRequest().mutate();
