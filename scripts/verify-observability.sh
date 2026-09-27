@@ -12,6 +12,13 @@ NC='\033[0m'
 pass() { echo -e "  [${GREEN}PASS${NC}] $1"; }
 fail() { echo -e "  [${RED}FAIL${NC}] $1"; exit 1; }
 
+if [ -f .env ]; then
+    set -a
+    # shellcheck disable=SC1091
+    source .env
+    set +a
+fi
+
 echo "1. Checking Infrastructure Endpoints..."
 
 check_endpoint() {
@@ -24,13 +31,13 @@ check_endpoint() {
     fi
 }
 
-check_endpoint "Prometheus" "http://localhost:9090/-/healthy"
-check_endpoint "Grafana" "http://localhost:3000/api/health"
-check_endpoint "Loki" "http://localhost:3100/ready"
-check_endpoint "Jaeger UI" "http://localhost:16686/"
-check_endpoint "PostgreSQL Exporter" "http://localhost:9187/"
-check_endpoint "Redis Exporter" "http://localhost:9121/health"
-check_endpoint "Kafka Exporter" "http://localhost:9308/"
+check_endpoint "Prometheus" "http://localhost:${PROMETHEUS_PORT:-9090}/-/healthy"
+check_endpoint "Grafana" "http://localhost:${GRAFANA_PORT:-3000}/api/health"
+check_endpoint "Loki" "http://localhost:${LOKI_PORT:-3100}/ready"
+check_endpoint "Jaeger UI" "http://localhost:${JAEGER_UI_PORT:-16686}/"
+check_endpoint "PostgreSQL Exporter" "http://localhost:${POSTGRES_EXPORTER_PORT:-9187}/"
+check_endpoint "Redis Exporter" "http://localhost:${REDIS_EXPORTER_PORT:-9121}/health"
+check_endpoint "Kafka Exporter" "http://localhost:${KAFKA_EXPORTER_PORT:-9308}/"
 
 echo ""
 echo "2. Checking Provisioned Grafana Dashboards..."
