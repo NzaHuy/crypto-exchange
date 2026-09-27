@@ -46,17 +46,19 @@ public class TracePropagationFilter implements GlobalFilter, Ordered {
                 requestBuilder,
                 (builder, key, value) -> {
                     if (builder != null) {
-                        builder.header(key, value);
+                        builder.headers(headers -> headers.set(key, value));
                     }
                 });
 
         ServerWebExchange mutatedExchange =
                 exchange.mutate().request(requestBuilder.build()).build();
 
-        return chain.filter(mutatedExchange)
-                .doOnError(span::error)
-                .doFinally(signalType -> span.end())
-                .contextWrite(context -> context.put(Span.class, span));
+        try (Tracer.SpanInScope spanInScope = tracer.withSpan(span)) {
+            return chain.filter(mutatedExchange)
+                    .doOnError(span::error)
+                    .doFinally(signalType -> span.end())
+                    .contextCapture();
+        }
     }
 
     @Override

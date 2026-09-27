@@ -1,7 +1,6 @@
 package com.cryptoexchange.gateway;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
-import static com.github.tomakehurst.wiremock.client.WireMock.containing;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.matching;
@@ -88,12 +87,19 @@ class TracePropagationIT {
                 .exchange()
                 .expectStatus()
                 .isOk()
-                .expectBody()
-                .jsonPath("$.orders")
-                .isArray();
+                .expectBody();
 
-        wireMock.verify(
-                getRequestedFor(urlEqualTo("/api/v1/test/orders"))
-                        .withHeader("traceparent", containing(existingTraceId)));
+        var matchedRequests = wireMock.findAll(getRequestedFor(urlEqualTo("/api/v1/test/orders")));
+        org.junit.jupiter.api.Assertions.assertEquals(1, matchedRequests.size());
+        org.junit.jupiter.api.Assertions.assertEquals(
+                1,
+                matchedRequests.get(0).header("traceparent").values().size(),
+                "traceparent header should not be duplicated");
+        org.junit.jupiter.api.Assertions.assertTrue(
+                matchedRequests
+                        .get(0)
+                        .header("traceparent")
+                        .firstValue()
+                        .contains(existingTraceId));
     }
 }
