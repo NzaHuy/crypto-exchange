@@ -6,7 +6,7 @@ An end-to-end cryptocurrency spot trading exchange MVP demonstrating microservic
 
 The system consists of 5 Spring Boot backend services and a shared library in a Gradle multi-project layout:
 
-- **API Gateway** (`api-gateway`): Spring Cloud Gateway on Netty, handling authentication, routing, rate limiting, and WebSocket proxying.
+- **API Gateway** ([`api-gateway`](api-gateway/README.md)): Spring Cloud Gateway on Netty, handling authentication, routing, rate limiting, and WebSocket proxying.
 - **Auth Service** (`auth-service`): User registration, RS256 JWT issuance, and TOTP 2FA.
 - **Trading Service** (`trading-service`): Order management and LMAX Disruptor-based matching engine (price-time priority).
 - **Wallet Service** (`wallet-service`): Double-entry ledger balance management, pre-trade holds, and post-trade settlement.
