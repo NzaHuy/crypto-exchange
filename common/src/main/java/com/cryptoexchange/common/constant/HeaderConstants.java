@@ -24,6 +24,9 @@ public final class HeaderConstants {
     /** Rate limit reset epoch timestamp/seconds header returned by API Gateway. */
     public static final String X_RATE_LIMIT_RESET = "X-RateLimit-Reset";
 
+    /** Standard W3C distributed tracing context propagation header. */
+    public static final String TRACEPARENT = "traceparent";
+
     private HeaderConstants() {
         // Prevent instantiation of constant utility class
     }

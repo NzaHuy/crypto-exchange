@@ -1,5 +1,6 @@
 package com.cryptoexchange.gateway.filter;
 
+import com.cryptoexchange.common.constant.HeaderConstants;
 import io.micrometer.tracing.Span;
 import io.micrometer.tracing.Tracer;
 import io.micrometer.tracing.propagation.Propagator;
@@ -18,7 +19,7 @@ import reactor.core.publisher.Mono;
 @Component
 public class TracePropagationFilter implements GlobalFilter, Ordered {
 
-    private static final String TRACEPARENT_HEADER = "traceparent";
+    private static final String TRACEPARENT_HEADER = HeaderConstants.TRACEPARENT;
     private static final String SPAN_NAME = "gateway-request";
 
     private final Tracer tracer;

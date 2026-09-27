@@ -6,6 +6,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.cryptoexchange.common.constant.HeaderConstants;
 import io.micrometer.tracing.Span;
 import io.micrometer.tracing.TraceContext;
 import io.micrometer.tracing.Tracer;
@@ -77,7 +78,7 @@ class TracePropagationFilterTest {
         String existingTraceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
         MockServerHttpRequest request =
                 MockServerHttpRequest.get("/api/v1/test")
-                        .header("traceparent", existingTraceparent)
+                        .header(HeaderConstants.TRACEPARENT, existingTraceparent)
                         .build();
         MockServerWebExchange exchange = MockServerWebExchange.from(request);
 
