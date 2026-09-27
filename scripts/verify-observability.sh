@@ -55,10 +55,9 @@ echo ""
 echo "3. Testing Gateway Ingress & Trace Propagation to Jaeger..."
 if curl -fsSL -m 5 "http://localhost:8080/actuator/health" > /dev/null 2>&1; then
     TEST_TRACE_ID="4bf92f3577b34da6a3ce929d0e0e4736"
-    TEST_SPAN_ID="00f067aa0ba902b7"
-    echo "  Sending synthetic HTTP request with traceparent to Gateway..."
-    curl -s -o /dev/null -H "traceparent: 00-${TEST_TRACE_ID}-${TEST_SPAN_ID}-01" "http://localhost:8080/actuator/info" || true
-    pass "Synthetic trace request dispatched to Gateway"
+    echo "  Sending synthetic HTTP request with traceparent through Gateway route..."
+    curl -s -o /dev/null -H "traceparent: 00-${TEST_TRACE_ID}-${TEST_SPAN_ID}-01" "http://localhost:8080/api/v1/auth/health" || true
+    pass "Synthetic trace request dispatched through Gateway route"
 
     if curl -fsSL -m 5 "http://localhost:16686/" > /dev/null 2>&1; then
         echo "  Waiting for trace export to Jaeger..."

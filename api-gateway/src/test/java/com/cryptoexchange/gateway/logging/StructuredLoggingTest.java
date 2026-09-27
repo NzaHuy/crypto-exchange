@@ -12,6 +12,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import net.logstash.logback.composite.JsonProvider;
+import net.logstash.logback.composite.loggingevent.LogLevelJsonProvider;
+import net.logstash.logback.composite.loggingevent.MessageJsonProvider;
 import net.logstash.logback.encoder.LoggingEventCompositeJsonEncoder;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -28,29 +31,15 @@ class StructuredLoggingTest {
         LoggerContext context = (LoggerContext) LoggerFactory.getILoggerFactory();
         Logger logger = context.getLogger("com.cryptoexchange.test.JsonLogger");
 
-        LoggingEventCompositeJsonEncoder encoder = new LoggingEventCompositeJsonEncoder();
-        encoder.setContext(context);
-
         net.logstash.logback.composite.loggingevent.LoggingEventPatternJsonProvider
                 patternProvider =
                         new net.logstash.logback.composite.loggingevent
                                 .LoggingEventPatternJsonProvider();
         patternProvider.setPattern(
                 "{\"service\":\"api-gateway\",\"traceId\":\"%X{traceId:-}\",\"spanId\":\"%X{spanId:-}\"}");
-        encoder.getProviders().addProvider(patternProvider);
 
-        net.logstash.logback.composite.loggingevent.LogLevelJsonProvider levelProvider =
-                new net.logstash.logback.composite.loggingevent.LogLevelJsonProvider();
-        levelProvider.setFieldName("level");
-        encoder.getProviders().addProvider(levelProvider);
-
-        net.logstash.logback.composite.loggingevent.MessageJsonProvider messageProvider =
-                new net.logstash.logback.composite.loggingevent.MessageJsonProvider();
-        messageProvider.setFieldName("message");
-        encoder.getProviders().addProvider(messageProvider);
-
+        LoggingEventCompositeJsonEncoder encoder = buildJsonEncoder(context, patternProvider);
         ByteArrayOutputStream outputStream = new ByteArrayOutputStream();
-        encoder.start();
 
         String rawMessage =
                 "Testing JSON escaping: \"quoted string\", newlines \n\r, tabs \t, and slashes \\ /";
@@ -91,25 +80,9 @@ class StructuredLoggingTest {
         LoggerContext context = (LoggerContext) LoggerFactory.getILoggerFactory();
         Logger logger = context.getLogger("com.cryptoexchange.test.ExceptionLogger");
 
-        LoggingEventCompositeJsonEncoder encoder = new LoggingEventCompositeJsonEncoder();
-        encoder.setContext(context);
-
-        net.logstash.logback.composite.loggingevent.LogLevelJsonProvider levelProvider =
-                new net.logstash.logback.composite.loggingevent.LogLevelJsonProvider();
-        levelProvider.setFieldName("level");
-        encoder.getProviders().addProvider(levelProvider);
-
-        net.logstash.logback.composite.loggingevent.MessageJsonProvider messageProvider =
-                new net.logstash.logback.composite.loggingevent.MessageJsonProvider();
-        messageProvider.setFieldName("message");
-        encoder.getProviders().addProvider(messageProvider);
-
         net.logstash.logback.composite.loggingevent.StackTraceJsonProvider stackTraceProvider =
                 new net.logstash.logback.composite.loggingevent.StackTraceJsonProvider();
-        encoder.getProviders().addProvider(stackTraceProvider);
-
-        encoder.start();
-
+        LoggingEventCompositeJsonEncoder encoder = buildJsonEncoder(context, stackTraceProvider);
         ByteArrayOutputStream outputStream = new ByteArrayOutputStream();
         RuntimeException testException = new RuntimeException("Simulated failure with \"quotes\"");
 
@@ -135,5 +108,27 @@ class StructuredLoggingTest {
         } finally {
             encoder.stop();
         }
+    }
+
+    @SafeVarargs
+    private LoggingEventCompositeJsonEncoder buildJsonEncoder(
+            LoggerContext context, JsonProvider<ILoggingEvent>... additionalProviders) {
+        LoggingEventCompositeJsonEncoder encoder = new LoggingEventCompositeJsonEncoder();
+        encoder.setContext(context);
+
+        LogLevelJsonProvider levelProvider = new LogLevelJsonProvider();
+        levelProvider.setFieldName("level");
+        encoder.getProviders().addProvider(levelProvider);
+
+        MessageJsonProvider messageProvider = new MessageJsonProvider();
+        messageProvider.setFieldName("message");
+        encoder.getProviders().addProvider(messageProvider);
+
+        for (JsonProvider<ILoggingEvent> provider : additionalProviders) {
+            encoder.getProviders().addProvider(provider);
+        }
+
+        encoder.start();
+        return encoder;
     }
 }

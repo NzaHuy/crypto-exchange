@@ -31,20 +31,17 @@ public class TracePropagationFilter implements GlobalFilter, Ordered {
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
-        String existingTraceparent =
-                exchange.getRequest().getHeaders().getFirst(TRACEPARENT_HEADER);
+        ServerHttpRequest request = exchange.getRequest();
+        String existingTraceparent = getHeader(request, TRACEPARENT_HEADER);
         Span span;
         if (existingTraceparent != null && !existingTraceparent.isBlank()) {
-            Span.Builder spanBuilder =
-                    propagator.extract(
-                            exchange.getRequest(),
-                            (carrier, key) -> carrier.getHeaders().getFirst(key));
+            Span.Builder spanBuilder = propagator.extract(request, this::getHeader);
             span = spanBuilder.name(SPAN_NAME).start();
         } else {
             span = tracer.nextSpan().name(SPAN_NAME).start();
         }
 
-        ServerHttpRequest.Builder requestBuilder = exchange.getRequest().mutate();
+        ServerHttpRequest.Builder requestBuilder = request.mutate();
         propagator.inject(
                 span.context(),
                 requestBuilder,
@@ -63,6 +60,10 @@ public class TracePropagationFilter implements GlobalFilter, Ordered {
                     .doFinally(signalType -> span.end())
                     .contextCapture();
         }
+    }
+
+    private String getHeader(ServerHttpRequest request, String name) {
+        return request.getHeaders().getFirst(name);
     }
 
     @Override

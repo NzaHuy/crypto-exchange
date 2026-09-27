@@ -22,12 +22,7 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = {
-            "spring.cloud.gateway.routes[0].id=downstream-test-service",
-            "spring.cloud.gateway.routes[0].uri=http://localhost:${wiremock.server.port}",
-            "spring.cloud.gateway.routes[0].predicates[0]=Path=/api/v1/test/**",
-            "management.tracing.sampling.probability=1.0"
-        })
+        properties = {"management.tracing.sampling.probability=1.0"})
 class TracePropagationIT {
 
     @RegisterExtension
@@ -38,14 +33,14 @@ class TracePropagationIT {
 
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) {
-        registry.add("wiremock.server.port", () -> wireMock.getPort());
+        registry.add("gateway.routes.trading-service-url", () -> wireMock.baseUrl());
     }
 
     @Test
     @DisplayName("Gateway should inject W3C traceparent header when none is provided in request")
     void shouldInjectTraceparentHeaderWhenNoneProvided() {
         wireMock.stubFor(
-                get(urlEqualTo("/api/v1/test/ping"))
+                get(urlEqualTo("/ping"))
                         .willReturn(
                                 aResponse()
                                         .withStatus(200)
@@ -54,7 +49,7 @@ class TracePropagationIT {
 
         webTestClient
                 .get()
-                .uri("/api/v1/test/ping")
+                .uri("/api/v1/trading/ping")
                 .exchange()
                 .expectStatus()
                 .isOk()
@@ -63,7 +58,7 @@ class TracePropagationIT {
                 .isEqualTo("ok");
 
         wireMock.verify(
-                getRequestedFor(urlEqualTo("/api/v1/test/ping"))
+                getRequestedFor(urlEqualTo("/ping"))
                         .withHeader(
                                 "traceparent",
                                 matching("^00-[a-f0-9]{32}-[a-f0-9]{16}-[a-f0-9]{2}$")));
@@ -76,7 +71,7 @@ class TracePropagationIT {
         String incomingTraceparent = "00-" + existingTraceId + "-00f067aa0ba902b7-01";
 
         wireMock.stubFor(
-                get(urlEqualTo("/api/v1/test/orders"))
+                get(urlEqualTo("/orders"))
                         .willReturn(
                                 aResponse()
                                         .withStatus(200)
@@ -85,7 +80,7 @@ class TracePropagationIT {
 
         webTestClient
                 .get()
-                .uri("/api/v1/test/orders")
+                .uri("/api/v1/trading/orders")
                 .header("traceparent", incomingTraceparent)
                 .exchange()
                 .expectStatus()
@@ -93,7 +88,7 @@ class TracePropagationIT {
                 .expectBody();
 
         List<LoggedRequest> matchedRequests =
-                wireMock.findAll(getRequestedFor(urlEqualTo("/api/v1/test/orders")));
+                wireMock.findAll(getRequestedFor(urlEqualTo("/orders")));
         assertThat(matchedRequests).hasSize(1);
 
         LoggedRequest matchedRequest = matchedRequests.get(0);
