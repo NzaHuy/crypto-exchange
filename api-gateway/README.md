@@ -1,117 +1,62 @@
 # API Gateway
 
-> Part of the [Crypto Exchange Root Architecture](../README.md).
+Single ingress for the cryptocurrency exchange platform, built with Spring Cloud Gateway. It routes external HTTP and WebSocket traffic to downstream microservices, propagates distributed trace IDs, sanitizes identity headers, and blocks public access to internal endpoints.
 
-The **API Gateway** serves as ingress for the cryptocurrency exchange platform. Built with **Spring Cloud Gateway** on top of **Project Reactor** and **Netty**, it provides high-throughput, non-blocking asynchronous request routing, WebSocket proxying, defense-in-depth perimeter security, distributed trace correlation, and standardized RFC 7807 error handling.
-
----
-
-## Table of Contents
-
-- [Features](#features)
-- [Routing & Filter Pipeline](#routing--filter-pipeline)
-  - [Route Table](#route-table)
-  - [Reactive Filter Pipeline](#reactive-filter-pipeline)
-- [Perimeter Security & Internal Endpoint Isolation](#perimeter-security--internal-endpoint-isolation)
-  - [Identity Header Anti-Spoofing](#identity-header-anti-spoofing)
-  - [Zero-Trust Internal Endpoint Blocking](#zero-trust-internal-endpoint-blocking)
-- [Global Error Handling (RFC 7807)](#global-error-handling-rfc-7807)
-- [Observability & Distributed Tracing](#observability--distributed-tracing)
-- [Configuration](#configuration)
-  - [Environment Variables](#environment-variables)
-  - [HTTP Client Timeouts](#http-client-timeouts)
-- [Main Classes](#main-classes)
-  - [Error Handling](#error-handling)
-  - [Filters](#filters)
-  - [Configuration](#configuration-1)
-- [References](#references)
-
----
-
-## Features
-
-- **Programmatic Route Definitions**: Route mapping using Spring Cloud Gateway's `RouteLocatorBuilder` Java DSL.
-- **Decoupled Path Rewriting**: Strips public API prefixes (`/api/v1/{service}/**`) before forwarding to downstream microservices.
-- **WebSocket Protocol Upgrading**: Transparent bidirectional WebSocket proxying (`/ws`) to `market-data-service`.
-- **Distributed Trace Correlation**: Ingress `TraceIdFilter` propagates client `X-Trace-Id` or generates UUIDv4, forwarding downstream and guaranteeing presence in client response headers.
-- **Perimeter Identity Anti-Spoofing**: Unconditionally strips client-forged `X-User-Id` and `X-User-Role` headers at the ingress boundary to enforce Zero Trust.
-- **Zero-Trust Internal API Isolation**: Reactive `WebFilter` blocking external access to internal endpoints (`/internal/**`, `/internal`) with HTTP 403 Forbidden and RFC 7807 `ApiErrorResponse`.
-- **Hardened Security**: Case-insensitive path normalization and matrix-parameter (`/internal;...`) stripping to eliminate security filter bypass vectors.
-- **Uniform RFC 7807 Error Contract**: Custom `GlobalErrorWebExceptionHandler` intercepts all gateway-originating errors (404, 500, 502, 503, 504), hiding internal Netty stack traces and rendering consistent `ApiErrorResponse` envelopes.
-- **Observability Stack Integration**: Exposes `/actuator/prometheus` and `/actuator/health` for Prometheus scraping (ADR 0009).
-- **Resilience & Timeouts**: Configurable HTTP client connect (3000ms) and response (5000ms) timeouts preventing thread pool starvation.
-
----
-
-## Routing & Filter Pipeline
-
-Downstream microservices run inside an isolated internal Docker bridge network (`crypto-network`) and expose canonical REST endpoints (e.g. `POST /login`, `POST /orders`, `GET /balances`). The API Gateway handles path prefix matching and URL rewriting:
+## Architecture & Request Flow
 
 ```mermaid
 flowchart TD
-    Client["Client / External Consumer"] -->|HTTP / WebSocket| TraceFilter["1. TraceIdFilter (HIGHEST)"]
-    TraceFilter -->|Set X-Trace-Id| SanitizeFilter["2. HeaderSanitizationFilter (HIGHEST + 1)"]
-    SanitizeFilter -->|Strip X-User-Id / Role| BlockFilter["3. InternalEndpointBlockFilter (HIGHEST + 2)"]
-    
-    BlockFilter -.->|Block /internal/**| Renderer["ErrorResponseRenderer"]
-    Renderer -.->|RFC 7807 403 Forbidden| Client
-    
-    BlockFilter -->|Valid Request| Router["RouteLocator (Java DSL)"]
-    
-    subgraph Network ["Downstream Microservices (crypto-network)"]
+    Client["Client"] --> TraceFilter["1. TraceIdFilter (HIGHEST)"]
+    TraceFilter --> SanitizeFilter["2. HeaderSanitizationFilter (HIGHEST + 1)"]
+    SanitizeFilter --> BlockFilter["3. InternalEndpointBlockFilter (HIGHEST + 2)"]
+
+    BlockFilter -.->|Blocked: /internal/**| ErrorRenderer["ErrorResponseRenderer (403 Forbidden)"]
+    ErrorRenderer -.-> Client
+
+    BlockFilter --> Router["RouteLocator (Java DSL)"]
+
+    subgraph Downstream ["Internal Network"]
         Auth["auth-service (:8081)"]
         Trading["trading-service (:8082)"]
         Wallet["wallet-service (:8083)"]
-        MarketREST["market-data-service (:8084)"]
-        MarketWS["market-data-service (:8084)"]
+        Market["market-data-service (:8084)"]
     end
-    
-    Router -->|HTTP Forward| Auth
-    Router -->|HTTP Forward| Trading
-    Router -->|HTTP Forward| Wallet
-    Router -->|HTTP Forward| MarketREST
-    Router -->|WebSocket Proxy| MarketWS
-    
-    Router -.->|404 / 502 / 503 / 504| GlobalHandler["GlobalErrorWebExceptionHandler (Order: -2)"]
-    GlobalHandler -.->|Standardized Error| Renderer
+
+    Router -->|/api/v1/auth/**| Auth
+    Router -->|/api/v1/trading/**| Trading
+    Router -->|/api/v1/wallet/**| Wallet
+    Router -->|/api/v1/market/**| Market
+    Router -->|/ws, /ws/**| Market
+
+    Router -.->|4xx / 5xx Error| GlobalHandler["GlobalErrorWebExceptionHandler (Order -2)"]
+    GlobalHandler -.-> ErrorRenderer
 ```
 
-### Route Table
+## Routing
 
-| Route ID | Ingress Path | Rewrite Target | Downstream Target (Default) | Protocol |
+Routes are configured programmatically in `GatewayRouteConfiguration` using Spring Cloud Gateway's Java DSL.
+
+| Route ID | Ingress Path | Rewritten Path | Target Service | Protocol |
 | :--- | :--- | :--- | :--- | :--- |
-| `auth-service-route` | `/api/v1/auth/**` | `/${segment}` | `http://auth-service:8081` | HTTP REST |
-| `trading-service-route` | `/api/v1/trading/**` | `/${segment}` | `http://trading-service:8082` | HTTP REST |
-| `wallet-service-route` | `/api/v1/wallet/**` | `/${segment}` | `http://wallet-service:8083` | HTTP REST |
-| `market-data-service-route` | `/api/v1/market/**` | `/${segment}` | `http://market-data-service:8084` | HTTP REST |
-| `market-data-ws-route` | `/ws` | N/A (direct proxy) | `ws://market-data-service:8084` | WebSocket |
+| `auth-service-route` | `/api/v1/auth/**` | `/${segment}` | `http://auth-service:8081` | HTTP |
+| `trading-service-route` | `/api/v1/trading/**` | `/${segment}` | `http://trading-service:8082` | HTTP |
+| `wallet-service-route` | `/api/v1/wallet/**` | `/${segment}` | `http://wallet-service:8083` | HTTP |
+| `market-data-service-route` | `/api/v1/market/**` | `/${segment}` | `http://market-data-service:8084` | HTTP |
+| `market-data-ws-route` | `/ws`, `/ws/**` | None (pass-through) | `ws://market-data-service:8084` | WebSocket |
 
-> **Note**: Both `/api/v1/{service}` (no trailing slash) and `/api/v1/{service}/{subpath}` are correctly rewritten to `/` and `/{subpath}` respectively.
+Both `/api/v1/{service}` and `/api/v1/{service}/{subpath}` rewrite to `/` and `/{subpath}` respectively, keeping downstream controllers decoupled from Gateway route prefixes.
 
----
+## Filters & Security
 
-## Perimeter Security & Internal Endpoint Isolation
+Requests pass through a chain of three reactive `WebFilter` components before route matching:
 
-### Identity Header Anti-Spoofing
+1. **`TraceIdFilter` (`HIGHEST_PRECEDENCE`)**: Reads `X-Trace-Id` from request headers (validates `^[a-zA-Z0-9_-]{1,64}$`) or generates a 32-character hex UUID. Sets `X-Trace-Id` on both the downstream request and client response.
+2. **`HeaderSanitizationFilter` (`HIGHEST_PRECEDENCE + 1`)**: Strips client-supplied `X-User-Id` and `X-User-Role` headers to prevent identity spoofing against downstream microservices.
+3. **`InternalEndpointBlockFilter` (`HIGHEST_PRECEDENCE + 2`)**: Rejects any request targeting internal APIs with `403 Forbidden` (`ErrorCode.FORBIDDEN`). Evaluates `/internal`, `/internal/...`, and `/api/v1/{service}/internal`, while stripping URI matrix parameters (`;...`) and normalizing case to prevent filter bypasses.
 
-Downstream microservices rely on `X-User-Id` and `X-User-Role` passed by the Gateway for authenticated actions. `HeaderSanitizationFilter` executes at `Ordered.HIGHEST_PRECEDENCE + 1` to strip any incoming client-supplied identity headers before routing, preventing privilege escalation.
+## Error Handling
 
-### Zero-Trust Internal Endpoint Blocking
-
-Internal microservices expose sensitive management and synchronous inter-service communication endpoints (such as pre-trade balance holds: `POST /internal/v1/wallets/reserve`). These must never be exposed to public ingress.
-
-The Gateway implements a two-tier defense:
-1. **Zero Route Mapping**: No public route is mapped to `/internal/**`.
-2. **`InternalEndpointBlockFilter`**: Registered with `Ordered.HIGHEST_PRECEDENCE + 2`. It intercepts requests before route matching or handler mapping:
-   - Sanitizes URI paths: converts to lowercase and strips matrix parameters (e.g., `/internal;jsessionid=...`).
-   - Evaluates prefix (`/internal/`), equality (`/internal`), sub-segment (`.../internal/...`), and service-prefixed root (`/api/v1/{service}/internal`).
-   - Immediately terminates the request and returns an RFC 7807 problem details response via `ErrorResponseRenderer`.
-
----
-
-## Global Error Handling (RFC 7807)
-
-`GlobalErrorWebExceptionHandler` registers at `@Order(-2)` to override Spring Boot's default error handler. All Gateway errors adhere to `ApiErrorResponse`:
+Gateway-level errors (routing failures, timeouts, connection errors, or blocked endpoints) are handled by `GlobalErrorWebExceptionHandler` (`@Order(-2)`) and serialized via `ErrorResponseRenderer` as RFC 7807 `ApiErrorResponse` JSON:
 
 ```json
 {
@@ -125,37 +70,33 @@ The Gateway implements a two-tier defense:
 }
 ```
 
-Mapping rules:
-- `404 Not Found` $\rightarrow$ `ErrorCode.RESOURCE_NOT_FOUND`
-- `405 Method Not Allowed` $\rightarrow$ `ErrorCode.METHOD_NOT_ALLOWED`
-- `502 / 503 Service Unavailable / Connection Refused` $\rightarrow$ `ErrorCode.SERVICE_UNAVAILABLE`
-- `504 Gateway Timeout` $\rightarrow$ `ErrorCode.SERVICE_UNAVAILABLE`
-- `500 Internal Server Error` $\rightarrow$ `ErrorCode.INTERNAL_SERVER_ERROR`
+### Exception & Status Code Mapping
 
----
-
-## Observability & Distributed Tracing
-
-- **Correlation Tracing**: `TraceIdFilter` validates incoming `X-Trace-Id` or generates a 32-character hex traceId (UUID without hyphens, conforming to OpenTelemetry / W3C standards). Propagates to downstream request headers and client response headers.
-- **Metrics Scraping**: Exposes `/actuator/prometheus` using `micrometer-registry-prometheus` for Prometheus scraping configured in ADR 0009.
-- **Health Checks**: Exposes `/actuator/health` with `UP` status for container orchestrators and load balancers.
-
----
+| HTTP Status / Exception | Domain ErrorCode | Notes |
+| :--- | :--- | :--- |
+| `401 Unauthorized` | `UNAUTHORIZED` | Authentication required |
+| `403 Forbidden` | `FORBIDDEN` | Blocked path (e.g. `/internal/**`) |
+| `404 Not Found` | `RESOURCE_NOT_FOUND` | Unknown route or resource |
+| `405 Method Not Allowed` | `METHOD_NOT_ALLOWED` | Unsupported HTTP method |
+| `429 Too Many Requests` | `RATE_LIMIT_EXCEEDED` | Rate limit exceeded |
+| `502 / 503` or `ConnectException` | `SERVICE_UNAVAILABLE` | Downstream service down or connection refused |
+| `504` or `TimeoutException` | `SERVICE_UNAVAILABLE` | Downstream request timed out |
+| Other `500` / Unhandled | `INTERNAL_SERVER_ERROR` | Unexpected gateway error |
 
 ## Configuration
 
-Configuration is managed via `application.yml` and bound to `GatewayRoutesProperties`.
+Settings are defined in `application.yml` and bound to `GatewayRoutesProperties`.
 
 ### Environment Variables
 
-| Variable | Description | Default Value |
-| :--- | :--- | :--- |
-| `PORT` / `server.port` | HTTP server port | `8080` |
-| `AUTH_SERVICE_URL` | Target URI for auth service | `http://auth-service:8081` |
-| `TRADING_SERVICE_URL` | Target URI for trading service | `http://trading-service:8082` |
-| `WALLET_SERVICE_URL` | Target URI for wallet service | `http://wallet-service:8083` |
-| `MARKET_DATA_SERVICE_URL` | Target URI for market data REST service | `http://market-data-service:8084` |
-| `MARKET_DATA_WS_URL` | Target URI for market data WebSocket stream | `ws://market-data-service:8084` |
+| Variable | Property | Default Value | Description |
+| :--- | :--- | :--- | :--- |
+| `SERVER_PORT` | `server.port` | `8080` | Gateway HTTP port |
+| `AUTH_SERVICE_URL` | `gateway.routes.auth-service-url` | `http://auth-service:8081` | Auth service URI |
+| `TRADING_SERVICE_URL` | `gateway.routes.trading-service-url` | `http://trading-service:8082` | Trading service URI |
+| `WALLET_SERVICE_URL` | `gateway.routes.wallet-service-url` | `http://wallet-service:8083` | Wallet service URI |
+| `MARKET_DATA_SERVICE_URL` | `gateway.routes.market-data-service-url` | `http://market-data-service:8084` | Market data REST URI |
+| `MARKET_DATA_WS_URL` | `gateway.routes.market-data-ws-url` | `ws://market-data-service:8084` | Market data WebSocket URI |
 
 ### HTTP Client Timeouts
 
@@ -163,29 +104,25 @@ Configured in `application.yml` under `spring.cloud.gateway.httpclient`:
 - **Connect Timeout**: `3000ms`
 - **Response Timeout**: `5s`
 
----
+### Observability
 
-## Main Classes
+Actuator endpoints exposed:
+- `/actuator/health` — Service health
+- `/actuator/prometheus` — Prometheus metrics export
+- `/actuator/info` — Build / application metadata
 
-### Error Handling
-- **`ErrorResponseRenderer`**: Deep module encapsulating Netty `DataBuffer` management, Jackson serialization, and RFC 7807 `ApiErrorResponse` writing.
-- **`GlobalErrorWebExceptionHandler`**: Reactive exception handler mapping Gateway status codes and exceptions to standardized domain error codes.
+## Development
 
-### Filters
-- **`TraceIdFilter`**: Extracts or generates `X-Trace-Id` for end-to-end request tracing (`HIGHEST_PRECEDENCE`).
-- **`HeaderSanitizationFilter`**: Anti-spoofing perimeter filter stripping `X-User-Id` and `X-User-Role` (`HIGHEST_PRECEDENCE + 1`).
-- **`InternalEndpointBlockFilter`**: Defense-in-depth filter blocking `/internal/**` endpoints with 403 Forbidden (`HIGHEST_PRECEDENCE + 2`).
+```bash
+# Run API Gateway locally
+./gradlew :api-gateway:bootRun
 
-### Configuration
-- **`GatewayRouteConfiguration`**: Defines Gateway routes using `RouteLocatorBuilder` Java DSL.
-- **`GatewayRoutesProperties`**: Strongly-typed configuration properties binding downstream service URLs.
+# Run unit tests
+./gradlew :api-gateway:test
 
----
+# Run integration tests (WireMock)
+./gradlew :api-gateway:integrationTest
+```
 
 ## References
-
-- [Crypto Exchange Root README](../README.md)
-- [ADR 0005: Common Module Contracts and Event Schemas](../docs/adr/0005-common-module-contracts-and-event-schemas.md)
-- [ADR 0007: Gateway Route Configuration and Internal API Isolation](../docs/adr/0007-gateway-route-configuration-and-internal-isolation.md)
-- [ADR 0009: Observability Stack Infrastructure](../docs/adr/0009-observability-stack.md)
-- [Spring Cloud Gateway Documentation](https://docs.spring.io/spring-cloud-gateway/reference/)
+- [Root Architecture Overview](../README.md)
