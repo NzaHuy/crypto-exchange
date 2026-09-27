@@ -10,6 +10,7 @@ dependencies {
     "implementation"(platform(libs.findLibrary("spring-boot-dependencies").get()))
     "implementation"(platform(libs.findLibrary("spring-cloud-dependencies").get()))
     "implementation"(libs.findLibrary("spring-boot-starter-actuator").get())
+    "implementation"(libs.findLibrary("micrometer-registry-prometheus").get())
     "implementation"(libs.findLibrary("logstash-logback-encoder").get())
     "implementation"(libs.findLibrary("micrometer-tracing-bridge-otel").get())
     "implementation"(libs.findLibrary("opentelemetry-exporter-otlp").get())
