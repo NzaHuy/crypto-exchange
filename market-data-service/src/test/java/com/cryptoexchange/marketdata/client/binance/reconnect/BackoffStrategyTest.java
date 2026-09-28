@@ -69,19 +69,6 @@ class BackoffStrategyTest {
     }
 
     @Test
-    @SuppressWarnings("deprecation")
-    void shouldSupportDeprecatedConstructor() {
-        BackoffStrategy strategy =
-                new BackoffStrategy(
-                        Duration.ofSeconds(1),
-                        2.0,
-                        Duration.ofSeconds(30),
-                        Duration.ofSeconds(60),
-                        bound -> bound);
-        assertThat(strategy.computeNextBackoff()).isEqualTo(Duration.ofMillis(1000));
-    }
-
-    @Test
     void shouldResetAttemptCountWhenConnectionWasHealthyBeyondThreshold() throws Exception {
         ReconnectProperties properties = new ReconnectProperties();
         properties.setInitialBackoff(Duration.ofSeconds(1));

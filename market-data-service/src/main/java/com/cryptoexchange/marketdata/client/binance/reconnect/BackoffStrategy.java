@@ -44,35 +44,6 @@ public class BackoffStrategy {
                 Objects.requireNonNull(jitterFunction, "jitterFunction cannot be null");
     }
 
-    /**
-     * @deprecated Use {@link #BackoffStrategy(ReconnectProperties, LongFunction)} instead to bundle
-     *     timing parameters.
-     */
-    @Deprecated(since = "0.1", forRemoval = true)
-    public BackoffStrategy(
-            Duration initialBackoff,
-            double multiplier,
-            Duration maxBackoff,
-            Duration healthyThreshold,
-            LongFunction<Long> jitterFunction) {
-        this(
-                createProperties(initialBackoff, multiplier, maxBackoff, healthyThreshold),
-                jitterFunction);
-    }
-
-    private static ReconnectProperties createProperties(
-            Duration initialBackoff,
-            double multiplier,
-            Duration maxBackoff,
-            Duration healthyThreshold) {
-        ReconnectProperties p = new ReconnectProperties();
-        p.setInitialBackoff(initialBackoff);
-        p.setMultiplier(multiplier);
-        p.setMaxBackoff(maxBackoff);
-        p.setHealthyThreshold(healthyThreshold);
-        return p;
-    }
-
     /** Marks the moment a connection was successfully established. */
     public synchronized void recordConnected() {
         this.connectedAt = Instant.now();
