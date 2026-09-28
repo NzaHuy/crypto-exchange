@@ -19,6 +19,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.stereotype.Component;
@@ -51,6 +52,7 @@ public class BinanceWebSocketClient implements SmartLifecycle {
     private ScheduledFuture<?> rolloverTask;
     private volatile Instant lastMessageTime = Instant.now();
 
+    @Autowired
     public BinanceWebSocketClient(
             BinanceProperties properties,
             BinanceStreamParser parser,
@@ -147,11 +149,15 @@ public class BinanceWebSocketClient implements SmartLifecycle {
                             .orTimeout(500, TimeUnit.MILLISECONDS)
                             .exceptionally(
                                     ex -> {
+                                        log.debug(
+                                                "WebSocket close timed out or failed, aborting: {}",
+                                                ex.getMessage());
                                         socket.abort();
                                         return null;
                                     });
                 }
             } catch (Exception e) {
+                log.debug("Failed to send WebSocket close, aborting: {}", e.getMessage());
                 socket.abort();
             }
         }
@@ -359,14 +365,17 @@ public class BinanceWebSocketClient implements SmartLifecycle {
         return backoffStrategy;
     }
 
+    /** Package-private hook used by unit tests to inject active socket state. */
     void setActiveSocketForTesting(WebSocket socket) {
         this.activeSocket.set(socket);
     }
 
+    /** Package-private hook used by unit tests to inject last message timestamp. */
     void setLastMessageTimeForTesting(Instant time) {
         this.lastMessageTime = time;
     }
 
+    /** Package-private hook used by unit tests to inject running state. */
     void setRunningForTesting(boolean running) {
         this.running.set(running);
     }

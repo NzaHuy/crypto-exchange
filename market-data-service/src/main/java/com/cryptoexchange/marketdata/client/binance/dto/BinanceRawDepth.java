@@ -2,7 +2,6 @@ package com.cryptoexchange.marketdata.client.binance.dto;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
@@ -16,13 +15,9 @@ public record BinanceRawDepth(
         @JsonProperty("bids") List<List<String>> bids,
         @JsonProperty("asks") List<List<String>> asks) {
 
-    public BinanceRawDepth(
-            @JsonProperty("lastUpdateId") long lastUpdateId,
-            @JsonProperty("bids") List<List<String>> bids,
-            @JsonProperty("asks") List<List<String>> asks) {
-        this.lastUpdateId = lastUpdateId;
-        this.bids = bids != null ? Collections.unmodifiableList(new ArrayList<>(bids)) : List.of();
-        this.asks = asks != null ? Collections.unmodifiableList(new ArrayList<>(asks)) : List.of();
+    public BinanceRawDepth {
+        bids = bids != null ? List.copyOf(bids) : List.of();
+        asks = asks != null ? List.copyOf(asks) : List.of();
     }
 
     @Override

@@ -48,7 +48,7 @@ public class BackoffStrategy {
      * @deprecated Use {@link #BackoffStrategy(ReconnectProperties, LongFunction)} instead to bundle
      *     timing parameters.
      */
-    @Deprecated
+    @Deprecated(since = "0.1", forRemoval = true)
     public BackoffStrategy(
             Duration initialBackoff,
             double multiplier,

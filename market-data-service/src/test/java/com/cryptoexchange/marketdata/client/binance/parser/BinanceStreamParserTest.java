@@ -305,4 +305,86 @@ class BinanceStreamParserTest {
         assertThat(parser.isValidFrame("")).isFalse();
         assertThat(parser.isValidFrame("{invalid")).isFalse();
     }
+
+    @Test
+    void shouldInstantiateWithConvenienceConstructor() {
+        BinanceStreamParser convenienceParser =
+                new BinanceStreamParser(new ObjectMapper(), properties);
+        convenienceParser.logConfiguredSymbols();
+        assertThat(convenienceParser.isValidFrame("{\"stream\":\"btcusdt@trade\",\"data\":{}}"))
+                .isTrue();
+    }
+
+    @Test
+    void shouldHandleMissingKlineDetail() {
+        String payload =
+                """
+                {
+                  "stream": "btcusdt@kline_1m",
+                  "data": {
+                    "e": "kline",
+                    "E": 1672515782136,
+                    "s": "BTCUSDT"
+                  }
+                }
+                """;
+        boolean result = parser.parseAndDispatch(payload, listener);
+        assertThat(result).isFalse();
+        verify(listener, never()).onCandle(any());
+    }
+
+    @Test
+    void shouldHandleUnsupportedKlineInterval() {
+        String payload =
+                """
+                {
+                  "stream": "btcusdt@kline_3m",
+                  "data": {
+                    "e": "kline",
+                    "E": 1672515782136,
+                    "s": "BTCUSDT",
+                    "k": {
+                      "t": 1672515780000,
+                      "T": 1672515839999,
+                      "s": "BTCUSDT",
+                      "i": "3m",
+                      "o": "28500.00",
+                      "c": "28510.50",
+                      "h": "28520.00",
+                      "l": "28490.00",
+                      "v": "10.5000",
+                      "x": true
+                    }
+                  }
+                }
+                """;
+        boolean result = parser.parseAndDispatch(payload, listener);
+        assertThat(result).isFalse();
+        verify(listener, never()).onCandle(any());
+    }
+
+    @Test
+    void shouldHandleEmptyDepthBidsAndAsks() {
+        String payload =
+                """
+                {
+                  "stream": "btcusdt@depth20@100ms",
+                  "data": {
+                    "lastUpdateId": 160234850,
+                    "bids": [],
+                    "asks": null
+                  }
+                }
+                """;
+        boolean result = parser.parseAndDispatch(payload, listener);
+        assertThat(result).isTrue();
+        verify(listener).onOrderBook(any());
+    }
+
+    @Test
+    void shouldHandleStreamWithoutAtSymbol() {
+        String payload = "{\"stream\":\"invalidstream\",\"data\":{}}";
+        boolean result = parser.parseAndDispatch(payload, listener);
+        assertThat(result).isFalse();
+    }
 }

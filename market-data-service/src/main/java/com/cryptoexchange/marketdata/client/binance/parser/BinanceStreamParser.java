@@ -20,6 +20,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
+import jakarta.annotation.PostConstruct;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -40,7 +41,13 @@ public class BinanceStreamParser {
     private static final Logger log = LoggerFactory.getLogger(BinanceStreamParser.class);
 
     private final ObjectMapper objectMapper;
+
+    /**
+     * Cached mapping from wire format (lower and upper) to canonical {@link Symbol}. Initialized
+     * once at startup. To add new symbols, restart the service.
+     */
     private final Map<String, Symbol> cachedSymbolMap;
+
     private final Counter parseErrorCounter;
 
     @Autowired
@@ -61,6 +68,13 @@ public class BinanceStreamParser {
 
     public BinanceStreamParser(ObjectMapper objectMapper, BinanceProperties properties) {
         this(objectMapper, properties, null);
+    }
+
+    @PostConstruct
+    void logConfiguredSymbols() {
+        log.info(
+                "Initialized BinanceStreamParser with mapped symbols: {}",
+                cachedSymbolMap.values().stream().distinct().toList());
     }
 
     /**

@@ -115,4 +115,70 @@ class BinanceWebSocketClientTest {
         verify(mockSocket).sendClose(eq(WebSocket.NORMAL_CLOSURE), any());
         verify(backoffStrategy).reset();
     }
+
+    @Test
+    void shouldInstantiateWithPrimaryConstructor() {
+        BinanceWebSocketClient defaultClient =
+                new BinanceWebSocketClient(properties, parser, listener);
+        assertThat(defaultClient.isRunning()).isFalse();
+        assertThat(defaultClient.getPhase()).isEqualTo(Integer.MAX_VALUE);
+        assertThat(defaultClient.getLastMessageTime()).isNotNull();
+        assertThat(defaultClient.getBackoffStrategy()).isNotNull();
+    }
+
+    @Test
+    void shouldNotCheckWatchdogWhenNotRunning() {
+        client.setRunningForTesting(false);
+        client.checkWatchdog();
+        assertThat(client.getActiveSocket()).isNull();
+    }
+
+    @Test
+    void shouldNotScheduleReconnectWhenNotRunning() {
+        client.setRunningForTesting(false);
+        client.scheduleReconnect();
+        verify(backoffStrategy, never()).computeNextBackoff();
+    }
+
+    @Test
+    void shouldNotScheduleRolloverWhenNotRunning() {
+        client.setRunningForTesting(false);
+        client.scheduleRollover(Duration.ofMinutes(1));
+    }
+
+    @Test
+    void shouldNotExecuteRolloverWhenNotRunning() {
+        client.setRunningForTesting(false);
+        client.executeRollover();
+    }
+
+    @Test
+    void shouldNotStopWhenAlreadyStopped() {
+        client.setRunningForTesting(false);
+        client.stop();
+        assertThat(client.isRunning()).isFalse();
+    }
+
+    @Test
+    void shouldHandleDisconnectionForCandidateAndActive() {
+        WebSocket candidateSocket = mock(WebSocket.class);
+        WebSocket activeSocket = mock(WebSocket.class);
+
+        // Disconnection of candidate socket
+        BinanceStreamSession candidateSession = client.createSession(true);
+        candidateSession.onOpen(candidateSocket);
+        assertThat(client.getCandidateSocket()).isSameAs(candidateSocket);
+
+        candidateSession.onError(candidateSocket, new RuntimeException("Candidate net error"));
+        assertThat(client.getCandidateSocket()).isNull();
+
+        // Disconnection of active socket when running
+        client.setRunningForTesting(true);
+        BinanceStreamSession activeSession = client.createSession(false);
+        activeSession.onOpen(activeSocket);
+        assertThat(client.getActiveSocket()).isSameAs(activeSocket);
+
+        activeSession.onClose(activeSocket, 1000, "Clean close");
+        assertThat(client.getActiveSocket()).isNull();
+    }
 }

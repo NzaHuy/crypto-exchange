@@ -45,7 +45,7 @@ marketdata:
       - kline_1m
       - ticker
       - depth20@100ms
-    rollover-interval: 23h50m
+    rollover-interval: 1430m
     watchdog-timeout: 3m
     reconnect:
       initial-backoff: 1s

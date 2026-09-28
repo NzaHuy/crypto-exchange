@@ -39,7 +39,13 @@ public class BinanceStreamSession implements WebSocket.Listener {
     private final Consumer<WebSocket> onCutoverCallback;
     private final DisconnectionHandler disconnectionHandler;
 
+    /**
+     * Buffer assembling fragmented WebSocket text frames. Thread-safe because each
+     * BinanceStreamSession is bound to a single WebSocket connection, and the java.net.http spec
+     * guarantees sequential invocations of onText for a given connection.
+     */
     private final StringBuilder textBuffer = new StringBuilder();
+
     private volatile Instant lastMessageTime = Instant.now();
 
     public BinanceStreamSession(

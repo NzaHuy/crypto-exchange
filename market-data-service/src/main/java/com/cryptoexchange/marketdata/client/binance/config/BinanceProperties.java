@@ -30,7 +30,7 @@ public class BinanceProperties {
     }
 
     public List<String> getSymbols() {
-        return symbols != null ? new ArrayList<>(symbols) : new ArrayList<>();
+        return symbols != null ? List.copyOf(symbols) : List.of();
     }
 
     public void setSymbols(List<String> symbols) {
@@ -38,7 +38,7 @@ public class BinanceProperties {
     }
 
     public List<String> getStreams() {
-        return streams != null ? new ArrayList<>(streams) : new ArrayList<>();
+        return streams != null ? List.copyOf(streams) : List.of();
     }
 
     public void setStreams(List<String> streams) {
@@ -80,6 +80,17 @@ public class BinanceProperties {
         return rawSymbol.trim().replace("_", "").toLowerCase();
     }
 
+    private static String validateAndNormalize(String rawSymbol) {
+        String canonicalStr = rawSymbol.trim().toUpperCase();
+        if (!canonicalStr.contains("_")) {
+            throw new IllegalArgumentException(
+                    "Configured symbol '"
+                            + rawSymbol
+                            + "' is invalid. Symbols must be in canonical 'BASE_QUOTE' format (e.g. 'BTC_USDT').");
+        }
+        return canonicalStr;
+    }
+
     /**
      * Builds a map from Binance wire format (both lowercase and uppercase, e.g. btcusdt, BTCUSDT)
      * to canonical {@link Symbol} (e.g. BTC_USDT).
@@ -90,13 +101,7 @@ public class BinanceProperties {
             if (raw == null || raw.isBlank()) {
                 continue;
             }
-            String canonicalStr = raw.trim().toUpperCase();
-            if (!canonicalStr.contains("_")) {
-                throw new IllegalArgumentException(
-                        "Configured symbol '"
-                                + raw
-                                + "' is invalid. Symbols must be in canonical 'BASE_QUOTE' format (e.g. 'BTC_USDT').");
-            }
+            String canonicalStr = validateAndNormalize(raw);
             Symbol symbol = Symbol.of(canonicalStr);
             String binanceFormat = toWireSymbol(canonicalStr);
             map.put(binanceFormat, symbol);
@@ -122,13 +127,7 @@ public class BinanceProperties {
             if (rawSymbol == null || rawSymbol.isBlank()) {
                 continue;
             }
-            String canonicalStr = rawSymbol.trim().toUpperCase();
-            if (!canonicalStr.contains("_")) {
-                throw new IllegalArgumentException(
-                        "Configured symbol '"
-                                + rawSymbol
-                                + "' is invalid. Symbols must be in canonical 'BASE_QUOTE' format (e.g. 'BTC_USDT').");
-            }
+            String canonicalStr = validateAndNormalize(rawSymbol);
             String wireSymbol = toWireSymbol(canonicalStr);
             for (String stream : getStreams()) {
                 if (stream != null && !stream.isBlank()) {
