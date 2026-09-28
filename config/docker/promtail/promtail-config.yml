@@ -42,3 +42,7 @@ scrape_configs:
       # Extract log stream (stdout/stderr)
       - source_labels: ['__meta_docker_container_log_stream']
         target_label: 'stream'
+
+      # Explicitly attach job label
+      - target_label: 'job'
+        replacement: 'docker'
