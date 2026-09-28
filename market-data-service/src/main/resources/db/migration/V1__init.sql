@@ -62,7 +62,7 @@ WITH NO DATA;
 
 -- Kafka consumer idempotency deduplication table
 CREATE TABLE processed_events (
-    event_id VARCHAR(100) NOT NULL,
+    event_id UUID NOT NULL,
     consumer_group VARCHAR(100) NOT NULL,
     processed_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (event_id, consumer_group)

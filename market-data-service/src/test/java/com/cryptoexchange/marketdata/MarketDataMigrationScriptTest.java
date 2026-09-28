@@ -21,7 +21,8 @@ class MarketDataMigrationScriptTest {
                     .contains("PRIMARY KEY (executed_at, trade_id, symbol)")
                     .contains("create_hypertable")
                     .contains("CREATE MATERIALIZED VIEW candles_1m")
-                    .contains("CREATE TABLE processed_events");
+                    .contains("CREATE TABLE processed_events")
+                    .contains("event_id UUID NOT NULL");
         }
     }
 }

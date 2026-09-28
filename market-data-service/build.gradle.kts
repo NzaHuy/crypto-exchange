@@ -11,4 +11,5 @@ dependencies {
     implementation(libs.findBundle("flyway").get())
     implementation(libs.findLibrary("datasource-micrometer-spring-boot").get())
     runtimeOnly(libs.findLibrary("postgresql").get())
+    testImplementation(libs.findLibrary("okhttp-mockwebserver").get())
 }
