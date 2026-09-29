@@ -1,6 +1,7 @@
 package com.cryptoexchange.auth.controller;
 
 import com.cryptoexchange.auth.dto.RegisterRequest;
+import com.cryptoexchange.auth.dto.RegisterResponse;
 import com.cryptoexchange.auth.dto.UserResponse;
 import com.cryptoexchange.auth.service.AuthService;
 import com.cryptoexchange.common.response.ApiResponse;
@@ -27,12 +28,13 @@ public class AuthController {
      * Registers a new user account with validated credentials.
      *
      * @param request registration input payload
-     * @return 201 Created with sanitized user response wrapped in ApiResponse envelope
+     * @return 201 Created with {data: {user}} wrapped in ApiResponse envelope
      */
     @PostMapping("/register")
-    public ResponseEntity<ApiResponse<UserResponse>> register(
+    public ResponseEntity<ApiResponse<RegisterResponse>> register(
             @Valid @RequestBody RegisterRequest request) {
         UserResponse response = authService.register(request);
-        return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.ok(response));
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok(new RegisterResponse(response)));
     }
 }

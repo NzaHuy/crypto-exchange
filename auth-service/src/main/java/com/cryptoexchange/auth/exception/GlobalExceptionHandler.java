@@ -171,6 +171,10 @@ public class GlobalExceptionHandler {
                 return currentSpan.context().traceId();
             }
         }
+        String traceparent = request.getHeader(HeaderConstants.TRACEPARENT);
+        if (traceparent != null && traceparent.startsWith("00-") && traceparent.length() >= 35) {
+            return traceparent.substring(3, 35);
+        }
         return UUID.randomUUID().toString().replace("-", "");
     }
 }

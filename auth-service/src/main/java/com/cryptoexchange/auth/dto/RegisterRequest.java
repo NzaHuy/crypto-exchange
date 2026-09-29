@@ -1,5 +1,6 @@
 package com.cryptoexchange.auth.dto;
 
+import com.cryptoexchange.auth.validation.Utf8ByteSize;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
@@ -27,6 +28,9 @@ public record RegisterRequest(
                 String username,
         @NotBlank(message = "Password is required")
                 @Size(min = 8, max = 72, message = "Password must be between 8 and 72 characters")
+                @Utf8ByteSize(
+                        max = 72,
+                        message = "Password must not exceed 72 bytes in UTF-8 encoding")
                 @Pattern(
                         regexp = "^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d).*$",
                         message =

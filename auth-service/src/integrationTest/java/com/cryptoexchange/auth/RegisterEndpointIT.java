@@ -12,9 +12,6 @@ import com.cryptoexchange.auth.repository.UserRepository;
 import com.cryptoexchange.common.constant.HeaderConstants;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import java.io.IOException;
-import java.net.InetSocketAddress;
-import java.net.Socket;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -51,36 +48,21 @@ class RegisterEndpointIT {
     @SuppressWarnings("resource")
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) {
-        if (isLocalPostgresReachable()) {
-            registry.add("spring.datasource.url", () -> "jdbc:postgresql://localhost:5432/auth_db");
-            registry.add("spring.datasource.username", () -> "crypto_admin");
-            registry.add("spring.datasource.password", () -> "crypto_secret");
-        } else {
-            container =
-                    new PostgreSQLContainer<>(TIMESCALE_IMAGE)
-                            .withDatabaseName("auth_db")
-                            .withUsername("crypto_admin")
-                            .withPassword("crypto_secret");
-            container.start();
-            registry.add("spring.datasource.url", container::getJdbcUrl);
-            registry.add("spring.datasource.username", container::getUsername);
-            registry.add("spring.datasource.password", container::getPassword);
-        }
+        container =
+                new PostgreSQLContainer<>(TIMESCALE_IMAGE)
+                        .withDatabaseName("auth_db")
+                        .withUsername("crypto_admin")
+                        .withPassword("crypto_secret");
+        container.start();
+        registry.add("spring.datasource.url", container::getJdbcUrl);
+        registry.add("spring.datasource.username", container::getUsername);
+        registry.add("spring.datasource.password", container::getPassword);
     }
 
     @AfterAll
     static void tearDown() {
         if (container != null) {
             container.stop();
-        }
-    }
-
-    private static boolean isLocalPostgresReachable() {
-        try (Socket socket = new Socket()) {
-            socket.connect(new InetSocketAddress("localhost", 5432), 500);
-            return true;
-        } catch (IOException e) {
-            return false;
         }
     }
 
@@ -112,17 +94,17 @@ class RegisterEndpointIT {
                                         .contentType(MediaType.APPLICATION_JSON)
                                         .content(objectMapper.writeValueAsString(request)))
                         .andExpect(status().isCreated())
-                        .andExpect(jsonPath("$.data.email").value("alice@crypto.local"))
-                        .andExpect(jsonPath("$.data.username").value("alice_trader"))
-                        .andExpect(jsonPath("$.data.role").value("ROLE_USER"))
-                        .andExpect(jsonPath("$.data.emailVerified").value(false))
-                        .andExpect(jsonPath("$.data.createdAt").exists())
-                        .andExpect(jsonPath("$.data.password").doesNotExist())
-                        .andExpect(jsonPath("$.data.passwordHash").doesNotExist())
+                        .andExpect(jsonPath("$.data.user.email").value("alice@crypto.local"))
+                        .andExpect(jsonPath("$.data.user.username").value("alice_trader"))
+                        .andExpect(jsonPath("$.data.user.role").value("ROLE_USER"))
+                        .andExpect(jsonPath("$.data.user.emailVerified").value(false))
+                        .andExpect(jsonPath("$.data.user.createdAt").exists())
+                        .andExpect(jsonPath("$.data.user.password").doesNotExist())
+                        .andExpect(jsonPath("$.data.user.passwordHash").doesNotExist())
                         .andReturn();
 
         JsonNode responseNode = objectMapper.readTree(result.getResponse().getContentAsString());
-        String idString = responseNode.path("data").path("id").asText();
+        String idString = responseNode.path("data").path("user").path("id").asText();
         UUID userId = UUID.fromString(idString);
 
         // Verify UUID v7 timestamp prefix (top 48 bits) is close to current time
@@ -157,8 +139,8 @@ class RegisterEndpointIT {
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.data.email").value("bob.trader@crypto.local"))
-                .andExpect(jsonPath("$.data.username").value("bob_trader"));
+                .andExpect(jsonPath("$.data.user.email").value("bob.trader@crypto.local"))
+                .andExpect(jsonPath("$.data.user.username").value("bob_trader"));
 
         Optional<User> user = userRepository.findByEmail("bob.trader@crypto.local");
         assertThat(user).isPresent();
@@ -185,8 +167,8 @@ class RegisterEndpointIT {
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(jsonPayload))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.data.role").value("ROLE_USER"))
-                .andExpect(jsonPath("$.data.emailVerified").value(false));
+                .andExpect(jsonPath("$.data.user.role").value("ROLE_USER"))
+                .andExpect(jsonPath("$.data.user.emailVerified").value(false));
 
         Optional<User> user = userRepository.findByUsername("charlie_01");
         assertThat(user).isPresent();
@@ -426,5 +408,39 @@ class RegisterEndpointIT {
                                 .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.traceId").value("trace-corr-998877"));
+    }
+
+    @Test
+    @DisplayName("TC-15: Registration via Gateway rewritten path /register succeeds")
+    void tc15_registrationViaGatewayRewrittenPath_succeeds() throws Exception {
+        RegisterRequest request =
+                new RegisterRequest("gateway@crypto.local", "gateway_user", "SecurePass123");
+
+        mockMvc.perform(
+                        post("/register")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.user.email").value("gateway@crypto.local"))
+                .andExpect(jsonPath("$.data.user.username").value("gateway_user"));
+    }
+
+    @Test
+    @DisplayName("TC-16: Password under 72 chars but exceeding 72 UTF-8 bytes returns 400")
+    void tc16_passwordExceeding72Utf8Bytes_returns400() throws Exception {
+        String multiBytePassword = "Aa1" + "ộ".repeat(35);
+        RegisterRequest request =
+                new RegisterRequest("utf8@crypto.local", "utf8_user", multiBytePassword);
+
+        mockMvc.perform(
+                        post("/api/v1/auth/register")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+                .andExpect(jsonPath("$.errors[0].field").value("password"))
+                .andExpect(
+                        jsonPath("$.errors[0].message")
+                                .value("Password must not exceed 72 bytes in UTF-8 encoding"));
     }
 }

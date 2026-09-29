@@ -100,4 +100,25 @@ class RegisterRequestValidationTest {
         Set<ConstraintViolation<RegisterRequest>> violations = validator.validate(request);
         assertThat(violations).isEmpty();
     }
+
+    @Test
+    @DisplayName("Password under 72 chars but exceeding 72 UTF-8 bytes produces violation")
+    void passwordUnder72Chars_exceeding72Utf8Bytes_producesViolation() {
+        // "Aa1" (3 chars, 3 bytes) + 35 Vietnamese characters "ộ" (35 chars, 35 * 3 = 105 bytes)
+        // Total chars = 38 <= 72, total UTF-8 bytes = 108 > 72.
+        String multiBytePassword = "Aa1" + "ộ".repeat(35);
+        assertThat(multiBytePassword.length()).isLessThanOrEqualTo(72);
+        assertThat(multiBytePassword.getBytes(java.nio.charset.StandardCharsets.UTF_8).length)
+                .isGreaterThan(72);
+
+        RegisterRequest request =
+                new RegisterRequest("trader@crypto.local", "trader_01", multiBytePassword);
+        Set<ConstraintViolation<RegisterRequest>> violations = validator.validate(request);
+        assertThat(violations)
+                .isNotEmpty()
+                .anyMatch(
+                        v ->
+                                v.getPropertyPath().toString().equals("password")
+                                        && v.getMessage().contains("72 bytes"));
+    }
 }

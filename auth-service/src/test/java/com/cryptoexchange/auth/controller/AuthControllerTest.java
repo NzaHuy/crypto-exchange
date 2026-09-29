@@ -53,13 +53,34 @@ class AuthControllerTest {
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.data.id").value(userId.toString()))
-                .andExpect(jsonPath("$.data.email").value("alice@crypto.local"))
-                .andExpect(jsonPath("$.data.username").value("alice_01"))
-                .andExpect(jsonPath("$.data.role").value("ROLE_USER"))
-                .andExpect(jsonPath("$.data.emailVerified").value(false))
-                .andExpect(jsonPath("$.data.password").doesNotExist())
-                .andExpect(jsonPath("$.data.passwordHash").doesNotExist());
+                .andExpect(jsonPath("$.data.user.id").value(userId.toString()))
+                .andExpect(jsonPath("$.data.user.email").value("alice@crypto.local"))
+                .andExpect(jsonPath("$.data.user.username").value("alice_01"))
+                .andExpect(jsonPath("$.data.user.role").value("ROLE_USER"))
+                .andExpect(jsonPath("$.data.user.emailVerified").value(false))
+                .andExpect(jsonPath("$.data.user.password").doesNotExist())
+                .andExpect(jsonPath("$.data.user.passwordHash").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("POST /register (rewritten by Gateway) returns 201 Created and {data: {user}}")
+    void register_viaGatewayRewrittenPath_returns201() throws Exception {
+        RegisterRequest request =
+                new RegisterRequest("bob@crypto.local", "bob_01", "SecurePass123");
+        UUID userId = UUID.randomUUID();
+        Instant now = Instant.now();
+        UserResponse response =
+                new UserResponse(userId, "bob@crypto.local", "bob_01", "ROLE_USER", false, now);
+
+        when(authService.register(any(RegisterRequest.class))).thenReturn(response);
+
+        mockMvc.perform(
+                        post("/register")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.user.id").value(userId.toString()))
+                .andExpect(jsonPath("$.data.user.email").value("bob@crypto.local"));
     }
 
     @Test
@@ -113,5 +134,21 @@ class AuthControllerTest {
                                 .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.traceId").value("trace-abc-123"));
+    }
+
+    @Test
+    @DisplayName("Extracts traceId from W3C traceparent header in ApiErrorResponse")
+    void register_withTraceparentHeader_extractsTraceIdInError() throws Exception {
+        RegisterRequest request = new RegisterRequest("invalid-email", "alice_01", "SecurePass123");
+
+        mockMvc.perform(
+                        post("/api/v1/auth/register")
+                                .header(
+                                        HeaderConstants.TRACEPARENT,
+                                        "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.traceId").value("4bf92f3577b34da6a3ce929d0e0e4736"));
     }
 }
