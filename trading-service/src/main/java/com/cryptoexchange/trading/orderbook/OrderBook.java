@@ -45,13 +45,19 @@ public class OrderBook {
      * Adds a resting limit order to the appropriate side of the book (tail for FIFO time priority).
      *
      * @param order the limit order to add
-     * @return true if added successfully, false if orderId already exists
-     * @throws IllegalArgumentException if order is null, not LIMIT type, not GTC time-in-force, or
-     *     not in NEW status
+     * @throws IllegalArgumentException if order is null, symbol mismatches, duplicate orderId, not
+     *     LIMIT type, not GTC time-in-force, or not in NEW status
      */
-    public boolean addRestingOrder(Order order) {
+    public void addRestingOrder(Order order) {
         if (order == null) {
             throw new IllegalArgumentException("order must not be null");
+        }
+        if (!this.symbol.equals(order.getSymbol())) {
+            throw new IllegalArgumentException(
+                    "Order symbol "
+                            + order.getSymbol()
+                            + " does not match order book symbol "
+                            + this.symbol);
         }
         if (order.getType() != OrderType.LIMIT) {
             throw new IllegalArgumentException("Only LIMIT orders can rest on the order book");
@@ -65,7 +71,7 @@ public class OrderBook {
                     "Only orders with NEW status can be added to the resting book");
         }
         if (ordersById.containsKey(order.getOrderId())) {
-            return false;
+            throw new IllegalArgumentException("Duplicate orderId: " + order.getOrderId());
         }
 
         Long2ObjectRBTreeMap<PriceBucket> bookSide = bookSide(order.getSide());
@@ -86,7 +92,6 @@ public class OrderBook {
             bookSide.put(price, bucket);
         }
         ordersById.put(order.getOrderId(), order);
-        return true;
     }
 
     /**
@@ -179,9 +184,7 @@ public class OrderBook {
         int count = 0;
         for (Long2ObjectMap.Entry<PriceBucket> entry : side.long2ObjectEntrySet()) {
             PriceBucket bucket = entry.getValue();
-            views.add(
-                    new PriceLevelView(
-                            bucket.getPrice(), bucket.getTotalVolume(), bucket.getOrderCount()));
+            views.add(bucket.toPriceLevelView());
             if (++count >= limit) {
                 break;
             }

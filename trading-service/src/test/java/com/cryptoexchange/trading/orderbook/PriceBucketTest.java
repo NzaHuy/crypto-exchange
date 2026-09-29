@@ -4,7 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.cryptoexchange.common.enums.OrderSide;
-import com.cryptoexchange.common.enums.OrderStatus;
+import com.cryptoexchange.common.model.Symbol;
+import com.cryptoexchange.common.util.FixedPoint;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -13,6 +14,7 @@ import org.junit.jupiter.api.Test;
 
 class PriceBucketTest {
 
+    private static final Symbol SYMBOL = Symbol.of("BTC_USDT");
     private static final long PRICE = 60_000 * FixedPoint.SCALE; // 60,000.00
     private PriceBucket bucket;
 
@@ -26,11 +28,23 @@ class PriceBucketTest {
                 orderId,
                 UUID.randomUUID(),
                 UUID.randomUUID(),
+                SYMBOL,
                 OrderSide.BUY,
                 PRICE,
                 quantity,
-                OrderStatus.NEW,
                 timestamp);
+    }
+
+    @Test
+    @DisplayName("converts bucket to PriceLevelView correctly")
+    void convertsToPriceLevelView() {
+        bucket.append(createOrder(1L, FixedPoint.SCALE, 1000L));
+        bucket.append(createOrder(2L, 2 * FixedPoint.SCALE, 2000L));
+
+        PriceLevelView view = bucket.toPriceLevelView();
+        assertThat(view.price()).isEqualTo(PRICE);
+        assertThat(view.totalVolume()).isEqualTo(3 * FixedPoint.SCALE);
+        assertThat(view.orderCount()).isEqualTo(2);
     }
 
     @Nested
@@ -87,6 +101,7 @@ class PriceBucketTest {
                             10L,
                             UUID.randomUUID(),
                             UUID.randomUUID(),
+                            SYMBOL,
                             OrderSide.BUY,
                             50_000 * FixedPoint.SCALE,
                             FixedPoint.SCALE,

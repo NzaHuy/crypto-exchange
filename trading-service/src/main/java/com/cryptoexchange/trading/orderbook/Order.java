@@ -4,6 +4,7 @@ import com.cryptoexchange.common.enums.OrderSide;
 import com.cryptoexchange.common.enums.OrderStatus;
 import com.cryptoexchange.common.enums.OrderType;
 import com.cryptoexchange.common.enums.TimeInForce;
+import com.cryptoexchange.common.model.Symbol;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -16,6 +17,7 @@ public final class Order {
     private final long orderId;
     private final UUID externalOrderId;
     private final UUID userId;
+    private final Symbol symbol;
     private final OrderSide side;
     private final OrderType type;
     private final TimeInForce timeInForce;
@@ -34,6 +36,7 @@ public final class Order {
             long orderId,
             UUID externalOrderId,
             UUID userId,
+            Symbol symbol,
             OrderSide side,
             long price,
             long quantity,
@@ -42,6 +45,7 @@ public final class Order {
                 orderId,
                 externalOrderId,
                 userId,
+                symbol,
                 side,
                 OrderType.LIMIT,
                 TimeInForce.GTC,
@@ -55,28 +59,7 @@ public final class Order {
             long orderId,
             UUID externalOrderId,
             UUID userId,
-            OrderSide side,
-            long price,
-            long quantity,
-            OrderStatus status,
-            long timestamp) {
-        this(
-                orderId,
-                externalOrderId,
-                userId,
-                side,
-                OrderType.LIMIT,
-                TimeInForce.GTC,
-                price,
-                quantity,
-                status,
-                timestamp);
-    }
-
-    public Order(
-            long orderId,
-            UUID externalOrderId,
-            UUID userId,
+            Symbol symbol,
             OrderSide side,
             OrderType type,
             TimeInForce timeInForce,
@@ -96,6 +79,7 @@ public final class Order {
         this.orderId = orderId;
         this.externalOrderId = externalOrderId;
         this.userId = Objects.requireNonNull(userId, "userId must not be null");
+        this.symbol = Objects.requireNonNull(symbol, "symbol must not be null");
         this.side = Objects.requireNonNull(side, "side must not be null");
         this.type = Objects.requireNonNull(type, "type must not be null");
         this.timeInForce = Objects.requireNonNull(timeInForce, "timeInForce must not be null");
@@ -116,6 +100,10 @@ public final class Order {
 
     public UUID getUserId() {
         return userId;
+    }
+
+    public Symbol getSymbol() {
+        return symbol;
     }
 
     public OrderSide getSide() {

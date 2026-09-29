@@ -108,4 +108,8 @@ final class PriceBucket {
     public Order getTail() {
         return tail;
     }
+
+    public PriceLevelView toPriceLevelView() {
+        return new PriceLevelView(price, totalVolume, orderCount);
+    }
 }

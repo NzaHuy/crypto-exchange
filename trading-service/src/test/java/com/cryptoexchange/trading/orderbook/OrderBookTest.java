@@ -8,6 +8,7 @@ import com.cryptoexchange.common.enums.OrderStatus;
 import com.cryptoexchange.common.enums.OrderType;
 import com.cryptoexchange.common.enums.TimeInForce;
 import com.cryptoexchange.common.model.Symbol;
+import com.cryptoexchange.common.util.FixedPoint;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -24,26 +25,25 @@ class OrderBookTest {
         orderBook = new OrderBook(SYMBOL);
     }
 
-    private Order createBuyOrder(long orderId, long price, long quantity, long timestamp) {
+    private Order createOrder(
+            long orderId, OrderSide side, long price, long quantity, long timestamp) {
         return new Order(
                 orderId,
                 UUID.randomUUID(),
                 UUID.randomUUID(),
-                OrderSide.BUY,
+                SYMBOL,
+                side,
                 price,
                 quantity,
                 timestamp);
     }
 
+    private Order createBuyOrder(long orderId, long price, long quantity, long timestamp) {
+        return createOrder(orderId, OrderSide.BUY, price, quantity, timestamp);
+    }
+
     private Order createSellOrder(long orderId, long price, long quantity, long timestamp) {
-        return new Order(
-                orderId,
-                UUID.randomUUID(),
-                UUID.randomUUID(),
-                OrderSide.SELL,
-                price,
-                quantity,
-                timestamp);
+        return createOrder(orderId, OrderSide.SELL, price, quantity, timestamp);
     }
 
     @Nested
@@ -124,9 +124,30 @@ class OrderBookTest {
             Order o1 = createBuyOrder(1L, 60_000 * FixedPoint.SCALE, FixedPoint.SCALE, 100L);
             Order o2 = createBuyOrder(1L, 61_000 * FixedPoint.SCALE, 2 * FixedPoint.SCALE, 200L);
 
-            assertThat(orderBook.addRestingOrder(o1)).isTrue();
-            assertThat(orderBook.addRestingOrder(o2)).isFalse();
+            orderBook.addRestingOrder(o1);
+            assertThatThrownBy(() -> orderBook.addRestingOrder(o2))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("Duplicate orderId: 1");
             assertThat(orderBook.totalOrdersCount()).isEqualTo(1);
+        }
+
+        @Test
+        @DisplayName("rejects order with mismatched symbol")
+        void rejectsMismatchedSymbol() {
+            Order wrongSymbolOrder =
+                    new Order(
+                            1L,
+                            UUID.randomUUID(),
+                            UUID.randomUUID(),
+                            Symbol.of("ETH_USDT"),
+                            OrderSide.BUY,
+                            3_000 * FixedPoint.SCALE,
+                            FixedPoint.SCALE,
+                            100L);
+
+            assertThatThrownBy(() -> orderBook.addRestingOrder(wrongSymbolOrder))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("does not match order book symbol");
         }
 
         @Test
@@ -137,6 +158,7 @@ class OrderBookTest {
                             10L,
                             UUID.randomUUID(),
                             UUID.randomUUID(),
+                            SYMBOL,
                             OrderSide.BUY,
                             OrderType.MARKET,
                             TimeInForce.IOC,
@@ -154,6 +176,7 @@ class OrderBookTest {
                             11L,
                             UUID.randomUUID(),
                             UUID.randomUUID(),
+                            SYMBOL,
                             OrderSide.BUY,
                             OrderType.LIMIT,
                             TimeInForce.IOC,
