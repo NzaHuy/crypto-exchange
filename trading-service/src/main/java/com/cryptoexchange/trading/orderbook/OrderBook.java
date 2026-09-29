@@ -8,6 +8,7 @@ import com.cryptoexchange.common.model.Symbol;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectRBTreeMap;
+import it.unimi.dsi.fastutil.longs.LongComparator;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -31,7 +32,9 @@ public class OrderBook {
     public OrderBook(Symbol symbol) {
         this.symbol = Objects.requireNonNull(symbol, "symbol must not be null");
         // Bids: highest price first (descending)
-        this.bids = new Long2ObjectRBTreeMap<>((p1, p2) -> Long.compare(p2, p1));
+        this.bids =
+                new Long2ObjectRBTreeMap<>(
+                        (LongComparator) (long p1, long p2) -> Long.compare(p2, p1));
         // Asks: lowest price first (natural ascending)
         this.asks = new Long2ObjectRBTreeMap<>();
         this.ordersById = new Long2ObjectOpenHashMap<>();
