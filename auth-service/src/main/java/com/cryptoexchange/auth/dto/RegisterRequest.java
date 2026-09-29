@@ -39,14 +39,4 @@ public record RegisterRequest(
         email = (email != null) ? email.trim().toLowerCase(Locale.ROOT) : null;
         username = (username != null) ? username.trim() : null;
     }
-
-    /** Returns the normalized email (trimmed and lowercased). */
-    public String normalizedEmail() {
-        return email != null ? email.trim().toLowerCase(Locale.ROOT) : null;
-    }
-
-    /** Returns the normalized username (trimmed). */
-    public String normalizedUsername() {
-        return username != null ? username.trim() : null;
-    }
 }

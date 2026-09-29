@@ -29,8 +29,8 @@ public class AuthServiceImpl implements AuthService {
     @Override
     @Transactional
     public UserResponse register(RegisterRequest request) {
-        String email = request.normalizedEmail();
-        String username = request.normalizedUsername();
+        String email = request.email();
+        String username = request.username();
 
         if (userRepository.existsByEmail(email)) {
             throw new DuplicateResourceException(
