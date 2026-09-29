@@ -35,7 +35,7 @@ class AuthServiceTest {
 
     @BeforeEach
     void setUp() {
-        authService = new AuthServiceImpl(userRepository, passwordEncoder);
+        authService = new AuthService(userRepository, passwordEncoder);
     }
 
     @Test
