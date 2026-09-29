@@ -43,4 +43,16 @@ public record RegisterRequest(
         email = (email != null) ? email.trim().toLowerCase(Locale.ROOT) : null;
         username = (username != null) ? username.trim() : null;
     }
+
+    /**
+     * Sanitized string representation masking sensitive plaintext password to prevent log leaks.
+     */
+    @Override
+    public String toString() {
+        return "RegisterRequest[email="
+                + email
+                + ", username="
+                + username
+                + ", password=[PROTECTED]]";
+    }
 }

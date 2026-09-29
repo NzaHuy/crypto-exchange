@@ -33,6 +33,15 @@ class RegisterRequestValidationTest {
         assertThat(violations).isEmpty();
     }
 
+    @Test
+    @DisplayName("toString() does not leak raw password in string representation")
+    void toString_masksRawPassword() {
+        RegisterRequest request =
+                new RegisterRequest("trader@crypto.local", "trader_01", "SecretPass123");
+        String str = request.toString();
+        assertThat(str).contains("[PROTECTED]").doesNotContain("SecretPass123");
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"invalid-email", "trader@", "@crypto.local", "   "})
     @DisplayName("Invalid email formats produce validation violations")

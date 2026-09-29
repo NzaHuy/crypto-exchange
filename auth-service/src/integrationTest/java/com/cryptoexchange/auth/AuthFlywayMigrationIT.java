@@ -69,13 +69,16 @@ class AuthFlywayMigrationIT {
     @Autowired private JdbcTemplate jdbcTemplate;
 
     @Test
-    @DisplayName("Flyway applies V1 migration successfully on auth_db")
-    void shouldApplyV1MigrationSuccessfully() {
+    @DisplayName("Flyway applies V1 and V2 migrations successfully on auth_db")
+    void shouldApplyMigrationsSuccessfully() {
         MigrationInfo[] applied = flyway.info().applied();
-        assertThat(applied).isNotEmpty();
+        assertThat(applied).hasSizeGreaterThanOrEqualTo(2);
         assertThat(applied[0].getVersion().getVersion()).isEqualTo("1");
         assertThat(applied[0].getDescription()).isEqualTo("init");
         assertThat(applied[0].getState().isApplied()).isTrue();
+        assertThat(applied[1].getVersion().getVersion()).isEqualTo("2");
+        assertThat(applied[1].getDescription()).isEqualTo("case insensitive username");
+        assertThat(applied[1].getState().isApplied()).isTrue();
     }
 
     @Test
@@ -97,5 +100,13 @@ class AuthFlywayMigrationIT {
                                 + " indexname = 'idx_refresh_tokens_active'",
                         Integer.class);
         assertThat(partialIndexCount).isEqualTo(1);
+
+        // Verify functional unique index on lower(username)
+        Integer lowerUsernameIndexCount =
+                jdbcTemplate.queryForObject(
+                        "SELECT count(*) FROM pg_indexes WHERE tablename = 'users' AND"
+                                + " indexname = 'idx_users_username_lower'",
+                        Integer.class);
+        assertThat(lowerUsernameIndexCount).isEqualTo(1);
     }
 }

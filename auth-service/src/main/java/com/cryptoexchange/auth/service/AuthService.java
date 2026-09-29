@@ -1,7 +1,6 @@
 package com.cryptoexchange.auth.service;
 
 import com.cryptoexchange.auth.domain.User;
-import com.cryptoexchange.auth.domain.UserRole;
 import com.cryptoexchange.auth.dto.RegisterRequest;
 import com.cryptoexchange.auth.dto.UserResponse;
 import com.cryptoexchange.auth.repository.UserRepository;
@@ -39,22 +38,14 @@ public class AuthService {
                     ErrorCode.USER_ALREADY_EXISTS, "User with this email already exists");
         }
 
-        if (userRepository.existsByUsername(username)) {
+        if (userRepository.existsByUsernameIgnoreCase(username)) {
             throw new DuplicateResourceException(
                     ErrorCode.USER_ALREADY_EXISTS, "User with this username already exists");
         }
 
         String passwordHash = passwordEncoder.encode(request.password());
 
-        User user =
-                User.builder()
-                        .email(email)
-                        .username(username)
-                        .passwordHash(passwordHash)
-                        .role(UserRole.ROLE_USER)
-                        .emailVerified(false)
-                        .enabled(true)
-                        .build();
+        User user = User.register(email, username, passwordHash);
 
         User savedUser = userRepository.save(user);
         return UserResponse.fromEntity(savedUser);

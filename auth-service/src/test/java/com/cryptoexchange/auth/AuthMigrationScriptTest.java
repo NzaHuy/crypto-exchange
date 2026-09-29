@@ -26,4 +26,18 @@ class AuthMigrationScriptTest {
                     .contains("WHERE revoked = FALSE");
         }
     }
+
+    @Test
+    @DisplayName("V2__case_insensitive_username.sql exists and creates lower username unique index")
+    void shouldContainCaseInsensitiveUsernameIndex() throws Exception {
+        try (InputStream stream =
+                getClass().getResourceAsStream("/db/migration/V2__case_insensitive_username.sql")) {
+            assertThat(stream).isNotNull();
+            String sql = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+
+            assertThat(sql)
+                    .contains(
+                            "CREATE UNIQUE INDEX idx_users_username_lower ON users (LOWER(username));");
+        }
+    }
 }

@@ -48,21 +48,24 @@ class AuthServiceTest {
         Instant now = Instant.now();
 
         when(userRepository.existsByEmail("alice@crypto.local")).thenReturn(false);
-        when(userRepository.existsByUsername("alice_trader")).thenReturn(false);
+        when(userRepository.existsByUsernameIgnoreCase("alice_trader")).thenReturn(false);
         when(passwordEncoder.encode("SecurePass123")).thenReturn(encodedHash);
 
         User savedUser =
-                User.builder()
-                        .id(generatedId)
-                        .email("alice@crypto.local")
-                        .username("alice_trader")
-                        .passwordHash(encodedHash)
-                        .role(UserRole.ROLE_USER)
-                        .emailVerified(false)
-                        .enabled(true)
-                        .createdAt(now)
-                        .updatedAt(now)
-                        .build();
+                new User(
+                        generatedId,
+                        "alice@crypto.local",
+                        "alice_trader",
+                        encodedHash,
+                        UserRole.ROLE_USER,
+                        null,
+                        false,
+                        true,
+                        null,
+                        null,
+                        null,
+                        now,
+                        now);
 
         when(userRepository.save(any(User.class))).thenReturn(savedUser);
 
@@ -95,19 +98,24 @@ class AuthServiceTest {
         String encodedHash = "$2a$12$hash...";
 
         when(userRepository.existsByEmail("bob@crypto.local")).thenReturn(false);
-        when(userRepository.existsByUsername("bob_trader")).thenReturn(false);
+        when(userRepository.existsByUsernameIgnoreCase("bob_trader")).thenReturn(false);
         when(passwordEncoder.encode("SecurePass123")).thenReturn(encodedHash);
 
         User savedUser =
-                User.builder()
-                        .id(UUID.randomUUID())
-                        .email("bob@crypto.local")
-                        .username("bob_trader")
-                        .passwordHash(encodedHash)
-                        .role(UserRole.ROLE_USER)
-                        .createdAt(Instant.now())
-                        .updatedAt(Instant.now())
-                        .build();
+                new User(
+                        UUID.randomUUID(),
+                        "bob@crypto.local",
+                        "bob_trader",
+                        encodedHash,
+                        UserRole.ROLE_USER,
+                        null,
+                        false,
+                        true,
+                        null,
+                        null,
+                        null,
+                        Instant.now(),
+                        Instant.now());
 
         when(userRepository.save(any(User.class))).thenReturn(savedUser);
 
@@ -117,7 +125,7 @@ class AuthServiceTest {
         assertThat(response.username()).isEqualTo("bob_trader");
 
         verify(userRepository).existsByEmail("bob@crypto.local");
-        verify(userRepository).existsByUsername("bob_trader");
+        verify(userRepository).existsByUsernameIgnoreCase("bob_trader");
     }
 
     @Test
@@ -142,7 +150,23 @@ class AuthServiceTest {
                 new RegisterRequest("new@crypto.local", "alice_existing", "SecurePass123");
 
         when(userRepository.existsByEmail("new@crypto.local")).thenReturn(false);
-        when(userRepository.existsByUsername("alice_existing")).thenReturn(true);
+        when(userRepository.existsByUsernameIgnoreCase("alice_existing")).thenReturn(true);
+
+        assertThatThrownBy(() -> authService.register(request))
+                .isInstanceOf(DuplicateResourceException.class)
+                .hasMessageContaining("username")
+                .extracting(e -> ((DuplicateResourceException) e).getErrorCode())
+                .isEqualTo(ErrorCode.USER_ALREADY_EXISTS);
+    }
+
+    @Test
+    @DisplayName("Should throw DuplicateResourceException when username matches case-insensitively")
+    void register_withCaseInsensitiveDuplicateUsername_throwsDuplicateResourceException() {
+        RegisterRequest request =
+                new RegisterRequest("new@crypto.local", "Alice_Trader", "SecurePass123");
+
+        when(userRepository.existsByEmail("new@crypto.local")).thenReturn(false);
+        when(userRepository.existsByUsernameIgnoreCase("Alice_Trader")).thenReturn(true);
 
         assertThatThrownBy(() -> authService.register(request))
                 .isInstanceOf(DuplicateResourceException.class)

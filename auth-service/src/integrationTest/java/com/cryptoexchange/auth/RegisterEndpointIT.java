@@ -245,6 +245,29 @@ class RegisterEndpointIT {
     }
 
     @Test
+    @DisplayName("TC-06b: Case-insensitive duplicate username returns HTTP 409 Conflict")
+    void tc06b_caseInsensitiveDuplicateUsername_returns409Conflict() throws Exception {
+        RegisterRequest initial =
+                new RegisterRequest("dan3@crypto.local", "dan_trader_case", "SecurePass123");
+        mockMvc.perform(
+                        post("/api/v1/auth/register")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(initial)))
+                .andExpect(status().isCreated());
+
+        RegisterRequest duplicate =
+                new RegisterRequest("dan4@crypto.local", "DAN_TRADER_CASE", "SecurePass123");
+        mockMvc.perform(
+                        post("/api/v1/auth/register")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(duplicate)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.status").value(409))
+                .andExpect(jsonPath("$.code").value("USER_ALREADY_EXISTS"))
+                .andExpect(jsonPath("$.message").value("User with this username already exists"));
+    }
+
+    @Test
     @DisplayName("TC-07: Concurrent duplicate registration yields exactly 1x 201 and 1x 409")
     void tc07_concurrentRegistrationSameEmail_allowsExactlyOneSuccess() throws Exception {
         int threads = 2;
@@ -442,5 +465,13 @@ class RegisterEndpointIT {
                 .andExpect(
                         jsonPath("$.errors[0].message")
                                 .value("Password must not exceed 72 bytes in UTF-8 encoding"));
+    }
+
+    @Test
+    @DisplayName("TC-17: RegisterRequest toString() masks password to avoid log leakage")
+    void tc17_registerRequestToString_masksPassword() {
+        RegisterRequest req =
+                new RegisterRequest("leak@crypto.local", "leak_user", "SensitivePass123");
+        assertThat(req.toString()).contains("[PROTECTED]").doesNotContain("SensitivePass123");
     }
 }
