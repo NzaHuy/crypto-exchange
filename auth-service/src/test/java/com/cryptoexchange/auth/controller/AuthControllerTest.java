@@ -37,7 +37,7 @@ class AuthControllerTest {
     @MockBean private AuthService authService;
 
     @Test
-    @DisplayName("POST /api/v1/auth/register returns 201 Created and ApiResponse envelope")
+    @DisplayName("POST /register returns 201 Created and ApiResponse envelope")
     void register_withValidPayload_returns201() throws Exception {
         RegisterRequest request =
                 new RegisterRequest("alice@crypto.local", "alice_01", "SecurePass123");
@@ -49,7 +49,7 @@ class AuthControllerTest {
         when(authService.register(any(RegisterRequest.class))).thenReturn(response);
 
         mockMvc.perform(
-                        post("/api/v1/auth/register")
+                        post("/register")
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isCreated())
@@ -63,34 +63,12 @@ class AuthControllerTest {
     }
 
     @Test
-    @DisplayName("POST /register (rewritten by Gateway) returns 201 Created and {data: {user}}")
-    void register_viaGatewayRewrittenPath_returns201() throws Exception {
-        RegisterRequest request =
-                new RegisterRequest("bob@crypto.local", "bob_01", "SecurePass123");
-        UUID userId = UUID.randomUUID();
-        Instant now = Instant.now();
-        UserResponse response =
-                new UserResponse(userId, "bob@crypto.local", "bob_01", "ROLE_USER", false, now);
-
-        when(authService.register(any(RegisterRequest.class))).thenReturn(response);
-
-        mockMvc.perform(
-                        post("/register")
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content(objectMapper.writeValueAsString(request)))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.data.user.id").value(userId.toString()))
-                .andExpect(jsonPath("$.data.user.email").value("bob@crypto.local"));
-    }
-
-    @Test
-    @DisplayName(
-            "POST /api/v1/auth/register with invalid password masks rejected value in 400 response")
+    @DisplayName("POST /register with invalid password masks rejected value in 400 response")
     void register_withWeakPassword_returns400WithMaskedRejectedValue() throws Exception {
         RegisterRequest request = new RegisterRequest("alice@crypto.local", "alice_01", "weak");
 
         mockMvc.perform(
-                        post("/api/v1/auth/register")
+                        post("/register")
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isBadRequest())
@@ -101,7 +79,7 @@ class AuthControllerTest {
     }
 
     @Test
-    @DisplayName("POST /api/v1/auth/register with duplicate email returns 409 Conflict")
+    @DisplayName("POST /register with duplicate email returns 409 Conflict")
     void register_withDuplicateEmail_returns409() throws Exception {
         RegisterRequest request =
                 new RegisterRequest("alice@crypto.local", "alice_01", "SecurePass123");
@@ -113,7 +91,7 @@ class AuthControllerTest {
                                 "User with this email already exists"));
 
         mockMvc.perform(
-                        post("/api/v1/auth/register")
+                        post("/register")
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isConflict())
@@ -128,7 +106,7 @@ class AuthControllerTest {
         RegisterRequest request = new RegisterRequest("invalid-email", "alice_01", "SecurePass123");
 
         mockMvc.perform(
-                        post("/api/v1/auth/register")
+                        post("/register")
                                 .header(HeaderConstants.X_TRACE_ID, "trace-abc-123")
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(objectMapper.writeValueAsString(request)))
@@ -142,7 +120,7 @@ class AuthControllerTest {
         RegisterRequest request = new RegisterRequest("invalid-email", "alice_01", "SecurePass123");
 
         mockMvc.perform(
-                        post("/api/v1/auth/register")
+                        post("/register")
                                 .header(
                                         HeaderConstants.TRACEPARENT,
                                         "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")

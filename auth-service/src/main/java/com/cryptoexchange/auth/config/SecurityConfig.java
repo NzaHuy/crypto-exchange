@@ -29,7 +29,7 @@ public class SecurityConfig {
                         session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(
                         auth ->
-                                auth.requestMatchers("/api/v1/auth/**", "/register", "/actuator/**")
+                                auth.requestMatchers("/register", "/actuator/**")
                                         .permitAll()
                                         .anyRequest()
                                         .authenticated());

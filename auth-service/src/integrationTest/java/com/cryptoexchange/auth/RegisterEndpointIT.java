@@ -90,7 +90,7 @@ class RegisterEndpointIT {
 
         MvcResult result =
                 mockMvc.perform(
-                                post("/api/v1/auth/register")
+                                post("/register")
                                         .contentType(MediaType.APPLICATION_JSON)
                                         .content(objectMapper.writeValueAsString(request)))
                         .andExpect(status().isCreated())
@@ -135,7 +135,7 @@ class RegisterEndpointIT {
                         "  BOB.TRADER@CRYPTO.LOCAL  ", "  bob_trader  ", "SecurePass123");
 
         mockMvc.perform(
-                        post("/api/v1/auth/register")
+                        post("/register")
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isCreated())
@@ -163,7 +163,7 @@ class RegisterEndpointIT {
                 """;
 
         mockMvc.perform(
-                        post("/api/v1/auth/register")
+                        post("/register")
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(jsonPayload))
                 .andExpect(status().isCreated())
@@ -183,7 +183,7 @@ class RegisterEndpointIT {
         RegisterRequest initial =
                 new RegisterRequest("duplicate@crypto.local", "user_one", "SecurePass123");
         mockMvc.perform(
-                        post("/api/v1/auth/register")
+                        post("/register")
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(objectMapper.writeValueAsString(initial)))
                 .andExpect(status().isCreated());
@@ -191,7 +191,7 @@ class RegisterEndpointIT {
         RegisterRequest duplicate =
                 new RegisterRequest("duplicate@crypto.local", "user_two", "SecurePass123");
         mockMvc.perform(
-                        post("/api/v1/auth/register")
+                        post("/register")
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(objectMapper.writeValueAsString(duplicate)))
                 .andExpect(status().isConflict())
@@ -206,7 +206,7 @@ class RegisterEndpointIT {
         RegisterRequest initial =
                 new RegisterRequest("case@crypto.local", "case_one", "SecurePass123");
         mockMvc.perform(
-                        post("/api/v1/auth/register")
+                        post("/register")
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(objectMapper.writeValueAsString(initial)))
                 .andExpect(status().isCreated());
@@ -214,7 +214,7 @@ class RegisterEndpointIT {
         RegisterRequest duplicate =
                 new RegisterRequest("CASE@CRYPTO.LOCAL", "case_two", "SecurePass123");
         mockMvc.perform(
-                        post("/api/v1/auth/register")
+                        post("/register")
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(objectMapper.writeValueAsString(duplicate)))
                 .andExpect(status().isConflict())
@@ -227,7 +227,7 @@ class RegisterEndpointIT {
         RegisterRequest initial =
                 new RegisterRequest("dan1@crypto.local", "dan_trader", "SecurePass123");
         mockMvc.perform(
-                        post("/api/v1/auth/register")
+                        post("/register")
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(objectMapper.writeValueAsString(initial)))
                 .andExpect(status().isCreated());
@@ -235,7 +235,7 @@ class RegisterEndpointIT {
         RegisterRequest duplicate =
                 new RegisterRequest("dan2@crypto.local", "dan_trader", "SecurePass123");
         mockMvc.perform(
-                        post("/api/v1/auth/register")
+                        post("/register")
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(objectMapper.writeValueAsString(duplicate)))
                 .andExpect(status().isConflict())
@@ -250,7 +250,7 @@ class RegisterEndpointIT {
         RegisterRequest initial =
                 new RegisterRequest("dan3@crypto.local", "dan_trader_case", "SecurePass123");
         mockMvc.perform(
-                        post("/api/v1/auth/register")
+                        post("/register")
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(objectMapper.writeValueAsString(initial)))
                 .andExpect(status().isCreated());
@@ -258,7 +258,7 @@ class RegisterEndpointIT {
         RegisterRequest duplicate =
                 new RegisterRequest("dan4@crypto.local", "DAN_TRADER_CASE", "SecurePass123");
         mockMvc.perform(
-                        post("/api/v1/auth/register")
+                        post("/register")
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(objectMapper.writeValueAsString(duplicate)))
                 .andExpect(status().isConflict())
@@ -290,7 +290,7 @@ class RegisterEndpointIT {
                                                     "SecurePass123");
                                     MvcResult res =
                                             mockMvc.perform(
-                                                            post("/api/v1/auth/register")
+                                                            post("/register")
                                                                     .contentType(
                                                                             MediaType
                                                                                     .APPLICATION_JSON)
@@ -325,7 +325,7 @@ class RegisterEndpointIT {
         RegisterRequest request = new RegisterRequest("eve@crypto.local", "eve_trader", "Pass1");
 
         mockMvc.perform(
-                        post("/api/v1/auth/register")
+                        post("/register")
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isBadRequest())
@@ -343,7 +343,7 @@ class RegisterEndpointIT {
                 new RegisterRequest("frank@crypto.local", "frank_01", weakPassword);
 
         mockMvc.perform(
-                        post("/api/v1/auth/register")
+                        post("/register")
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isBadRequest())
@@ -359,7 +359,7 @@ class RegisterEndpointIT {
                 new RegisterRequest("grace@crypto.local", "grace_01", longPassword);
 
         mockMvc.perform(
-                        post("/api/v1/auth/register")
+                        post("/register")
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isBadRequest())
@@ -374,7 +374,7 @@ class RegisterEndpointIT {
         RegisterRequest request = new RegisterRequest(invalidEmail, "valid_user", "SecurePass123");
 
         mockMvc.perform(
-                        post("/api/v1/auth/register")
+                        post("/register")
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isBadRequest())
@@ -397,7 +397,7 @@ class RegisterEndpointIT {
                 new RegisterRequest("valid@crypto.local", invalidUsername, "SecurePass123");
 
         mockMvc.perform(
-                        post("/api/v1/auth/register")
+                        post("/register")
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isBadRequest())
@@ -408,10 +408,7 @@ class RegisterEndpointIT {
     @Test
     @DisplayName("TC-13: Empty JSON body returns 400 with field errors")
     void tc13_emptyBody_returns400WithFieldErrors() throws Exception {
-        mockMvc.perform(
-                        post("/api/v1/auth/register")
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content("{}"))
+        mockMvc.perform(post("/register").contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.status").value(400))
                 .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
@@ -425,7 +422,7 @@ class RegisterEndpointIT {
                 new RegisterRequest("invalid-email", "valid_user", "SecurePass123");
 
         mockMvc.perform(
-                        post("/api/v1/auth/register")
+                        post("/register")
                                 .header(HeaderConstants.X_TRACE_ID, "trace-corr-998877")
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(objectMapper.writeValueAsString(request)))
@@ -434,29 +431,14 @@ class RegisterEndpointIT {
     }
 
     @Test
-    @DisplayName("TC-15: Registration via Gateway rewritten path /register succeeds")
-    void tc15_registrationViaGatewayRewrittenPath_succeeds() throws Exception {
-        RegisterRequest request =
-                new RegisterRequest("gateway@crypto.local", "gateway_user", "SecurePass123");
-
-        mockMvc.perform(
-                        post("/register")
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content(objectMapper.writeValueAsString(request)))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.data.user.email").value("gateway@crypto.local"))
-                .andExpect(jsonPath("$.data.user.username").value("gateway_user"));
-    }
-
-    @Test
-    @DisplayName("TC-16: Password under 72 chars but exceeding 72 UTF-8 bytes returns 400")
-    void tc16_passwordExceeding72Utf8Bytes_returns400() throws Exception {
+    @DisplayName("TC-15: Password under 72 chars but exceeding 72 UTF-8 bytes returns 400")
+    void tc15_passwordExceeding72Utf8Bytes_returns400() throws Exception {
         String multiBytePassword = "Aa1" + "ộ".repeat(35);
         RegisterRequest request =
                 new RegisterRequest("utf8@crypto.local", "utf8_user", multiBytePassword);
 
         mockMvc.perform(
-                        post("/api/v1/auth/register")
+                        post("/register")
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isBadRequest())
@@ -468,8 +450,8 @@ class RegisterEndpointIT {
     }
 
     @Test
-    @DisplayName("TC-17: RegisterRequest toString() masks password to avoid log leakage")
-    void tc17_registerRequestToString_masksPassword() {
+    @DisplayName("TC-16: RegisterRequest toString() masks password to avoid log leakage")
+    void tc16_registerRequestToString_masksPassword() {
         RegisterRequest req =
                 new RegisterRequest("leak@crypto.local", "leak_user", "SensitivePass123");
         assertThat(req.toString()).contains("[PROTECTED]").doesNotContain("SensitivePass123");
