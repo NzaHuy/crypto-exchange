@@ -103,9 +103,10 @@ public class GlobalExceptionHandler {
                                 ? sqlEx.getMessage().toLowerCase(Locale.ROOT)
                                 : "";
                 String conflictMessage = "User with this email or username already exists";
-                if (message.contains("email")) {
+                if (message.contains("users_email_key")) {
                     conflictMessage = "User with this email already exists";
-                } else if (message.contains("username")) {
+                } else if (message.contains("idx_users_username_lower")
+                        || message.contains("users_username_key")) {
                     conflictMessage = "User with this username already exists";
                 }
                 return buildErrorResponse(

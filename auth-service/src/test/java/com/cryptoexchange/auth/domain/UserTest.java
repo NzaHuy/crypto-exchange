@@ -20,7 +20,7 @@ class UserTest {
         assertThat(user.getRole()).isEqualTo(UserRole.ROLE_USER);
         assertThat(user.isEmailVerified()).isFalse();
         assertThat(user.isEnabled()).isTrue();
-        assertThat(user.getId()).isNull();
+        assertThat(user.getId()).isNotNull();
     }
 
     @Test

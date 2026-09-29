@@ -170,7 +170,7 @@ class RegisterEndpointIT {
                 .andExpect(jsonPath("$.data.user.role").value("ROLE_USER"))
                 .andExpect(jsonPath("$.data.user.emailVerified").value(false));
 
-        Optional<User> user = userRepository.findByUsername("charlie_01");
+        Optional<User> user = userRepository.findByUsernameIgnoreCase("charlie_01");
         assertThat(user).isPresent();
         assertThat(user.get().getRole()).isEqualTo(UserRole.ROLE_USER);
         assertThat(user.get().isEnabled()).isTrue();

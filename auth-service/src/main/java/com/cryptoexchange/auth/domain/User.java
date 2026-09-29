@@ -107,6 +107,7 @@ public class User {
      */
     public static User register(String email, String username, String passwordHash) {
         User user = new User();
+        user.id = UuidCreator.getTimeOrderedEpoch();
         user.email = email;
         user.username = username;
         user.passwordHash = passwordHash;
