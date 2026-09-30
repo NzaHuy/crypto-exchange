@@ -7,6 +7,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.cryptoexchange.auth.config.SecurityConfig;
+import com.cryptoexchange.auth.dto.LoginRequest;
+import com.cryptoexchange.auth.dto.LoginResponse;
 import com.cryptoexchange.auth.dto.RegisterRequest;
 import com.cryptoexchange.auth.dto.UserResponse;
 import com.cryptoexchange.auth.exception.GlobalExceptionHandler;
@@ -128,5 +130,73 @@ class AuthControllerTest {
                                 .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.traceId").value("4bf92f3577b34da6a3ce929d0e0e4736"));
+    }
+
+    @Test
+    @DisplayName("POST /login with valid credentials returns 200 and token pair")
+    void login_withValidCredentials_returns200AndTokenPair() throws Exception {
+        LoginRequest request = new LoginRequest("alice@crypto.local", "SecurePass123");
+        LoginResponse response = new LoginResponse("mock.access.jwt", "mock.refresh.opaque", 900L);
+
+        when(authService.login(any(LoginRequest.class), any(), any())).thenReturn(response);
+
+        mockMvc.perform(
+                        post("/login")
+                                .header("User-Agent", "TestBrowser/1.0")
+                                .header("X-Forwarded-For", "203.0.113.195")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.accessToken").value("mock.access.jwt"))
+                .andExpect(jsonPath("$.data.refreshToken").value("mock.refresh.opaque"))
+                .andExpect(jsonPath("$.data.expiresIn").value(900));
+    }
+
+    @Test
+    @DisplayName("POST /login with blank email returns 400 Bad Request")
+    void login_withBlankEmail_returns400() throws Exception {
+        LoginRequest request = new LoginRequest("", "SecurePass123");
+
+        mockMvc.perform(
+                        post("/login")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"));
+    }
+
+    @Test
+    @DisplayName("POST /login with blank password returns 400 Bad Request")
+    void login_withBlankPassword_returns400() throws Exception {
+        LoginRequest request = new LoginRequest("alice@crypto.local", "");
+
+        mockMvc.perform(
+                        post("/login")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"));
+    }
+
+    @Test
+    @DisplayName("POST /login with invalid credentials returns 401 Unauthorized")
+    void login_withInvalidCredentials_returns401() throws Exception {
+        LoginRequest request = new LoginRequest("alice@crypto.local", "WrongPassword");
+
+        when(authService.login(any(LoginRequest.class), any(), any()))
+                .thenThrow(
+                        new com.cryptoexchange.common.exception.UnauthorizedException(
+                                ErrorCode.INVALID_CREDENTIALS, "Invalid email or password"));
+
+        mockMvc.perform(
+                        post("/login")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.status").value(401))
+                .andExpect(jsonPath("$.code").value("INVALID_CREDENTIALS"))
+                .andExpect(jsonPath("$.message").value("Invalid email or password"));
     }
 }
