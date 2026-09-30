@@ -13,10 +13,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.cryptoexchange.common.constant.HeaderConstants;
 import com.cryptoexchange.common.response.ApiErrorResponse;
 import com.github.tomakehurst.wiremock.WireMockServer;
-import java.net.URI;
-import java.time.Duration;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -31,17 +28,11 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.reactive.server.WebTestClient;
-import org.springframework.web.reactive.socket.WebSocketMessage;
-import org.springframework.web.reactive.socket.client.ReactorNettyWebSocketClient;
-import reactor.core.publisher.Mono;
-import reactor.netty.DisposableServer;
-import reactor.netty.http.server.HttpServer;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class GatewayRouteIT {
 
     private static WireMockServer wireMockServer;
-    private static DisposableServer mockWsServer;
 
     @LocalServerPort private int port;
 
@@ -53,26 +44,12 @@ class GatewayRouteIT {
     static void startServers() {
         wireMockServer = new WireMockServer(wireMockConfig().dynamicPort());
         wireMockServer.start();
-
-        mockWsServer =
-                HttpServer.create()
-                        .port(0)
-                        .handle(
-                                (req, res) ->
-                                        res.sendWebsocket(
-                                                (in, out) ->
-                                                        out.sendString(
-                                                                Mono.just("mock-ws-message"))))
-                        .bindNow();
     }
 
     @AfterAll
     static void stopServers() {
         if (wireMockServer != null) {
             wireMockServer.stop();
-        }
-        if (mockWsServer != null) {
-            mockWsServer.disposeNow();
         }
     }
 
@@ -82,8 +59,6 @@ class GatewayRouteIT {
         registry.add("gateway.routes.trading-service-url", () -> wireMockServer.baseUrl());
         registry.add("gateway.routes.wallet-service-url", () -> wireMockServer.baseUrl());
         registry.add("gateway.routes.market-data-service-url", () -> wireMockServer.baseUrl());
-        registry.add(
-                "gateway.routes.market-data-ws-url", () -> "ws://localhost:" + mockWsServer.port());
     }
 
     @BeforeEach
@@ -287,47 +262,18 @@ class GatewayRouteIT {
     }
 
     @Test
-    @DisplayName("Should configure standardized routes including market-data and WebSocket")
+    @DisplayName("Should configure standardized routes for downstream microservices")
     void routes_shouldBeProperlyConfiguredInRouteLocator() {
         List<Route> routes = routeLocator.getRoutes().collectList().block();
         assertThat(routes).isNotNull();
 
         List<String> routeIds = routes.stream().map(Route::getId).toList();
         assertThat(routeIds)
-                .contains(
+                .containsExactlyInAnyOrder(
                         "auth-service-route",
                         "trading-service-route",
                         "wallet-service-route",
-                        "market-data-service-route",
-                        "market-data-ws-route");
-
-        Route wsRoute =
-                routes.stream()
-                        .filter(r -> "market-data-ws-route".equals(r.getId()))
-                        .findFirst()
-                        .orElseThrow();
-        assertThat(wsRoute.getUri().toString()).isEqualTo("ws://localhost:" + mockWsServer.port());
-        assertThat(wsRoute.getPredicate().toString()).contains("/ws");
-    }
-
-    @Test
-    @DisplayName("Should forward WebSocket requests on /ws through gateway to downstream service")
-    void webSocketRoute_shouldForwardWebSocketTraffic() {
-        ReactorNettyWebSocketClient client = new ReactorNettyWebSocketClient();
-        URI uri = URI.create("ws://localhost:" + port + "/ws");
-        AtomicReference<String> receivedPayload = new AtomicReference<>();
-
-        client.execute(
-                        uri,
-                        session ->
-                                session.receive()
-                                        .map(WebSocketMessage::getPayloadAsText)
-                                        .take(1)
-                                        .doOnNext(receivedPayload::set)
-                                        .then())
-                .block(Duration.ofSeconds(5));
-
-        assertThat(receivedPayload.get()).isEqualTo("mock-ws-message");
+                        "market-data-service-route");
     }
 
     @Test
