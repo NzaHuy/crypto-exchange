@@ -2,6 +2,7 @@ package com.cryptoexchange.gateway.websocket.registry;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.cryptoexchange.gateway.websocket.config.GatewayWebSocketProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
 import java.util.List;
@@ -19,7 +20,8 @@ class WebSocketSubscriptionRegistryTest {
     @BeforeEach
     void setUp() {
         objectMapper = new ObjectMapper();
-        registry = new DefaultWebSocketSubscriptionRegistry(objectMapper);
+        GatewayWebSocketProperties properties = new GatewayWebSocketProperties(50, 512);
+        registry = new DefaultWebSocketSubscriptionRegistry(objectMapper, properties);
     }
 
     @Test
@@ -101,6 +103,70 @@ class WebSocketSubscriptionRegistryTest {
     }
 
     @Test
+    @DisplayName("Should reject invalid stream format")
+    void shouldRejectInvalidStreamFormat() {
+        Sinks.Many<String> sink = Sinks.many().multicast().onBackpressureBuffer(512, false);
+        registry.registerSession("session-1", sink);
+
+        boolean result1 = registry.subscribe("session-1", List.of("invalid_stream"));
+        boolean result2 = registry.subscribe("session-1", List.of("btcusdt@unsupported"));
+        boolean result3 = registry.subscribe("session-1", List.of(""));
+
+        assertThat(result1).isFalse();
+        assertThat(result2).isFalse();
+        assertThat(result3).isFalse();
+        assertThat(registry.getSubscriptions("session-1")).isEmpty();
+    }
+
+    @Test
+    @DisplayName("Should reject private stream subscription when session is not authenticated")
+    void shouldRejectPrivateStreamWhenUnauthenticated() {
+        Sinks.Many<String> sink = Sinks.many().multicast().onBackpressureBuffer(512, false);
+        registry.registerSession("session-1", sink);
+
+        boolean result = registry.subscribe("session-1", List.of("account@order"));
+        assertThat(result).isFalse();
+        assertThat(registry.getSubscriptions("session-1")).isEmpty();
+    }
+
+    @Test
+    @DisplayName("Should allow private stream when authenticated and broadcast only to that user")
+    void shouldAllowPrivateStreamWhenAuthenticatedAndBroadcastOnlyToUser() {
+        Sinks.Many<String> sink1 = Sinks.many().multicast().onBackpressureBuffer(512, false);
+        Sinks.Many<String> sink2 = Sinks.many().multicast().onBackpressureBuffer(512, false);
+
+        List<String> receivedUser1 = new ArrayList<>();
+        List<String> receivedUser2 = new ArrayList<>();
+        sink1.asFlux().subscribe(receivedUser1::add);
+        sink2.asFlux().subscribe(receivedUser2::add);
+
+        registry.registerSession("session-1", sink1);
+        registry.registerSession("session-2", sink2);
+
+        registry.authenticateSession("session-1", "user-100");
+        registry.authenticateSession("session-2", "user-200");
+
+        assertThat(registry.isSessionAuthenticated("session-1")).isTrue();
+        assertThat(registry.getSessionUserId("session-1")).contains("user-100");
+
+        boolean subUser1 = registry.subscribe("session-1", List.of("account@order"));
+        boolean subUser2 = registry.subscribe("session-2", List.of("account@order"));
+        assertThat(subUser1).isTrue();
+        assertThat(subUser2).isTrue();
+
+        registry.broadcastUser(
+                "user-100", "account@order", Map.of("orderId", "ord-1", "status", "FILLED"));
+
+        assertThat(receivedUser1).hasSize(1);
+        assertThat(receivedUser1.getFirst())
+                .contains("\"stream\":\"account@order\"")
+                .contains("\"orderId\":\"ord-1\"")
+                .contains("\"status\":\"FILLED\"");
+
+        assertThat(receivedUser2).isEmpty();
+    }
+
+    @Test
     @DisplayName("Should broadcast stream data only to subscribed sessions in wrapper format")
     void shouldBroadcastOnlyToSubscribedSessions() {
         Sinks.Many<String> sink1 = Sinks.many().multicast().onBackpressureBuffer(512, false);
@@ -132,21 +198,6 @@ class WebSocketSubscriptionRegistryTest {
     }
 
     @Test
-    @DisplayName("Should send direct message to session")
-    void shouldSendDirectMessageToSession() {
-        Sinks.Many<String> sink = Sinks.many().multicast().onBackpressureBuffer(512, false);
-        List<String> received = new ArrayList<>();
-        sink.asFlux().subscribe(received::add);
-
-        registry.registerSession("session-1", sink);
-        registry.sendToSession("session-1", "direct-msg");
-        assertThat(received).containsExactly("direct-msg");
-
-        // Send to non-existent session does not throw
-        registry.sendToSession("unknown", "direct-msg");
-    }
-
-    @Test
     @DisplayName("Should disconnect slow consumer when buffer overflows")
     void shouldDisconnectSlowConsumerOnOverflow() {
         Sinks.Many<String> slowSink = Sinks.many().multicast().onBackpressureBuffer(1, false);
@@ -173,16 +224,18 @@ class WebSocketSubscriptionRegistryTest {
     }
 
     @Test
-    @DisplayName("Should clean up stream mappings on session unregister")
+    @DisplayName("Should clean up stream mappings and user authentication on session unregister")
     void shouldCleanUpStreamMappingsOnUnregister() {
         Sinks.Many<String> sink = Sinks.many().multicast().onBackpressureBuffer(512, false);
         registry.registerSession("session-1", sink);
-        registry.subscribe("session-1", List.of("btcusdt@trade"));
+        registry.authenticateSession("session-1", "user-100");
+        registry.subscribe("session-1", List.of("btcusdt@trade", "account@order"));
 
         registry.unregisterSession("session-1");
 
         // Broadcast to stream should not fail and should do nothing
         registry.broadcast("btcusdt@trade", Map.of("price", "65000"));
         assertThat(registry.getSubscriptions("session-1")).isEmpty();
+        assertThat(registry.isSessionAuthenticated("session-1")).isFalse();
     }
 }

@@ -6,7 +6,8 @@ import reactor.core.publisher.Sinks;
 /** Registry managing active WebSocket client sessions and their stream subscriptions. */
 public interface WebSocketSubscriptionRegistry {
 
-    int MAX_SUBSCRIPTIONS_PER_CONNECTION = 50;
+    int DEFAULT_MAX_SUBSCRIPTIONS = 50;
+    int MAX_SUBSCRIPTIONS_PER_CONNECTION = DEFAULT_MAX_SUBSCRIPTIONS;
 
     void registerSession(String sessionId, Sinks.Many<String> sink);
 
@@ -18,9 +19,15 @@ public interface WebSocketSubscriptionRegistry {
 
     List<String> getSubscriptions(String sessionId);
 
-    void broadcast(String stream, Object data);
+    <T> void broadcast(String stream, T data);
 
-    void sendToSession(String sessionId, String textMessage);
+    <T> void broadcastUser(String userId, String stream, T data);
+
+    void authenticateSession(String sessionId, String userId);
+
+    boolean isSessionAuthenticated(String sessionId);
+
+    java.util.Optional<String> getSessionUserId(String sessionId);
 
     int getActiveSessionCount();
 
