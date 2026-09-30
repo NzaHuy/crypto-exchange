@@ -12,6 +12,7 @@ dependencies {
     implementation(libs.findLibrary("spring-boot-starter-data-jpa").get())
     implementation(libs.findLibrary("uuid-creator").get())
     implementation(libs.findBundle("flyway").get())
+    implementation(libs.findBundle("jjwt").get())
     implementation(libs.findLibrary("datasource-micrometer-spring-boot").get())
     runtimeOnly(libs.findLibrary("postgresql").get())
     testImplementation(libs.findLibrary("spring-security-test").get())
