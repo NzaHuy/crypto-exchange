@@ -3,7 +3,6 @@ java = "21"
 springBoot = "3.3.4"
 springCloud = "2023.0.3"
 springDependencyManagement = "1.1.6"
-lombok = "1.18.34"
 jjwt = "0.12.6"
 fastutil = "8.5.15"
 postgresql = "42.7.4"
@@ -43,7 +42,6 @@ spring-dependency-management-plugin = { module = "io.spring.gradle:dependency-ma
 spring-cloud-starter-gateway = { module = "org.springframework.cloud:spring-cloud-starter-gateway" }
 spring-cloud-dependencies = { module = "org.springframework.cloud:spring-cloud-dependencies", version.ref = "springCloud" }
 spring-kafka = { module = "org.springframework.kafka:spring-kafka" }
-lombok = { module = "org.projectlombok:lombok", version.ref = "lombok" }
 jjwt-api = { module = "io.jsonwebtoken:jjwt-api", version.ref = "jjwt" }
 jjwt-impl = { module = "io.jsonwebtoken:jjwt-impl", version.ref = "jjwt" }
 jjwt-jackson = { module = "io.jsonwebtoken:jjwt-jackson", version.ref = "jjwt" }

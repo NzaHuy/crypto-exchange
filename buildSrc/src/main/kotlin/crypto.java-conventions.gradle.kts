@@ -137,9 +137,5 @@ tasks.withType<com.github.spotbugs.snom.SpotBugsTask>().configureEach {
 }
 
 dependencies {
-    "compileOnly"(libs.findLibrary("lombok").get())
-    "annotationProcessor"(libs.findLibrary("lombok").get())
-    "testCompileOnly"(libs.findLibrary("lombok").get())
-    "testAnnotationProcessor"(libs.findLibrary("lombok").get())
     "testImplementation"(libs.findBundle("testing").get())
 }

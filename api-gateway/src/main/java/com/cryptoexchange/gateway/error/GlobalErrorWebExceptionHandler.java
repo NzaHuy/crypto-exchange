@@ -3,8 +3,8 @@ package com.cryptoexchange.gateway.error;
 import com.cryptoexchange.common.enums.ErrorCode;
 import java.net.ConnectException;
 import java.util.concurrent.TimeoutException;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.web.reactive.error.ErrorWebExceptionHandler;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
@@ -19,13 +19,17 @@ import reactor.core.publisher.Mono;
  * Registered with Order(-2) to take precedence over Spring Boot's DefaultErrorWebExceptionHandler
  * (-1).
  */
-@Slf4j
 @Component
 @Order(-2)
-@RequiredArgsConstructor
 public class GlobalErrorWebExceptionHandler implements ErrorWebExceptionHandler {
 
+    private static final Logger log = LoggerFactory.getLogger(GlobalErrorWebExceptionHandler.class);
+
     private final ErrorResponseRenderer errorResponseRenderer;
+
+    public GlobalErrorWebExceptionHandler(ErrorResponseRenderer errorResponseRenderer) {
+        this.errorResponseRenderer = errorResponseRenderer;
+    }
 
     private record ErrorMapping(
             HttpStatusCode status, ErrorCode errorCode, String defaultMessage) {}
