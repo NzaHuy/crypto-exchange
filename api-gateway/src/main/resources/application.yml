@@ -6,6 +6,28 @@ spring:
       httpclient:
         connect-timeout: 3000
         response-timeout: 5s
+      globalcors:
+        cors-configurations:
+          '[/**]':
+            allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}
+            allowed-methods:
+              - GET
+              - POST
+              - PUT
+              - PATCH
+              - DELETE
+              - OPTIONS
+            allowed-headers:
+              - Authorization
+              - Content-Type
+              - X-Trace-Id
+            exposed-headers:
+              - X-RateLimit-Limit
+              - X-RateLimit-Remaining
+              - X-RateLimit-Reset
+              - X-Trace-Id
+            allow-credentials: true
+            max-age: 3600
 
 server:
   port: 8080
