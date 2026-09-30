@@ -16,20 +16,17 @@ public class GatewayRouteConfiguration {
             RouteLocatorBuilder builder, GatewayRoutesProperties properties) {
         RouteLocatorBuilder.Builder routes = builder.routes();
 
-        registerServiceRoute(routes, "auth-service-route", "auth", properties.getAuthServiceUrl());
+        registerServiceRoute(routes, "auth-service-route", "auth", properties.authServiceUrl());
         registerServiceRoute(
-                routes, "trading-service-route", "trading", properties.getTradingServiceUrl());
+                routes, "trading-service-route", "trading", properties.tradingServiceUrl());
         registerServiceRoute(
-                routes, "wallet-service-route", "wallet", properties.getWalletServiceUrl());
+                routes, "wallet-service-route", "wallet", properties.walletServiceUrl());
         registerServiceRoute(
-                routes,
-                "market-data-service-route",
-                "market",
-                properties.getMarketDataServiceUrl());
+                routes, "market-data-service-route", "market", properties.marketDataServiceUrl());
 
         routes.route(
                 "market-data-ws-route",
-                r -> r.path("/ws", "/ws/**").uri(properties.getMarketDataWsUrl()));
+                r -> r.path("/ws", "/ws/**").uri(properties.marketDataWsUrl()));
 
         return routes.build();
     }

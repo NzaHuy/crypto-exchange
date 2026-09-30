@@ -6,7 +6,8 @@ import com.cryptoexchange.common.response.ApiErrorResponse;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
-import lombok.extern.slf4j.Slf4j;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
@@ -19,20 +20,21 @@ import reactor.core.publisher.Mono;
  * Deep module responsible for rendering standardized RFC 7807 ApiErrorResponse payloads to reactive
  * ServerHttpResponse.
  */
-@Slf4j
 @Component
 public class ErrorResponseRenderer {
+
+    private static final Logger log = LoggerFactory.getLogger(ErrorResponseRenderer.class);
+
+    private static final byte[] FALLBACK_ERROR_BYTES =
+            ("{\"status\":500,\"code\":\"INTERNAL_SERVER_ERROR\",\"message\":\"An unexpected error"
+                            + " occurred\",\"timestamp\":0,\"path\":\"\",\"traceId\":\"\",\"errors\":[]}")
+                    .getBytes(StandardCharsets.UTF_8);
 
     private final ObjectMapper objectMapper;
 
     public ErrorResponseRenderer(ObjectMapper objectMapper) {
         this.objectMapper = objectMapper.copy();
     }
-
-    private static final byte[] FALLBACK_ERROR_BYTES =
-            ("{\"status\":500,\"code\":\"INTERNAL_SERVER_ERROR\",\"message\":\"An unexpected error"
-                            + " occurred\",\"timestamp\":0,\"path\":\"\",\"traceId\":\"\",\"errors\":[]}")
-                    .getBytes(StandardCharsets.UTF_8);
 
     /**
      * Renders an RFC 7807 ApiErrorResponse with the given status, error code, and message.

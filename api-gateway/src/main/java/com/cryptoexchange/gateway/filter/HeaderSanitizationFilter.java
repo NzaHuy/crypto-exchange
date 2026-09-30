@@ -1,7 +1,8 @@
 package com.cryptoexchange.gateway.filter;
 
 import com.cryptoexchange.common.constant.HeaderConstants;
-import lombok.extern.slf4j.Slf4j;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.core.Ordered;
 import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.stereotype.Component;
@@ -15,9 +16,10 @@ import reactor.core.publisher.Mono;
  * X-User-Role) from incoming external requests to prevent identity spoofing across downstream
  * services.
  */
-@Slf4j
 @Component
 public class HeaderSanitizationFilter implements WebFilter, Ordered {
+
+    private static final Logger log = LoggerFactory.getLogger(HeaderSanitizationFilter.class);
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
