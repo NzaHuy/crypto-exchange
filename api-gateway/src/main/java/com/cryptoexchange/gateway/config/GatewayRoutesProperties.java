@@ -13,20 +13,15 @@ public record GatewayRoutesProperties(
         @DefaultValue("ws://market-data-service:8084") String marketDataWsUrl) {
 
     public GatewayRoutesProperties {
-        if (authServiceUrl == null || authServiceUrl.isBlank()) {
-            authServiceUrl = "http://auth-service:8081";
-        }
-        if (tradingServiceUrl == null || tradingServiceUrl.isBlank()) {
-            tradingServiceUrl = "http://trading-service:8082";
-        }
-        if (walletServiceUrl == null || walletServiceUrl.isBlank()) {
-            walletServiceUrl = "http://wallet-service:8083";
-        }
-        if (marketDataServiceUrl == null || marketDataServiceUrl.isBlank()) {
-            marketDataServiceUrl = "http://market-data-service:8084";
-        }
-        if (marketDataWsUrl == null || marketDataWsUrl.isBlank()) {
-            marketDataWsUrl = "ws://market-data-service:8084";
-        }
+        authServiceUrl = defaultIfBlank(authServiceUrl, "http://auth-service:8081");
+        tradingServiceUrl = defaultIfBlank(tradingServiceUrl, "http://trading-service:8082");
+        walletServiceUrl = defaultIfBlank(walletServiceUrl, "http://wallet-service:8083");
+        marketDataServiceUrl =
+                defaultIfBlank(marketDataServiceUrl, "http://market-data-service:8084");
+        marketDataWsUrl = defaultIfBlank(marketDataWsUrl, "ws://market-data-service:8084");
+    }
+
+    private static String defaultIfBlank(String value, String defaultValue) {
+        return (value == null || value.isBlank()) ? defaultValue : value;
     }
 }

@@ -11,9 +11,14 @@ import org.springframework.context.annotation.Configuration;
 @EnableConfigurationProperties(GatewayRoutesProperties.class)
 public class GatewayRouteConfiguration {
 
+    private final GatewayRoutesProperties properties;
+
+    public GatewayRouteConfiguration(GatewayRoutesProperties properties) {
+        this.properties = properties;
+    }
+
     @Bean
-    public RouteLocator customRouteLocator(
-            RouteLocatorBuilder builder, GatewayRoutesProperties properties) {
+    public RouteLocator customRouteLocator(RouteLocatorBuilder builder) {
         RouteLocatorBuilder.Builder routes = builder.routes();
 
         registerServiceRoute(routes, "auth-service-route", "auth", properties.authServiceUrl());
