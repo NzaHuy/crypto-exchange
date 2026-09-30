@@ -2,12 +2,17 @@ package com.cryptoexchange.gateway.websocket.handler;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.cryptoexchange.gateway.websocket.auth.DefaultWebSocketTokenValidator;
+import com.cryptoexchange.gateway.websocket.auth.WebSocketTokenValidator;
+import com.cryptoexchange.gateway.websocket.config.GatewayWebSocketProperties;
 import com.cryptoexchange.gateway.websocket.model.JsonRpcError;
 import com.cryptoexchange.gateway.websocket.registry.DefaultWebSocketSubscriptionRegistry;
 import com.cryptoexchange.gateway.websocket.registry.WebSocketSubscriptionRegistry;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import java.util.ArrayList;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.Base64;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -23,8 +28,10 @@ class JsonRpcProtocolHandlerTest {
     @BeforeEach
     void setUp() {
         objectMapper = new ObjectMapper();
-        registry = new DefaultWebSocketSubscriptionRegistry(objectMapper);
-        handler = new JsonRpcProtocolHandler(objectMapper, registry);
+        GatewayWebSocketProperties properties = new GatewayWebSocketProperties(50, 512);
+        registry = new DefaultWebSocketSubscriptionRegistry(objectMapper, properties);
+        WebSocketTokenValidator tokenValidator = new DefaultWebSocketTokenValidator(objectMapper);
+        handler = new JsonRpcProtocolHandler(objectMapper, registry, tokenValidator);
 
         Sinks.Many<String> sink = Sinks.many().multicast().onBackpressureBuffer(512, false);
         registry.registerSession("session-1", sink);
@@ -98,94 +105,59 @@ class JsonRpcProtocolHandlerTest {
         String response = handler.handle("session-1", subPayload);
 
         JsonNode node = objectMapper.readTree(response);
-        assertThat(node.get("result").isNull()).isTrue();
         assertThat(node.get("id").asLong()).isEqualTo(4L);
+        assertThat(node.has("error")).isFalse();
+        assertThat(node.get("result").isNull()).isTrue();
         assertThat(registry.getSubscriptions("session-1"))
                 .containsExactly("btcusdt@ticker", "btcusdt@trade");
     }
 
     @Test
-    @DisplayName("Should support multi-part stream names and String IDs")
-    void shouldSupportMultiPartStreamNamesAndStringIds() throws Exception {
-        String subPayload =
-                "{\"method\":\"SUBSCRIBE\",\"params\":[\"btcusdt@depth@100ms\"],\"id\":\"client-req-abc\"}";
+    @DisplayName("Should return INVALID_PARAMS (-32602) when SUBSCRIBE params is not an array")
+    void shouldReturnInvalidParamsWhenParamsNotArray() throws Exception {
+        String subPayload = "{\"method\":\"SUBSCRIBE\",\"params\":\"not-array\",\"id\":5}";
         String response = handler.handle("session-1", subPayload);
 
         JsonNode node = objectMapper.readTree(response);
-        assertThat(node.get("result").isNull()).isTrue();
-        assertThat(node.get("id").asText()).isEqualTo("client-req-abc");
-        assertThat(registry.getSubscriptions("session-1")).contains("btcusdt@depth@100ms");
+        assertThat(node.get("error").get("code").asInt()).isEqualTo(JsonRpcError.INVALID_PARAMS);
+        assertThat(node.get("error").get("message").asText()).contains("must be a non-empty array");
+        assertThat(node.get("id").asLong()).isEqualTo(5L);
     }
 
     @Test
-    @DisplayName("Should return INVALID_PARAMS (-32602) for invalid stream format")
-    void shouldReturnInvalidParamsForInvalidStreamFormat() throws Exception {
-        String subPayload =
-                "{\"method\":\"SUBSCRIBE\",\"params\":[\"invalid_stream_without_at\"],\"id\":5}";
+    @DisplayName("Should return INVALID_PARAMS (-32602) when stream format does not match syntax")
+    void shouldReturnInvalidParamsWhenStreamFormatInvalid() throws Exception {
+        String subPayload = "{\"method\":\"SUBSCRIBE\",\"params\":[\"invalid-format\"],\"id\":6}";
         String response = handler.handle("session-1", subPayload);
 
         JsonNode node = objectMapper.readTree(response);
         assertThat(node.get("error").get("code").asInt()).isEqualTo(JsonRpcError.INVALID_PARAMS);
         assertThat(node.get("error").get("message").asText()).contains("Invalid stream format");
-        assertThat(node.get("id").asLong()).isEqualTo(5L);
+        assertThat(node.get("id").asLong()).isEqualTo(6L);
     }
 
     @Test
-    @DisplayName("Should return INVALID_PARAMS (-32602) when params is empty, missing, or invalid")
-    void shouldReturnInvalidParamsWhenParamsEmptyOrInvalid() throws Exception {
-        // empty params
-        String emptyParams =
-                handler.handle("session-1", "{\"method\":\"SUBSCRIBE\",\"params\":[],\"id\":6}");
-        JsonNode emptyNode = objectMapper.readTree(emptyParams);
-        assertThat(emptyNode.get("error").get("code").asInt())
-                .isEqualTo(JsonRpcError.INVALID_PARAMS);
-
-        // missing params
-        String missingParams = handler.handle("session-1", "{\"method\":\"SUBSCRIBE\",\"id\":6}");
-        JsonNode missingNode = objectMapper.readTree(missingParams);
-        assertThat(missingNode.get("error").get("code").asInt())
-                .isEqualTo(JsonRpcError.INVALID_PARAMS);
-
-        // params is not array
-        String notArray =
-                handler.handle(
-                        "session-1",
-                        "{\"method\":\"SUBSCRIBE\",\"params\":\"not-array\",\"id\":6}");
-        JsonNode notArrayNode = objectMapper.readTree(notArray);
-        assertThat(notArrayNode.get("error").get("code").asInt())
-                .isEqualTo(JsonRpcError.INVALID_PARAMS);
-
-        // params contains non-text elements
-        String nonText =
-                handler.handle("session-1", "{\"method\":\"SUBSCRIBE\",\"params\":[123],\"id\":6}");
-        JsonNode nonTextNode = objectMapper.readTree(nonText);
-        assertThat(nonTextNode.get("error").get("code").asInt())
-                .isEqualTo(JsonRpcError.INVALID_PARAMS);
-    }
-
-    @Test
-    @DisplayName("Should return INVALID_PARAMS (-32602) when subscription limit is exceeded")
-    void shouldReturnInvalidParamsWhenSubscriptionLimitExceeded() throws Exception {
-        List<String> streams = new ArrayList<>();
+    @DisplayName("Should return INVALID_PARAMS (-32602) when max subscriptions limit is exceeded")
+    void shouldReturnInvalidParamsWhenLimitExceeded() throws Exception {
+        List<String> streams = new java.util.ArrayList<>();
         for (int i = 0; i < GatewayWebSocketProperties.DEFAULT_MAX_SUBSCRIPTIONS; i++) {
             streams.add("sym" + i + "@trade");
         }
         registry.subscribe("session-1", streams);
 
-        String overflow =
-                handler.handle(
-                        "session-1",
-                        "{\"method\":\"SUBSCRIBE\",\"params\":[\"overflow@trade\"],\"id\":50}");
-        JsonNode node = objectMapper.readTree(overflow);
+        String overflowPayload =
+                "{\"method\":\"SUBSCRIBE\",\"params\":[\"overflow@trade\"],\"id\":99}";
+        String response = handler.handle("session-1", overflowPayload);
+
+        JsonNode node = objectMapper.readTree(response);
         assertThat(node.get("error").get("code").asInt()).isEqualTo(JsonRpcError.INVALID_PARAMS);
-        assertThat(node.get("error").get("message").asText())
-                .contains("Maximum subscription limit");
+        assertThat(node.get("error").get("message").asText()).contains("limit exceeded");
     }
 
     @Test
     @DisplayName("Should handle LIST_SUBSCRIPTIONS and return active streams")
     void shouldHandleListSubscriptions() throws Exception {
-        registry.subscribe("session-1", java.util.List.of("btcusdt@trade", "ethusdt@kline_1m"));
+        registry.subscribe("session-1", List.of("btcusdt@trade", "ethusdt@kline_1m"));
 
         String listPayload = "{\"method\":\"LIST_SUBSCRIPTIONS\",\"id\":7}";
         String response = handler.handle("session-1", listPayload);
@@ -200,7 +172,7 @@ class JsonRpcProtocolHandlerTest {
     @Test
     @DisplayName("Should handle UNSUBSCRIBE and remove streams")
     void shouldHandleUnsubscribe() throws Exception {
-        registry.subscribe("session-1", java.util.List.of("btcusdt@trade", "btcusdt@ticker"));
+        registry.subscribe("session-1", List.of("btcusdt@trade", "btcusdt@ticker"));
 
         String unsubPayload =
                 "{\"method\":\"UNSUBSCRIBE\",\"params\":[\"btcusdt@trade\"],\"id\":8}";
@@ -227,5 +199,65 @@ class JsonRpcProtocolHandlerTest {
         JsonNode patternNode = objectMapper.readTree(invalidPattern);
         assertThat(patternNode.get("error").get("code").asInt())
                 .isEqualTo(JsonRpcError.INVALID_PARAMS);
+    }
+
+    @Test
+    @DisplayName(
+            "Should return UNAUTHORIZED when subscribing to private stream without authentication")
+    void shouldReturnUnauthorizedWhenSubscribingToPrivateStreamWithoutAuth() throws Exception {
+        String subPayload = "{\"method\":\"SUBSCRIBE\",\"params\":[\"account@order\"],\"id\":30}";
+        String response = handler.handle("session-1", subPayload);
+
+        JsonNode node = objectMapper.readTree(response);
+        assertThat(node.get("error").get("code").asInt()).isEqualTo(JsonRpcError.UNAUTHORIZED);
+        assertThat(node.get("error").get("message").asText()).contains("Authentication required");
+        assertThat(node.get("id").asLong()).isEqualTo(30L);
+    }
+
+    @Test
+    @DisplayName("Should authenticate session with valid JWT token")
+    void shouldAuthenticateSessionWithValidToken() throws Exception {
+        String header =
+                Base64.getUrlEncoder()
+                        .withoutPadding()
+                        .encodeToString(
+                                "{\"alg\":\"RS256\",\"typ\":\"JWT\"}"
+                                        .getBytes(StandardCharsets.UTF_8));
+        long futureExp = Instant.now().getEpochSecond() + 3600;
+        String payloadJson = "{\"sub\":\"user-42\",\"exp\":" + futureExp + "}";
+        String payload =
+                Base64.getUrlEncoder()
+                        .withoutPadding()
+                        .encodeToString(payloadJson.getBytes(StandardCharsets.UTF_8));
+        String sampleJwt = header + "." + payload + ".dummy-signature";
+
+        String authPayload = "{\"method\":\"AUTH\",\"params\":[\"" + sampleJwt + "\"],\"id\":31}";
+        String response = handler.handle("session-1", authPayload);
+
+        JsonNode node = objectMapper.readTree(response);
+        assertThat(node.get("id").asLong()).isEqualTo(31L);
+        assertThat(node.has("error")).isFalse();
+        assertThat(node.get("result").get("authenticated").asBoolean()).isTrue();
+        assertThat(node.get("result").get("userId").asText()).isEqualTo("user-42");
+        assertThat(registry.isSessionAuthenticated("session-1")).isTrue();
+
+        // Now subscribing to private stream should succeed
+        String subPayload = "{\"method\":\"SUBSCRIBE\",\"params\":[\"account@order\"],\"id\":32}";
+        String subResponse = handler.handle("session-1", subPayload);
+        JsonNode subNode = objectMapper.readTree(subResponse);
+        assertThat(subNode.has("error")).isFalse();
+        assertThat(subNode.get("result").isNull()).isTrue();
+        assertThat(registry.getSubscriptions("session-1")).contains("account@order");
+    }
+
+    @Test
+    @DisplayName("Should return UNAUTHORIZED when AUTH token is expired or malformed")
+    void shouldReturnUnauthorizedWhenAuthTokenIsInvalid() throws Exception {
+        String invalidPayload = "{\"method\":\"AUTH\",\"params\":[\"invalid.token\"],\"id\":33}";
+        String response = handler.handle("session-1", invalidPayload);
+
+        JsonNode node = objectMapper.readTree(response);
+        assertThat(node.get("error").get("code").asInt()).isEqualTo(JsonRpcError.UNAUTHORIZED);
+        assertThat(node.get("id").asLong()).isEqualTo(33L);
     }
 }

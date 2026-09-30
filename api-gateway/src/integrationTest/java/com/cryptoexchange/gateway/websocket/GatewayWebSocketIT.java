@@ -213,4 +213,67 @@ class GatewayWebSocketIT {
             assertThat(node.get("id").asLong()).isEqualTo(99L);
         }
     }
+
+    @Test
+    @DisplayName(
+            "Should enforce authentication before subscribing to private stream, authenticate with AUTH, and receive private user broadcast")
+    void authAndPrivateStream_shouldEnforceAuthAndDeliverPrivateBroadcast() throws Exception {
+        try (WsClientSession ws = new WsClientSession(client, wsUri)) {
+            // 1. Try to subscribe to private stream before AUTH -> should return UNAUTHORIZED
+            // (-32001)
+            ws.send("{\"method\":\"SUBSCRIBE\",\"params\":[\"account@order\"],\"id\":40}");
+            String unauthResponse = ws.receive(5);
+            assertThat(unauthResponse).isNotNull();
+            JsonNode unauthNode = objectMapper.readTree(unauthResponse);
+            assertThat(unauthNode.get("error").get("code").asInt()).isEqualTo(-32001);
+            assertThat(unauthNode.get("error").get("message").asText())
+                    .contains("Authentication required");
+            assertThat(unauthNode.get("id").asLong()).isEqualTo(40L);
+
+            // 2. Send valid AUTH message
+            String header =
+                    java.util.Base64.getUrlEncoder()
+                            .withoutPadding()
+                            .encodeToString(
+                                    "{\"alg\":\"RS256\",\"typ\":\"JWT\"}"
+                                            .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            long futureExp = java.time.Instant.now().getEpochSecond() + 3600;
+            String payloadJson = "{\"sub\":\"it-user-123\",\"exp\":" + futureExp + "}";
+            String payload =
+                    java.util.Base64.getUrlEncoder()
+                            .withoutPadding()
+                            .encodeToString(
+                                    payloadJson.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            String validJwt = header + "." + payload + ".signature";
+
+            ws.send("{\"method\":\"AUTH\",\"params\":[\"" + validJwt + "\"],\"id\":41}");
+            String authResponse = ws.receive(5);
+            assertThat(authResponse).isNotNull();
+            JsonNode authNode = objectMapper.readTree(authResponse);
+            assertThat(authNode.has("error")).isFalse();
+            assertThat(authNode.get("result").get("authenticated").asBoolean()).isTrue();
+            assertThat(authNode.get("result").get("userId").asText()).isEqualTo("it-user-123");
+
+            // 3. Now subscribe to private stream -> should succeed
+            ws.send("{\"method\":\"SUBSCRIBE\",\"params\":[\"account@order\"],\"id\":42}");
+            String subResponse = ws.receive(5);
+            assertThat(subResponse).isNotNull();
+            JsonNode subNode = objectMapper.readTree(subResponse);
+            assertThat(subNode.has("error")).isFalse();
+            assertThat(subNode.get("result").isNull()).isTrue();
+
+            // 4. Server broadcasts private user data
+            subscriptionRegistry.broadcastUser(
+                    "it-user-123",
+                    "account@order",
+                    Map.of("orderId", "order-999", "status", "FILLED"));
+
+            String broadcastReceived = ws.receive(5);
+            assertThat(broadcastReceived).isNotNull();
+            JsonNode broadcastNode = objectMapper.readTree(broadcastReceived);
+            assertThat(broadcastNode.get("stream").asText()).isEqualTo("account@order");
+            assertThat(broadcastNode.get("data").get("orderId").asText()).isEqualTo("order-999");
+            assertThat(broadcastNode.get("data").get("status").asText()).isEqualTo("FILLED");
+        }
+    }
 }

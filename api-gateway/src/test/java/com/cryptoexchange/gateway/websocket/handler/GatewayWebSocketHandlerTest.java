@@ -29,8 +29,13 @@ class GatewayWebSocketHandlerTest {
     @BeforeEach
     void setUp() {
         objectMapper = new ObjectMapper();
-        registry = new DefaultWebSocketSubscriptionRegistry(objectMapper);
-        protocolHandler = new JsonRpcProtocolHandler(objectMapper, registry);
+        com.cryptoexchange.gateway.websocket.config.GatewayWebSocketProperties properties =
+                new com.cryptoexchange.gateway.websocket.config.GatewayWebSocketProperties(50, 512);
+        registry = new DefaultWebSocketSubscriptionRegistry(objectMapper, properties);
+        com.cryptoexchange.gateway.websocket.auth.WebSocketTokenValidator tokenValidator =
+                new com.cryptoexchange.gateway.websocket.auth.DefaultWebSocketTokenValidator(
+                        objectMapper);
+        protocolHandler = new JsonRpcProtocolHandler(objectMapper, registry, tokenValidator);
         handler = new GatewayWebSocketHandler(protocolHandler, registry);
     }
 

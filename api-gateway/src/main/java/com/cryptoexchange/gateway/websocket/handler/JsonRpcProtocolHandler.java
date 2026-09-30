@@ -1,5 +1,6 @@
 package com.cryptoexchange.gateway.websocket.handler;
 
+import com.cryptoexchange.gateway.websocket.auth.WebSocketTokenValidator;
 import com.cryptoexchange.gateway.websocket.model.JsonRpcError;
 import com.cryptoexchange.gateway.websocket.model.JsonRpcResponse;
 import com.cryptoexchange.gateway.websocket.registry.WebSocketSubscriptionRegistry;
@@ -8,6 +9,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -15,7 +18,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * Handles incoming JSON-RPC 2.0 control messages over WebSocket connections. Dispatches SUBSCRIBE,
- * UNSUBSCRIBE, LIST_SUBSCRIPTIONS, and PING commands.
+ * UNSUBSCRIBE, LIST_SUBSCRIPTIONS, PING, and AUTH commands.
  */
 @Component
 public class JsonRpcProtocolHandler {
@@ -23,20 +26,25 @@ public class JsonRpcProtocolHandler {
     private static final Logger log = LoggerFactory.getLogger(JsonRpcProtocolHandler.class);
 
     private static final Pattern STREAM_NAME_PATTERN =
-            Pattern.compile("^[a-z0-9_]+(@[a-z0-9_]+)+$");
+            Pattern.compile("^[a-z0-9_-]+(@[a-z0-9_-]+)+$");
 
     public static final String METHOD_SUBSCRIBE = "SUBSCRIBE";
     public static final String METHOD_UNSUBSCRIBE = "UNSUBSCRIBE";
     public static final String METHOD_LIST_SUBSCRIPTIONS = "LIST_SUBSCRIPTIONS";
     public static final String METHOD_PING = "PING";
+    public static final String METHOD_AUTH = "AUTH";
 
     private final ObjectMapper objectMapper;
     private final WebSocketSubscriptionRegistry subscriptionRegistry;
+    private final WebSocketTokenValidator tokenValidator;
 
     public JsonRpcProtocolHandler(
-            ObjectMapper objectMapper, WebSocketSubscriptionRegistry subscriptionRegistry) {
+            ObjectMapper objectMapper,
+            WebSocketSubscriptionRegistry subscriptionRegistry,
+            WebSocketTokenValidator tokenValidator) {
         this.objectMapper = objectMapper.copy();
         this.subscriptionRegistry = subscriptionRegistry;
+        this.tokenValidator = tokenValidator;
     }
 
     /**
@@ -77,6 +85,7 @@ public class JsonRpcProtocolHandler {
                     case METHOD_UNSUBSCRIBE -> handleUnsubscribe(sessionId, rootNode, id);
                     case METHOD_LIST_SUBSCRIPTIONS -> handleListSubscriptions(sessionId, id);
                     case METHOD_PING -> handlePing(id);
+                    case METHOD_AUTH -> handleAuth(sessionId, rootNode, id);
                     default ->
                             JsonRpcResponse.error(
                                     id,
@@ -92,14 +101,23 @@ public class JsonRpcProtocolHandler {
             return result.errorResponse();
         }
 
+        for (String stream : result.streams()) {
+            if (stream.startsWith("account@")
+                    && !subscriptionRegistry.isSessionAuthenticated(sessionId)) {
+                return JsonRpcResponse.error(
+                        id,
+                        JsonRpcError.unauthorized(
+                                "Authentication required to subscribe to private stream: "
+                                        + stream));
+            }
+        }
+
         boolean success = subscriptionRegistry.subscribe(sessionId, result.streams());
         if (!success) {
             return JsonRpcResponse.error(
                     id,
                     JsonRpcError.invalidParams(
-                            "Maximum subscription limit of "
-                                    + WebSocketSubscriptionRegistry.MAX_SUBSCRIPTIONS_PER_CONNECTION
-                                    + " exceeded"));
+                            "Failed to subscribe: limit exceeded or invalid stream format"));
         }
 
         return JsonRpcResponse.success(id, null);
@@ -122,6 +140,31 @@ public class JsonRpcProtocolHandler {
 
     private JsonRpcResponse handlePing(Object id) {
         return JsonRpcResponse.success(id, "PONG");
+    }
+
+    private JsonRpcResponse handleAuth(String sessionId, JsonNode rootNode, Object id) {
+        if (!rootNode.has("params") || !rootNode.get("params").isArray()) {
+            return JsonRpcResponse.error(
+                    id,
+                    JsonRpcError.invalidParams("Params must be an array containing a JWT token"));
+        }
+        JsonNode paramsArray = rootNode.get("params");
+        if (paramsArray.isEmpty()
+                || !paramsArray.get(0).isTextual()
+                || paramsArray.get(0).asText().isBlank()) {
+            return JsonRpcResponse.error(
+                    id,
+                    JsonRpcError.invalidParams("First param must be a non-empty JWT token string"));
+        }
+        String token = paramsArray.get(0).asText();
+        Optional<String> userIdOpt = tokenValidator.validateAndExtractUserId(token);
+        if (userIdOpt.isEmpty()) {
+            return JsonRpcResponse.error(
+                    id, JsonRpcError.unauthorized("Invalid or expired authentication token"));
+        }
+        String userId = userIdOpt.get();
+        subscriptionRegistry.authenticateSession(sessionId, userId);
+        return JsonRpcResponse.success(id, Map.of("authenticated", true, "userId", userId));
     }
 
     private static Object extractId(JsonNode rootNode) {
@@ -189,7 +232,7 @@ public class JsonRpcProtocolHandler {
             return objectMapper.writeValueAsString(response);
         } catch (JsonProcessingException e) {
             log.error("Failed to serialize JSON-RPC response", e);
-            return "{\"error\":{\"code\":-32603,\"message\":\"Internal error\"},\"id\":null}";
+            return "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32603,\"message\":\"Internal error\"},\"id\":null}";
         }
     }
 }
