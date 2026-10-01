@@ -4,9 +4,11 @@ import com.cryptoexchange.gateway.websocket.config.GatewayWebSocketProperties;
 import com.cryptoexchange.gateway.websocket.model.StreamDataMessage;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -28,7 +30,8 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
             LoggerFactory.getLogger(DefaultWebSocketSubscriptionRegistry.class);
 
     private static final Pattern PUBLIC_STREAM_PATTERN =
-            Pattern.compile("^[a-z0-9_-]+@(trade|ticker|depth[0-9]+|kline_[a-z0-9_]+)$");
+            Pattern.compile(
+                    "^[a-z0-9_-]+@(trade|ticker|depth([0-9]+)?(@[0-9]+ms)?|kline_[a-z0-9_]+)$");
     private static final Pattern PRIVATE_STREAM_PATTERN =
             Pattern.compile("^account@(order|balance)$");
 
@@ -49,6 +52,9 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
 
     @Override
     public void registerSession(String sessionId, Sinks.Many<String> sink) {
+        if (sessionSinks.containsKey(sessionId)) {
+            unregisterSession(sessionId);
+        }
         sessionSinks.put(sessionId, sink);
         sessionToStreams.put(sessionId, ConcurrentHashMap.newKeySet());
         log.debug("Registered WebSocket session {}", sessionId);
@@ -83,6 +89,7 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
             return false;
         }
 
+        List<String> normalizedStreams = new ArrayList<>(streams.size());
         for (String stream : streams) {
             if (!isValidStream(stream)) {
                 log.warn(
@@ -98,27 +105,33 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
                         stream);
                 return false;
             }
+            normalizedStreams.add(normalizeStream(stream));
         }
 
-        long newStreamsCount =
-                streams.stream().filter(s -> !currentSubscriptions.contains(s)).count();
-        if (currentSubscriptions.size() + newStreamsCount
-                > properties.maxSubscriptionsPerConnection()) {
-            log.warn(
-                    "Session {} exceeded max subscriptions limit ({})",
-                    sessionId,
-                    properties.maxSubscriptionsPerConnection());
-            return false;
+        synchronized (currentSubscriptions) {
+            long newStreamsCount =
+                    normalizedStreams.stream()
+                            .distinct()
+                            .filter(s -> !currentSubscriptions.contains(s))
+                            .count();
+            if (currentSubscriptions.size() + newStreamsCount
+                    > properties.maxSubscriptionsPerConnection()) {
+                log.warn(
+                        "Session {} exceeded max subscriptions limit ({})",
+                        sessionId,
+                        properties.maxSubscriptionsPerConnection());
+                return false;
+            }
+
+            for (String stream : normalizedStreams) {
+                currentSubscriptions.add(stream);
+                streamToSessions
+                        .computeIfAbsent(stream, k -> ConcurrentHashMap.newKeySet())
+                        .add(sessionId);
+            }
         }
 
-        for (String stream : streams) {
-            currentSubscriptions.add(stream);
-            streamToSessions
-                    .computeIfAbsent(stream, k -> ConcurrentHashMap.newKeySet())
-                    .add(sessionId);
-        }
-
-        log.debug("Session {} subscribed to {} stream(s)", sessionId, streams.size());
+        log.debug("Session {} subscribed to {} stream(s)", sessionId, normalizedStreams.size());
         return true;
     }
 
@@ -129,9 +142,14 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
             return;
         }
 
-        for (String stream : streams) {
-            currentSubscriptions.remove(stream);
-            removeSessionFromStream(stream, sessionId);
+        synchronized (currentSubscriptions) {
+            for (String stream : streams) {
+                if (stream != null) {
+                    String normalized = normalizeStream(stream);
+                    currentSubscriptions.remove(normalized);
+                    removeSessionFromStream(normalized, sessionId);
+                }
+            }
         }
         log.debug("Session {} unsubscribed from {} stream(s)", sessionId, streams.size());
     }
@@ -159,16 +177,14 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
 
     @Override
     public <T> void broadcast(String stream, T data) {
-        Set<String> sessionIds = streamToSessions.get(stream);
+        String normalizedStream = normalizeStream(stream);
+        Set<String> sessionIds = streamToSessions.get(normalizedStream);
         if (sessionIds == null || sessionIds.isEmpty()) {
             return;
         }
 
-        String payload;
-        try {
-            payload = objectMapper.writeValueAsString(new StreamDataMessage<>(stream, data));
-        } catch (JsonProcessingException e) {
-            log.error("Failed to serialize stream data for stream {}", stream, e);
+        String payload = serializePayload(normalizedStream, data);
+        if (payload == null) {
             return;
         }
 
@@ -184,23 +200,26 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
             return;
         }
 
-        String payload;
-        try {
-            payload = objectMapper.writeValueAsString(new StreamDataMessage<>(stream, data));
-        } catch (JsonProcessingException e) {
-            log.error(
-                    "Failed to serialize private stream data for user {} stream {}",
-                    userId,
-                    stream,
-                    e);
+        String normalizedStream = normalizeStream(stream);
+        String payload = serializePayload(normalizedStream, data);
+        if (payload == null) {
             return;
         }
 
         for (String sessionId : sessions) {
             Set<String> subscriptions = sessionToStreams.get(sessionId);
-            if (subscriptions != null && subscriptions.contains(stream)) {
+            if (subscriptions != null && subscriptions.contains(normalizedStream)) {
                 sendPayloadToSession(sessionId, payload);
             }
+        }
+    }
+
+    private <T> String serializePayload(String stream, T data) {
+        try {
+            return objectMapper.writeValueAsString(new StreamDataMessage<>(stream, data));
+        } catch (JsonProcessingException e) {
+            log.error("Failed to serialize stream data for stream {}", stream, e);
+            return null;
         }
     }
 
@@ -208,7 +227,17 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
         Sinks.Many<String> sink = sessionSinks.get(sessionId);
         if (sink != null) {
             Sinks.EmitResult result = sink.tryEmitNext(payload);
-            if (result == Sinks.EmitResult.FAIL_OVERFLOW) {
+            if (result == Sinks.EmitResult.FAIL_NON_SERIALIZED) {
+                try {
+                    sink.emitNext(
+                            payload, Sinks.EmitFailureHandler.busyLooping(Duration.ofMillis(100)));
+                } catch (Exception e) {
+                    log.warn(
+                            "Failed to emit message to session {} after retry: {}",
+                            sessionId,
+                            e.getMessage());
+                }
+            } else if (result == Sinks.EmitResult.FAIL_OVERFLOW) {
                 log.warn("Slow consumer detected on session {}. Buffer overflowed.", sessionId);
                 sink.tryEmitError(new IllegalStateException("Slow consumer buffer overflow"));
                 unregisterSession(sessionId);
@@ -224,7 +253,16 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
             log.warn("Cannot authenticate unregistered session {}", sessionId);
             return;
         }
-        sessionToUser.put(sessionId, userId);
+        String previousUserId = sessionToUser.put(sessionId, userId);
+        if (previousUserId != null && !previousUserId.equals(userId)) {
+            Set<String> oldSessions = userToSessions.get(previousUserId);
+            if (oldSessions != null) {
+                oldSessions.remove(sessionId);
+                if (oldSessions.isEmpty()) {
+                    userToSessions.remove(previousUserId, Collections.emptySet());
+                }
+            }
+        }
         userToSessions.computeIfAbsent(userId, k -> ConcurrentHashMap.newKeySet()).add(sessionId);
         log.debug("Authenticated session {} for user {}", sessionId, userId);
     }
@@ -249,15 +287,23 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
         return sessionSinks.containsKey(sessionId);
     }
 
+    private static String normalizeStream(String stream) {
+        return stream != null ? stream.trim().toLowerCase(Locale.ROOT) : "";
+    }
+
     private static boolean isValidStream(String stream) {
         if (stream == null || stream.isBlank()) {
             return false;
         }
-        return PUBLIC_STREAM_PATTERN.matcher(stream).matches()
-                || PRIVATE_STREAM_PATTERN.matcher(stream).matches();
+        String normalized = normalizeStream(stream);
+        return PUBLIC_STREAM_PATTERN.matcher(normalized).matches()
+                || PRIVATE_STREAM_PATTERN.matcher(normalized).matches();
     }
 
     private static boolean isPrivateStream(String stream) {
-        return stream != null && PRIVATE_STREAM_PATTERN.matcher(stream).matches();
+        if (stream == null || stream.isBlank()) {
+            return false;
+        }
+        return PRIVATE_STREAM_PATTERN.matcher(normalizeStream(stream)).matches();
     }
 }

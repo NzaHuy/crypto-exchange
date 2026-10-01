@@ -7,6 +7,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -116,6 +121,157 @@ class WebSocketSubscriptionRegistryTest {
         assertThat(result2).isFalse();
         assertThat(result3).isFalse();
         assertThat(registry.getSubscriptions("session-1")).isEmpty();
+    }
+
+    @Test
+    @DisplayName("Should accept ADR 0008 Binance depth and speed interval streams")
+    void shouldAcceptBinanceDepthAndSpeedIntervalStreams() {
+        Sinks.Many<String> sink = Sinks.many().multicast().onBackpressureBuffer(512, false);
+        registry.registerSession("session-1", sink);
+
+        boolean success =
+                registry.subscribe(
+                        "session-1",
+                        List.of(
+                                "btcusdt@depth",
+                                "btcusdt@depth20",
+                                "btcusdt@depth20@100ms",
+                                "btcusdt@depth@100ms",
+                                "ethusdt@kline_1m"));
+        assertThat(success).isTrue();
+        assertThat(registry.getSubscriptions("session-1"))
+                .containsExactly(
+                        "btcusdt@depth",
+                        "btcusdt@depth20",
+                        "btcusdt@depth20@100ms",
+                        "btcusdt@depth@100ms",
+                        "ethusdt@kline_1m");
+    }
+
+    @Test
+    @DisplayName("Should normalize stream names case-insensitively and trimmed")
+    void shouldNormalizeStreamNamesCaseInsensitively() {
+        Sinks.Many<String> sink = Sinks.many().multicast().onBackpressureBuffer(512, false);
+        registry.registerSession("session-1", sink);
+
+        boolean success =
+                registry.subscribe("session-1", List.of("  BTCUSDT@TRADE  ", "BTC_USDT@TICKER "));
+        assertThat(success).isTrue();
+        assertThat(registry.getSubscriptions("session-1"))
+                .containsExactly("btc_usdt@ticker", "btcusdt@trade");
+
+        // Broadcast using different case should reach subscriber
+        List<String> received = new ArrayList<>();
+        sink.asFlux().subscribe(received::add);
+
+        registry.broadcast("BTCUSDT@trade", Map.of("p", "65000"));
+        assertThat(received).hasSize(1);
+        assertThat(received.getFirst()).contains("\"stream\":\"btcusdt@trade\"");
+    }
+
+    @Test
+    @DisplayName("Should deduplicate batch streams without overcounting maximum limit")
+    void shouldDeduplicateBatchStreamsWithoutOvercountingMaxLimit() {
+        Sinks.Many<String> sink = Sinks.many().multicast().onBackpressureBuffer(512, false);
+        registry.registerSession("session-1", sink);
+
+        List<String> initialStreams = new ArrayList<>();
+        for (int i = 0; i < 49; i++) {
+            initialStreams.add("sym" + i + "@trade");
+        }
+        assertThat(registry.subscribe("session-1", initialStreams)).isTrue();
+        assertThat(registry.getSubscriptions("session-1")).hasSize(49);
+
+        // Batch contains duplicates of the 50th stream
+        boolean result =
+                registry.subscribe(
+                        "session-1", List.of("final@trade", "FINAL@trade", "final@trade"));
+        assertThat(result).isTrue();
+        assertThat(registry.getSubscriptions("session-1")).hasSize(50);
+        assertThat(registry.getSubscriptions("session-1")).contains("final@trade");
+    }
+
+    @Test
+    @DisplayName("Should clean up old state when re-registering an existing session")
+    void shouldCleanUpOldStateOnSessionReregister() {
+        Sinks.Many<String> sink1 = Sinks.many().multicast().onBackpressureBuffer(512, false);
+        registry.registerSession("session-1", sink1);
+        registry.subscribe("session-1", List.of("btcusdt@trade"));
+
+        Sinks.Many<String> sink2 = Sinks.many().multicast().onBackpressureBuffer(512, false);
+        List<String> received1 = new ArrayList<>();
+        List<String> received2 = new ArrayList<>();
+        sink1.asFlux().subscribe(received1::add);
+        sink2.asFlux().subscribe(received2::add);
+
+        // Re-register session-1 with sink2
+        registry.registerSession("session-1", sink2);
+        assertThat(registry.getSubscriptions("session-1")).isEmpty();
+
+        // Broadcast to old stream should not reach either
+        registry.broadcast("btcusdt@trade", Map.of("price", "60000"));
+        assertThat(received1).isEmpty();
+        assertThat(received2).isEmpty();
+    }
+
+    @Test
+    @DisplayName("Should clean up previous user mapping on session re-authentication")
+    void shouldCleanUpPreviousUserMappingOnSessionReauthentication() {
+        Sinks.Many<String> sink = Sinks.many().multicast().onBackpressureBuffer(512, false);
+        List<String> received = new ArrayList<>();
+        sink.asFlux().subscribe(received::add);
+
+        registry.registerSession("session-1", sink);
+        registry.authenticateSession("session-1", "user-1");
+        registry.subscribe("session-1", List.of("account@order"));
+
+        // Re-authenticate session-1 to user-2
+        registry.authenticateSession("session-1", "user-2");
+        assertThat(registry.getSessionUserId("session-1")).contains("user-2");
+
+        // Broadcast to old user-1 should not be delivered
+        registry.broadcastUser("user-1", "account@order", Map.of("orderId", "1"));
+        assertThat(received).isEmpty();
+
+        // Broadcast to new user-2 should be delivered
+        registry.broadcastUser("user-2", "account@order", Map.of("orderId", "2"));
+        assertThat(received).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("Should broadcast concurrently without dropping messages")
+    void shouldBroadcastConcurrentlyWithoutDroppingMessages() throws InterruptedException {
+        Sinks.Many<String> sink = Sinks.many().multicast().onBackpressureBuffer(1024, false);
+        AtomicInteger count = new AtomicInteger();
+        sink.asFlux().subscribe(msg -> count.incrementAndGet());
+
+        registry.registerSession("session-1", sink);
+        registry.subscribe("session-1", List.of("btcusdt@trade"));
+
+        int threadCount = 8;
+        int messagesPerThread = 50;
+        ExecutorService executor = Executors.newFixedThreadPool(threadCount);
+        CountDownLatch latch = new CountDownLatch(threadCount);
+
+        for (int i = 0; i < threadCount; i++) {
+            final int threadId = i;
+            executor.submit(
+                    () -> {
+                        try {
+                            for (int j = 0; j < messagesPerThread; j++) {
+                                registry.broadcast(
+                                        "btcusdt@trade", Map.of("t", threadId, "seq", j));
+                            }
+                        } finally {
+                            latch.countDown();
+                        }
+                    });
+        }
+
+        boolean finished = latch.await(5, TimeUnit.SECONDS);
+        executor.shutdown();
+        assertThat(finished).isTrue();
+        assertThat(count.get()).isEqualTo(threadCount * messagesPerThread);
     }
 
     @Test
