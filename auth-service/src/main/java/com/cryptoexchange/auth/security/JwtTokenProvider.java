@@ -110,26 +110,28 @@ public final class JwtTokenProvider {
         return properties.refreshTokenExpirationSeconds();
     }
 
-    public JwtProperties getProperties() {
-        return properties;
-    }
-
     private static KeyPair resolveKeyPair(JwtProperties properties) {
         String privPem = properties.privateKey();
         String pubPem = properties.publicKey();
 
-        if (privPem != null && !privPem.isBlank() && pubPem != null && !pubPem.isBlank()) {
+        boolean hasPriv = privPem != null && !privPem.isBlank();
+        boolean hasPub = pubPem != null && !pubPem.isBlank();
+
+        if (hasPriv || hasPub) {
+            if (!hasPriv || !hasPub) {
+                throw new IllegalStateException(
+                        "Both jwt.private-key and jwt.public-key must be configured together");
+            }
             try {
                 return loadFromPem(privPem, pubPem);
             } catch (GeneralSecurityException | IllegalArgumentException e) {
-                log.error(
-                        "Failed to parse configured PEM keys, falling back to ephemeral RSA pair",
-                        e);
+                throw new IllegalStateException(
+                        "Failed to parse configured RSA PEM keys for JWT signing", e);
             }
         }
 
         log.warn(
-                "No valid RSA keys configured for JWT. Generating ephemeral in-memory 2048-bit RSA key pair.");
+                "No RSA keys configured for JWT. Generating ephemeral in-memory 2048-bit RSA key pair for development/testing.");
         return generateEphemeralKeyPair();
     }
 
@@ -137,23 +139,21 @@ public final class JwtTokenProvider {
             throws GeneralSecurityException {
         KeyFactory kf = KeyFactory.getInstance(RSA_ALGORITHM);
 
-        String cleanPriv =
-                privateKeyPem
-                        .replace("-----BEGIN PRIVATE KEY-----", "")
-                        .replace("-----END PRIVATE KEY-----", "")
-                        .replaceAll("\\s+", "");
-        byte[] privBytes = Base64.getDecoder().decode(cleanPriv);
+        byte[] privBytes =
+                decodePem(
+                        privateKeyPem, "-----BEGIN PRIVATE KEY-----", "-----END PRIVATE KEY-----");
         PrivateKey priv = kf.generatePrivate(new PKCS8EncodedKeySpec(privBytes));
 
-        String cleanPub =
-                publicKeyPem
-                        .replace("-----BEGIN PUBLIC KEY-----", "")
-                        .replace("-----END PUBLIC KEY-----", "")
-                        .replaceAll("\\s+", "");
-        byte[] pubBytes = Base64.getDecoder().decode(cleanPub);
+        byte[] pubBytes =
+                decodePem(publicKeyPem, "-----BEGIN PUBLIC KEY-----", "-----END PUBLIC KEY-----");
         PublicKey pub = kf.generatePublic(new X509EncodedKeySpec(pubBytes));
 
         return new KeyPair(pub, priv);
+    }
+
+    private static byte[] decodePem(String pem, String header, String footer) {
+        String clean = pem.replace(header, "").replace(footer, "").replaceAll("\\s+", "");
+        return Base64.getDecoder().decode(clean);
     }
 
     private static KeyPair generateEphemeralKeyPair() {

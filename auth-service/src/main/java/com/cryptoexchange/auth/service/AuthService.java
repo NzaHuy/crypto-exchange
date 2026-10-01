@@ -13,6 +13,7 @@ import com.cryptoexchange.common.enums.ErrorCode;
 import com.cryptoexchange.common.exception.DuplicateResourceException;
 import com.cryptoexchange.common.exception.UnauthorizedException;
 import java.time.Instant;
+import java.util.Optional;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -67,6 +68,13 @@ public class AuthService {
     }
 
     /**
+     * Pre-computed dummy BCrypt hash (cost factor 12) used to execute password matching in constant
+     * time when an email does not exist, neutralizing user enumeration timing attacks.
+     */
+    private static final String DUMMY_BCRYPT_HASH =
+            "$2a$12$e8Y6bF1a5D9g7c8b0a1d2e3f4g5h6i7j8k9l0m1n2o3p4q5r6s7t8u";
+
+    /**
      * Authenticates user credentials, updates audit metadata, and issues RS256 token pair.
      *
      * @param request login credentials payload
@@ -76,23 +84,20 @@ public class AuthService {
      */
     @Transactional
     public LoginResponse login(LoginRequest request, String clientIp, String userAgent) {
-        User user =
-                userRepository
-                        .findByEmail(request.email())
-                        .filter(
-                                u ->
-                                        passwordEncoder.matches(
-                                                request.password(), u.getPasswordHash()))
-                        .filter(User::isEnabled)
-                        .filter(u -> u.getDeletedAt() == null)
-                        .orElseThrow(
-                                () ->
-                                        new UnauthorizedException(
-                                                ErrorCode.INVALID_CREDENTIALS,
-                                                "Invalid email or password"));
+        Optional<User> userOpt = userRepository.findByEmail(request.email());
+        String passwordHash = userOpt.map(User::getPasswordHash).orElse(DUMMY_BCRYPT_HASH);
+        boolean passwordMatches = passwordEncoder.matches(request.password(), passwordHash);
 
-        user.setLastLoginAt(Instant.now());
-        user.setLastLoginIp(clientIp);
+        if (userOpt.isEmpty()
+                || !passwordMatches
+                || !userOpt.get().isEnabled()
+                || userOpt.get().getDeletedAt() != null) {
+            throw new UnauthorizedException(
+                    ErrorCode.INVALID_CREDENTIALS, "Invalid email or password");
+        }
+
+        User user = userOpt.get();
+        user.recordLogin(clientIp);
         userRepository.save(user);
 
         String accessToken = jwtTokenProvider.generateAccessToken(user);

@@ -242,4 +242,34 @@ class LoginEndpointIT {
 
         assertThat(refreshTokenRepository.count()).isZero();
     }
+
+    @Test
+    @DisplayName(
+            "TC-06: Login with long X-Forwarded-For IP truncates to 45 chars and succeeds without 500")
+    void tc06_loginWithLongClientIp_truncatesAndSucceedsWithout500() throws Exception {
+        RegisterRequest registerReq =
+                new RegisterRequest("david@crypto.local", "david_trader", "SecurePass123");
+        mockMvc.perform(
+                        post("/register")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(registerReq)))
+                .andExpect(status().isCreated());
+
+        String longIp =
+                "2001:0db8:85a3:0000:0000:8a2e:0370:7334:extra:very:long:spoofed:ip:address";
+        LoginRequest loginReq = new LoginRequest("david@crypto.local", "SecurePass123");
+
+        mockMvc.perform(
+                        post("/login")
+                                .header("X-Forwarded-For", longIp)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(loginReq)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.accessToken").isString());
+
+        User user = userRepository.findByEmail("david@crypto.local").orElseThrow();
+        assertThat(user.getLastLoginIp()).isNotNull();
+        assertThat(user.getLastLoginIp()).hasSize(45);
+        assertThat(longIp).startsWith(user.getLastLoginIp());
+    }
 }

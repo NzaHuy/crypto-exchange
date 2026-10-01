@@ -44,23 +44,6 @@ public class RefreshToken {
     /** Protected no-arg constructor required by JPA specification. */
     protected RefreshToken() {}
 
-    public RefreshToken(
-            UUID id,
-            UUID userId,
-            String tokenHash,
-            String deviceInfo,
-            Instant expiresAt,
-            boolean revoked,
-            Instant createdAt) {
-        this.id = id;
-        this.userId = userId;
-        this.tokenHash = tokenHash;
-        this.deviceInfo = deviceInfo;
-        this.expiresAt = expiresAt;
-        this.revoked = revoked;
-        this.createdAt = createdAt;
-    }
-
     /**
      * Domain factory method creating a new active refresh token entry.
      *

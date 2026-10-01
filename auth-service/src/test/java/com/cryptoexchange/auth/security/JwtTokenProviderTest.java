@@ -1,6 +1,7 @@
 package com.cryptoexchange.auth.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.cryptoexchange.auth.config.JwtProperties;
 import com.cryptoexchange.auth.domain.User;
@@ -114,5 +115,34 @@ class JwtTokenProviderTest {
 
         assertThat(jws.getPayload().getSubject()).isEqualTo(userId.toString());
         assertThat(jws.getPayload().get("role", String.class)).isEqualTo("ROLE_ADMIN");
+    }
+
+    @Test
+    @DisplayName("Should throw IllegalStateException when only one key of the pair is configured")
+    void shouldThrowIllegalStateExceptionWhenOnlyPrivateKeyConfigured() {
+        JwtProperties properties =
+                new JwtProperties(
+                        900, 604800, "crypto-exchange", "-----BEGIN PRIVATE KEY-----", null);
+
+        assertThatThrownBy(() -> new JwtTokenProvider(properties))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining(
+                        "Both jwt.private-key and jwt.public-key must be configured together");
+    }
+
+    @Test
+    @DisplayName("Should throw IllegalStateException when configured PEM keys are malformed")
+    void shouldThrowIllegalStateExceptionWhenPemKeyIsMalformed() {
+        JwtProperties properties =
+                new JwtProperties(
+                        900,
+                        604800,
+                        "crypto-exchange",
+                        "invalid-private-pem",
+                        "invalid-public-pem");
+
+        assertThatThrownBy(() -> new JwtTokenProvider(properties))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Failed to parse configured RSA PEM keys for JWT signing");
     }
 }

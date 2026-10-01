@@ -199,4 +199,36 @@ class AuthControllerTest {
                 .andExpect(jsonPath("$.code").value("INVALID_CREDENTIALS"))
                 .andExpect(jsonPath("$.message").value("Invalid email or password"));
     }
+
+    @Test
+    @DisplayName("POST /login with password exceeding 72 characters returns 400 Bad Request")
+    void login_withPasswordExceeding72Characters_returns400() throws Exception {
+        String longPassword = "A".repeat(73);
+        LoginRequest request = new LoginRequest("alice@crypto.local", longPassword);
+
+        mockMvc.perform(
+                        post("/login")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+                .andExpect(jsonPath("$.errors[0].field").value("password"));
+    }
+
+    @Test
+    @DisplayName("POST /login with email exceeding 255 characters returns 400 Bad Request")
+    void login_withEmailExceeding255Characters_returns400() throws Exception {
+        String longEmail = "a".repeat(250) + "@crypto.local";
+        LoginRequest request = new LoginRequest(longEmail, "SecurePass123");
+
+        mockMvc.perform(
+                        post("/login")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+                .andExpect(jsonPath("$.errors[0].field").value("email"));
+    }
 }

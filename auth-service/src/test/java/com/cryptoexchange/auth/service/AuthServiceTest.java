@@ -3,7 +3,9 @@ package com.cryptoexchange.auth.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -262,11 +264,13 @@ class AuthServiceTest {
     }
 
     @Test
-    @DisplayName("Should throw UnauthorizedException when email is not found")
+    @DisplayName(
+            "Should throw UnauthorizedException and execute dummy password match when email is not found")
     void login_withUnknownEmail_throwsUnauthorizedException() {
         LoginRequest request = new LoginRequest("unknown@crypto.local", "SecurePass123");
 
         when(userRepository.findByEmail("unknown@crypto.local")).thenReturn(Optional.empty());
+        when(passwordEncoder.matches(eq("SecurePass123"), anyString())).thenReturn(false);
 
         assertThatThrownBy(() -> authService.login(request, "127.0.0.1", "Agent"))
                 .isInstanceOf(UnauthorizedException.class)
@@ -274,8 +278,45 @@ class AuthServiceTest {
                 .extracting(e -> ((UnauthorizedException) e).getErrorCode())
                 .isEqualTo(ErrorCode.INVALID_CREDENTIALS);
 
-        verify(passwordEncoder, never()).matches(any(), any());
+        verify(passwordEncoder).matches(eq("SecurePass123"), anyString());
         verify(refreshTokenRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName(
+            "Should truncate last_login_ip to 45 characters when client IP is excessively long")
+    void login_withLongClientIp_truncatesIpTo45Characters() {
+        LoginRequest request = new LoginRequest("alice@crypto.local", "SecurePass123");
+        User user =
+                User.builder()
+                        .id(UUID.randomUUID())
+                        .email("alice@crypto.local")
+                        .username("alice_trader")
+                        .passwordHash("hashed")
+                        .enabled(true)
+                        .build();
+
+        String longIp =
+                "2001:0db8:85a3:0000:0000:8a2e:0370:7334:extra:very:long:spoofed:ip:address";
+
+        when(userRepository.findByEmail("alice@crypto.local")).thenReturn(Optional.of(user));
+        when(passwordEncoder.matches("SecurePass123", "hashed")).thenReturn(true);
+        when(jwtTokenProvider.generateAccessToken(user)).thenReturn("mock.access.token");
+        when(jwtTokenProvider.generateRefreshToken()).thenReturn("mock-refresh-token");
+        when(jwtTokenProvider.hashToken("mock-refresh-token")).thenReturn("hash");
+        when(jwtTokenProvider.getRefreshTokenExpirationSeconds()).thenReturn(604800L);
+        when(jwtTokenProvider.getAccessTokenExpirationSeconds()).thenReturn(900L);
+        when(userRepository.save(any(User.class))).thenReturn(user);
+
+        authService.login(request, longIp, "Agent");
+
+        verify(userRepository)
+                .save(
+                        argThat(
+                                u ->
+                                        u.getLastLoginIp() != null
+                                                && u.getLastLoginIp().length() == 45
+                                                && longIp.startsWith(u.getLastLoginIp())));
     }
 
     @Test
