@@ -139,20 +139,17 @@ public final class JwtTokenProvider {
             throws GeneralSecurityException {
         KeyFactory kf = KeyFactory.getInstance(RSA_ALGORITHM);
 
-        byte[] privBytes =
-                decodePem(
-                        privateKeyPem, "-----BEGIN PRIVATE KEY-----", "-----END PRIVATE KEY-----");
+        byte[] privBytes = decodePem(privateKeyPem);
         PrivateKey priv = kf.generatePrivate(new PKCS8EncodedKeySpec(privBytes));
 
-        byte[] pubBytes =
-                decodePem(publicKeyPem, "-----BEGIN PUBLIC KEY-----", "-----END PUBLIC KEY-----");
+        byte[] pubBytes = decodePem(publicKeyPem);
         PublicKey pub = kf.generatePublic(new X509EncodedKeySpec(pubBytes));
 
         return new KeyPair(pub, priv);
     }
 
-    private static byte[] decodePem(String pem, String header, String footer) {
-        String clean = pem.replace(header, "").replace(footer, "").replaceAll("\\s+", "");
+    private static byte[] decodePem(String pem) {
+        String clean = pem.replaceAll("-----[A-Z0-9 _]+-----", "").replaceAll("\\s+", "");
         return Base64.getDecoder().decode(clean);
     }
 

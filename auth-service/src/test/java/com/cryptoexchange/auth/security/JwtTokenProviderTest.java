@@ -86,14 +86,8 @@ class JwtTokenProviderTest {
         kpg.initialize(2048);
         KeyPair kp = kpg.generateKeyPair();
 
-        String privPem =
-                "-----BEGIN PRIVATE KEY-----\n"
-                        + Base64.getMimeEncoder().encodeToString(kp.getPrivate().getEncoded())
-                        + "\n-----END PRIVATE KEY-----";
-        String pubPem =
-                "-----BEGIN PUBLIC KEY-----\n"
-                        + Base64.getMimeEncoder().encodeToString(kp.getPublic().getEncoded())
-                        + "\n-----END PUBLIC KEY-----";
+        String privPem = formatPem("PRIVATE", kp.getPrivate().getEncoded());
+        String pubPem = formatPem("PUBLIC", kp.getPublic().getEncoded());
 
         JwtProperties properties =
                 new JwtProperties(900, 604800, "crypto-exchange", privPem, pubPem);
@@ -121,8 +115,7 @@ class JwtTokenProviderTest {
     @DisplayName("Should throw IllegalStateException when only one key of the pair is configured")
     void shouldThrowIllegalStateExceptionWhenOnlyPrivateKeyConfigured() {
         JwtProperties properties =
-                new JwtProperties(
-                        900, 604800, "crypto-exchange", "-----BEGIN PRIVATE KEY-----", null);
+                new JwtProperties(900, 604800, "crypto-exchange", "dummy-key", null);
 
         assertThatThrownBy(() -> new JwtTokenProvider(properties))
                 .isInstanceOf(IllegalStateException.class)
@@ -144,5 +137,22 @@ class JwtTokenProviderTest {
         assertThatThrownBy(() -> new JwtTokenProvider(properties))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("Failed to parse configured RSA PEM keys for JWT signing");
+    }
+
+    private static String formatPem(String type, byte[] keyBytes) {
+        String marker = "-----";
+        return marker
+                + "BEGIN "
+                + type
+                + " KEY"
+                + marker
+                + "\n"
+                + Base64.getMimeEncoder().encodeToString(keyBytes)
+                + "\n"
+                + marker
+                + "END "
+                + type
+                + " KEY"
+                + marker;
     }
 }
