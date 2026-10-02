@@ -1,0 +1,5 @@
+# False positive: RSA PEM header replacement in key parser (Issue #6)
+9020dc6fe66b65be4a20dc128cae787a4c67e5af:auth-service/src/main/java/com/cryptoexchange/auth/security/JwtTokenProvider.java:private-key:142
+
+# False positive: Mock RSA key pair formatted as PEM in unit test (Issue #6)
+43f9c97c9c60d55a67e8e6981c37a2f5c0a20048:auth-service/src/test/java/com/cryptoexchange/auth/security/JwtTokenProviderTest.java:private-key:89

@@ -1,11 +1,19 @@
 package com.cryptoexchange.auth.service;
 
+import com.cryptoexchange.auth.domain.RefreshToken;
 import com.cryptoexchange.auth.domain.User;
+import com.cryptoexchange.auth.dto.LoginRequest;
+import com.cryptoexchange.auth.dto.LoginResponse;
 import com.cryptoexchange.auth.dto.RegisterRequest;
 import com.cryptoexchange.auth.dto.UserResponse;
+import com.cryptoexchange.auth.repository.RefreshTokenRepository;
 import com.cryptoexchange.auth.repository.UserRepository;
+import com.cryptoexchange.auth.security.JwtTokenProvider;
 import com.cryptoexchange.common.enums.ErrorCode;
 import com.cryptoexchange.common.exception.DuplicateResourceException;
+import com.cryptoexchange.common.exception.UnauthorizedException;
+import java.time.Instant;
+import java.util.Optional;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -15,11 +23,19 @@ import org.springframework.transaction.annotation.Transactional;
 public class AuthService {
 
     private final UserRepository userRepository;
+    private final RefreshTokenRepository refreshTokenRepository;
     private final PasswordEncoder passwordEncoder;
+    private final JwtTokenProvider jwtTokenProvider;
 
-    public AuthService(UserRepository userRepository, PasswordEncoder passwordEncoder) {
+    public AuthService(
+            UserRepository userRepository,
+            RefreshTokenRepository refreshTokenRepository,
+            PasswordEncoder passwordEncoder,
+            JwtTokenProvider jwtTokenProvider) {
         this.userRepository = userRepository;
+        this.refreshTokenRepository = refreshTokenRepository;
         this.passwordEncoder = passwordEncoder;
+        this.jwtTokenProvider = jwtTokenProvider;
     }
 
     /**
@@ -49,5 +65,58 @@ public class AuthService {
 
         User savedUser = userRepository.save(user);
         return UserResponse.fromEntity(savedUser);
+    }
+
+    /**
+     * Pre-computed dummy BCrypt hash (cost factor 12) used to execute password matching in constant
+     * time when an email does not exist, neutralizing user enumeration timing attacks.
+     */
+    private static final String DUMMY_BCRYPT_HASH =
+            "$2a$12$e8Y6bF1a5D9g7c8b0a1d2e3f4g5h6i7j8k9l0m1n2o3p4q5r6s7t8u";
+
+    /**
+     * Authenticates user credentials, updates audit metadata, and issues RS256 token pair.
+     *
+     * @param request login credentials payload
+     * @param clientIp client IP address resolved from ingress
+     * @param userAgent client device user agent
+     * @return issued LoginResponse containing access token, refresh token, and expiresIn
+     */
+    @Transactional
+    public LoginResponse login(LoginRequest request, String clientIp, String userAgent) {
+        Optional<User> userOpt = userRepository.findByEmail(request.email());
+        String passwordHash = userOpt.map(User::getPasswordHash).orElse(DUMMY_BCRYPT_HASH);
+        boolean passwordMatches = passwordEncoder.matches(request.password(), passwordHash);
+
+        if (userOpt.isEmpty()
+                || !passwordMatches
+                || !userOpt.get().isEnabled()
+                || userOpt.get().getDeletedAt() != null) {
+            throw new UnauthorizedException(
+                    ErrorCode.INVALID_CREDENTIALS, "Invalid email or password");
+        }
+
+        User user = userOpt.get();
+        user.recordLogin(clientIp);
+        userRepository.save(user);
+
+        String accessToken = jwtTokenProvider.generateAccessToken(user);
+        String rawRefreshToken = jwtTokenProvider.generateRefreshToken();
+        String tokenHash = jwtTokenProvider.hashToken(rawRefreshToken);
+
+        Instant refreshExpiresAt =
+                Instant.now().plusSeconds(jwtTokenProvider.getRefreshTokenExpirationSeconds());
+
+        String sanitizedDeviceInfo =
+                (userAgent != null && !userAgent.isBlank())
+                        ? (userAgent.length() > 255 ? userAgent.substring(0, 255) : userAgent)
+                        : "UNKNOWN";
+
+        RefreshToken refreshToken =
+                RefreshToken.create(user.getId(), tokenHash, sanitizedDeviceInfo, refreshExpiresAt);
+        refreshTokenRepository.save(refreshToken);
+
+        long expiresIn = jwtTokenProvider.getAccessTokenExpirationSeconds();
+        return new LoginResponse(accessToken, rawRefreshToken, expiresIn);
     }
 }

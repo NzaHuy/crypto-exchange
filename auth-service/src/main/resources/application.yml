@@ -21,6 +21,13 @@ spring:
 server:
   port: 8081
 
+jwt:
+  access-token-expiration-seconds: 900
+  refresh-token-expiration-seconds: 604800
+  issuer: crypto-exchange
+  private-key: ${AUTH_JWT_PRIVATE_KEY:}
+  public-key: ${AUTH_JWT_PUBLIC_KEY:}
+
 management:
   endpoints:
     web:

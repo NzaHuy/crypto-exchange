@@ -3,18 +3,27 @@ package com.cryptoexchange.auth.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.cryptoexchange.auth.domain.User;
 import com.cryptoexchange.auth.domain.UserRole;
+import com.cryptoexchange.auth.dto.LoginRequest;
+import com.cryptoexchange.auth.dto.LoginResponse;
 import com.cryptoexchange.auth.dto.RegisterRequest;
 import com.cryptoexchange.auth.dto.UserResponse;
+import com.cryptoexchange.auth.repository.RefreshTokenRepository;
 import com.cryptoexchange.auth.repository.UserRepository;
+import com.cryptoexchange.auth.security.JwtTokenProvider;
 import com.cryptoexchange.common.enums.ErrorCode;
 import com.cryptoexchange.common.exception.DuplicateResourceException;
+import com.cryptoexchange.common.exception.UnauthorizedException;
 import java.time.Instant;
+import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -28,14 +37,17 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 class AuthServiceTest {
 
     @Mock private UserRepository userRepository;
-
+    @Mock private RefreshTokenRepository refreshTokenRepository;
     @Mock private PasswordEncoder passwordEncoder;
+    @Mock private JwtTokenProvider jwtTokenProvider;
 
     private AuthService authService;
 
     @BeforeEach
     void setUp() {
-        authService = new AuthService(userRepository, passwordEncoder);
+        authService =
+                new AuthService(
+                        userRepository, refreshTokenRepository, passwordEncoder, jwtTokenProvider);
     }
 
     @Test
@@ -173,5 +185,188 @@ class AuthServiceTest {
                 .hasMessageContaining("username")
                 .extracting(e -> ((DuplicateResourceException) e).getErrorCode())
                 .isEqualTo(ErrorCode.USER_ALREADY_EXISTS);
+    }
+
+    @Test
+    @DisplayName("Should successfully login, update audit fields, and return issued token pair")
+    void login_withValidCredentials_updatesAuditAndReturnsTokens() {
+        LoginRequest request = new LoginRequest("alice@crypto.local", "SecurePass123");
+        String rawPassword = "SecurePass123";
+        String encodedHash = "$2a$12$e8Y6bF1a5D...";
+        UUID userId = UUID.randomUUID();
+
+        User user =
+                User.builder()
+                        .id(userId)
+                        .email("alice@crypto.local")
+                        .username("alice_trader")
+                        .passwordHash(encodedHash)
+                        .role(UserRole.ROLE_USER)
+                        .enabled(true)
+                        .build();
+
+        when(userRepository.findByEmail("alice@crypto.local")).thenReturn(Optional.of(user));
+        when(passwordEncoder.matches(rawPassword, encodedHash)).thenReturn(true);
+        when(jwtTokenProvider.generateAccessToken(user)).thenReturn("mock.access.token");
+        when(jwtTokenProvider.generateRefreshToken()).thenReturn("mock-refresh-token-opaque");
+        when(jwtTokenProvider.hashToken("mock-refresh-token-opaque"))
+                .thenReturn("abcdef1234567890hash");
+        when(jwtTokenProvider.getRefreshTokenExpirationSeconds()).thenReturn(604800L);
+        when(jwtTokenProvider.getAccessTokenExpirationSeconds()).thenReturn(900L);
+        when(userRepository.save(any(User.class))).thenReturn(user);
+
+        LoginResponse response = authService.login(request, "192.168.1.100", "Mozilla/5.0 Chrome");
+
+        assertThat(response).isNotNull();
+        assertThat(response.accessToken()).isEqualTo("mock.access.token");
+        assertThat(response.refreshToken()).isEqualTo("mock-refresh-token-opaque");
+        assertThat(response.expiresIn()).isEqualTo(900L);
+
+        verify(userRepository)
+                .save(
+                        argThat(
+                                u ->
+                                        "192.168.1.100".equals(u.getLastLoginIp())
+                                                && u.getLastLoginAt() != null));
+        verify(refreshTokenRepository)
+                .save(
+                        argThat(
+                                rt ->
+                                        rt.getUserId().equals(userId)
+                                                && rt.getTokenHash().equals("abcdef1234567890hash")
+                                                && rt.getDeviceInfo().equals("Mozilla/5.0 Chrome")
+                                                && !rt.isRevoked()));
+    }
+
+    @Test
+    @DisplayName("Should throw UnauthorizedException when password does not match")
+    void login_withInvalidPassword_throwsUnauthorizedException() {
+        LoginRequest request = new LoginRequest("alice@crypto.local", "WrongPassword");
+        User user =
+                User.builder()
+                        .id(UUID.randomUUID())
+                        .email("alice@crypto.local")
+                        .username("alice_trader")
+                        .passwordHash("hashed")
+                        .enabled(true)
+                        .build();
+
+        when(userRepository.findByEmail("alice@crypto.local")).thenReturn(Optional.of(user));
+        when(passwordEncoder.matches("WrongPassword", "hashed")).thenReturn(false);
+
+        assertThatThrownBy(() -> authService.login(request, "127.0.0.1", "Agent"))
+                .isInstanceOf(UnauthorizedException.class)
+                .hasMessage("Invalid email or password")
+                .extracting(e -> ((UnauthorizedException) e).getErrorCode())
+                .isEqualTo(ErrorCode.INVALID_CREDENTIALS);
+
+        verify(refreshTokenRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName(
+            "Should throw UnauthorizedException and execute dummy password match when email is not found")
+    void login_withUnknownEmail_throwsUnauthorizedException() {
+        LoginRequest request = new LoginRequest("unknown@crypto.local", "SecurePass123");
+
+        when(userRepository.findByEmail("unknown@crypto.local")).thenReturn(Optional.empty());
+        when(passwordEncoder.matches(eq("SecurePass123"), anyString())).thenReturn(false);
+
+        assertThatThrownBy(() -> authService.login(request, "127.0.0.1", "Agent"))
+                .isInstanceOf(UnauthorizedException.class)
+                .hasMessage("Invalid email or password")
+                .extracting(e -> ((UnauthorizedException) e).getErrorCode())
+                .isEqualTo(ErrorCode.INVALID_CREDENTIALS);
+
+        verify(passwordEncoder).matches(eq("SecurePass123"), anyString());
+        verify(refreshTokenRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName(
+            "Should truncate last_login_ip to 45 characters when client IP is excessively long")
+    void login_withLongClientIp_truncatesIpTo45Characters() {
+        LoginRequest request = new LoginRequest("alice@crypto.local", "SecurePass123");
+        User user =
+                User.builder()
+                        .id(UUID.randomUUID())
+                        .email("alice@crypto.local")
+                        .username("alice_trader")
+                        .passwordHash("hashed")
+                        .enabled(true)
+                        .build();
+
+        String longIp =
+                "2001:0db8:85a3:0000:0000:8a2e:0370:7334:extra:very:long:spoofed:ip:address";
+
+        when(userRepository.findByEmail("alice@crypto.local")).thenReturn(Optional.of(user));
+        when(passwordEncoder.matches("SecurePass123", "hashed")).thenReturn(true);
+        when(jwtTokenProvider.generateAccessToken(user)).thenReturn("mock.access.token");
+        when(jwtTokenProvider.generateRefreshToken()).thenReturn("mock-refresh-token");
+        when(jwtTokenProvider.hashToken("mock-refresh-token")).thenReturn("hash");
+        when(jwtTokenProvider.getRefreshTokenExpirationSeconds()).thenReturn(604800L);
+        when(jwtTokenProvider.getAccessTokenExpirationSeconds()).thenReturn(900L);
+        when(userRepository.save(any(User.class))).thenReturn(user);
+
+        authService.login(request, longIp, "Agent");
+
+        verify(userRepository)
+                .save(
+                        argThat(
+                                u ->
+                                        u.getLastLoginIp() != null
+                                                && u.getLastLoginIp().length() == 45
+                                                && longIp.startsWith(u.getLastLoginIp())));
+    }
+
+    @Test
+    @DisplayName("Should throw UnauthorizedException when account is disabled")
+    void login_withDisabledAccount_throwsUnauthorizedException() {
+        LoginRequest request = new LoginRequest("disabled@crypto.local", "SecurePass123");
+        User user =
+                User.builder()
+                        .id(UUID.randomUUID())
+                        .email("disabled@crypto.local")
+                        .username("disabled_user")
+                        .passwordHash("hashed")
+                        .enabled(false)
+                        .build();
+
+        when(userRepository.findByEmail("disabled@crypto.local")).thenReturn(Optional.of(user));
+        when(passwordEncoder.matches("SecurePass123", "hashed")).thenReturn(true);
+
+        assertThatThrownBy(() -> authService.login(request, "127.0.0.1", "Agent"))
+                .isInstanceOf(UnauthorizedException.class)
+                .hasMessage("Invalid email or password")
+                .extracting(e -> ((UnauthorizedException) e).getErrorCode())
+                .isEqualTo(ErrorCode.INVALID_CREDENTIALS);
+
+        verify(refreshTokenRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Should throw UnauthorizedException when account is soft-deleted")
+    void login_withSoftDeletedAccount_throwsUnauthorizedException() {
+        LoginRequest request = new LoginRequest("deleted@crypto.local", "SecurePass123");
+        User user =
+                User.builder()
+                        .id(UUID.randomUUID())
+                        .email("deleted@crypto.local")
+                        .username("deleted_user")
+                        .passwordHash("hashed")
+                        .enabled(true)
+                        .deletedAt(Instant.now())
+                        .build();
+
+        when(userRepository.findByEmail("deleted@crypto.local")).thenReturn(Optional.of(user));
+        when(passwordEncoder.matches("SecurePass123", "hashed")).thenReturn(true);
+
+        assertThatThrownBy(() -> authService.login(request, "127.0.0.1", "Agent"))
+                .isInstanceOf(UnauthorizedException.class)
+                .hasMessage("Invalid email or password")
+                .extracting(e -> ((UnauthorizedException) e).getErrorCode())
+                .isEqualTo(ErrorCode.INVALID_CREDENTIALS);
+
+        verify(refreshTokenRepository, never()).save(any());
     }
 }

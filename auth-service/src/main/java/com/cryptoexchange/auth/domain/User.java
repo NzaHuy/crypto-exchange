@@ -204,6 +204,21 @@ public class User {
         this.lastLoginIp = lastLoginIp;
     }
 
+    /**
+     * Updates authentication audit metadata, sanitizing and truncating IP address to VARCHAR(45).
+     *
+     * @param clientIp client IP address resolved from ingress
+     */
+    public void recordLogin(String clientIp) {
+        this.lastLoginAt = Instant.now();
+        if (clientIp != null && !clientIp.isBlank()) {
+            String trimmedIp = clientIp.trim();
+            this.lastLoginIp = (trimmedIp.length() > 45) ? trimmedIp.substring(0, 45) : trimmedIp;
+        } else {
+            this.lastLoginIp = null;
+        }
+    }
+
     public Instant getDeletedAt() {
         return deletedAt;
     }
