@@ -76,10 +76,6 @@ public final class DefaultWebSocketTokenValidator implements WebSocketTokenValid
         }
     }
 
-    public PublicKey getPublicKey() {
-        return publicKey;
-    }
-
     private static PublicKey resolvePublicKey(GatewayJwtProperties properties) {
         if (properties != null
                 && properties.publicKey() != null

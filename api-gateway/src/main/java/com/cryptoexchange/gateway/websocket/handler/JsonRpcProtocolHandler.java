@@ -53,12 +53,19 @@ public class JsonRpcProtocolHandler {
      * null if the message is a notification or keepalive PONG requiring no response.
      */
     public String handle(String sessionId, String textPayload) {
-        // Enforce rate limiting before JSON parsing to protect gateway from parser DoS
+        // Enforce rate limiting before processing
         if (!rateLimiter.tryAcquire(sessionId)) {
             log.warn("Rate limit exceeded for session {}", sessionId);
+            Object id = null;
+            try {
+                JsonNode quickNode = objectMapper.readTree(textPayload);
+                id = extractId(quickNode);
+            } catch (Exception ignored) {
+                // Malformed payloads keep null id
+            }
             return serialize(
                     JsonRpcResponse.error(
-                            null,
+                            id,
                             JsonRpcError.rateLimitExceeded(
                                     "Rate limit exceeded: maximum 5 control messages per"
                                             + " second")));
@@ -86,9 +93,6 @@ public class JsonRpcProtocolHandler {
         Object id = extractId(rootNode);
 
         if (!rootNode.has("method") || !rootNode.get("method").isTextual()) {
-            if (isNotification) {
-                return null;
-            }
             return serialize(
                     JsonRpcResponse.error(
                             id, JsonRpcError.invalidRequest("Missing or invalid 'method' field")));
@@ -213,39 +217,35 @@ public class JsonRpcProtocolHandler {
         return null;
     }
 
-    private record StreamExtractionResult(List<String> streams, JsonRpcResponse errorResponse) {}
+    private record StreamExtractionResult(List<String> streams, JsonRpcResponse errorResponse) {
+        static StreamExtractionResult error(Object id, String message) {
+            return new StreamExtractionResult(
+                    null, JsonRpcResponse.error(id, JsonRpcError.invalidParams(message)));
+        }
+    }
 
     private StreamExtractionResult extractAndValidateStreams(JsonNode rootNode, Object id) {
         if (!rootNode.has("params") || !rootNode.get("params").isArray()) {
-            return new StreamExtractionResult(
-                    null,
-                    JsonRpcResponse.error(id, JsonRpcError.invalidParams(PARAMS_ARRAY_ERROR)));
+            return StreamExtractionResult.error(id, PARAMS_ARRAY_ERROR);
         }
 
         JsonNode paramsArray = rootNode.get("params");
         if (paramsArray.isEmpty()) {
-            return new StreamExtractionResult(
-                    null,
-                    JsonRpcResponse.error(id, JsonRpcError.invalidParams(PARAMS_ARRAY_ERROR)));
+            return StreamExtractionResult.error(id, PARAMS_ARRAY_ERROR);
         }
 
         List<String> streams = new ArrayList<>();
         for (JsonNode item : paramsArray) {
             if (!item.isTextual() || item.asText().isBlank()) {
-                return new StreamExtractionResult(
-                        null,
-                        JsonRpcResponse.error(id, JsonRpcError.invalidParams(PARAMS_ARRAY_ERROR)));
+                return StreamExtractionResult.error(id, PARAMS_ARRAY_ERROR);
             }
             String stream = item.asText().trim().toLowerCase();
             if (!subscriptionRegistry.isValidStream(stream)) {
-                return new StreamExtractionResult(
-                        null,
-                        JsonRpcResponse.error(
-                                id,
-                                JsonRpcError.invalidParams(
-                                        "Invalid stream format: '"
-                                                + stream
-                                                + "'. Expected format: {symbol}@{streamType}")));
+                return StreamExtractionResult.error(
+                        id,
+                        "Invalid stream format: '"
+                                + stream
+                                + "'. Expected format: {symbol}@{streamType}");
             }
             streams.add(stream);
         }

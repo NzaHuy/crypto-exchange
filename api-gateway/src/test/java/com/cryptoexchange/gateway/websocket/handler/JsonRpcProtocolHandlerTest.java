@@ -83,6 +83,14 @@ class JsonRpcProtocolHandlerTest {
         assertThat(node.get("jsonrpc").asText()).isEqualTo("2.0");
         assertThat(node.get("error").get("code").asInt()).isEqualTo(JsonRpcError.INVALID_REQUEST);
         assertThat(node.get("id").asLong()).isEqualTo(1L);
+
+        // Payload with no method and no id must return -32600 Invalid Request with null id
+        String emptyResponse = handler.handle("session-1", "{}");
+        assertThat(emptyResponse).isNotNull();
+        JsonNode emptyNode = objectMapper.readTree(emptyResponse);
+        assertThat(emptyNode.get("error").get("code").asInt())
+                .isEqualTo(JsonRpcError.INVALID_REQUEST);
+        assertThat(emptyNode.get("id").isNull()).isTrue();
     }
 
     @Test
@@ -359,12 +367,13 @@ class JsonRpcProtocolHandlerTest {
             assertThat(node.has("error")).isFalse();
         }
 
-        // 6th message in same second should trigger rate limit error
+        // 6th message in same second should trigger rate limit error and preserve id
         String rateLimitedResp = handler.handle("session-rate-limit", pingPayload);
         JsonNode node = objectMapper.readTree(rateLimitedResp);
         assertThat(node.get("error").get("code").asInt())
                 .isEqualTo(JsonRpcError.RATE_LIMIT_EXCEEDED);
         assertThat(node.get("error").get("message").asText()).contains("Rate limit exceeded");
+        assertThat(node.get("id").asLong()).isEqualTo(1L);
     }
 
     @Test

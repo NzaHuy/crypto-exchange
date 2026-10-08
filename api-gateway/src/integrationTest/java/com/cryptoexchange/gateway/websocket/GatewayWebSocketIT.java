@@ -365,6 +365,7 @@ class GatewayWebSocketIT {
             assertThat(throttledNode.get("error").get("code").asInt()).isEqualTo(-32000);
             assertThat(throttledNode.get("error").get("message").asText())
                     .contains("Rate limit exceeded");
+            assertThat(throttledNode.get("id").asLong()).isEqualTo(1L);
         }
     }
 }
