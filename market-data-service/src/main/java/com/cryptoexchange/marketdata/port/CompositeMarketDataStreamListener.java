@@ -6,9 +6,9 @@ import com.cryptoexchange.marketdata.domain.reference.ReferenceTicker;
 import com.cryptoexchange.marketdata.domain.reference.ReferenceTrade;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Component;
 
@@ -28,7 +28,6 @@ public class CompositeMarketDataStreamListener implements MarketDataStreamListen
 
     private final List<MarketDataStreamListener> listeners;
 
-    @Autowired
     public CompositeMarketDataStreamListener(List<MarketDataStreamListener> candidateListeners) {
         Objects.requireNonNull(candidateListeners, "candidateListeners must not be null");
         this.listeners =
@@ -47,57 +46,32 @@ public class CompositeMarketDataStreamListener implements MarketDataStreamListen
 
     @Override
     public void onTrade(ReferenceTrade trade) {
-        for (MarketDataStreamListener listener : listeners) {
-            try {
-                listener.onTrade(trade);
-            } catch (Exception e) {
-                log.error(
-                        "Error dispatching onTrade to {}: {}",
-                        listener.getClass().getSimpleName(),
-                        e.getMessage(),
-                        e);
-            }
-        }
+        dispatch("onTrade", listener -> listener.onTrade(trade));
     }
 
     @Override
     public void onCandle(ReferenceCandle candle) {
-        for (MarketDataStreamListener listener : listeners) {
-            try {
-                listener.onCandle(candle);
-            } catch (Exception e) {
-                log.error(
-                        "Error dispatching onCandle to {}: {}",
-                        listener.getClass().getSimpleName(),
-                        e.getMessage(),
-                        e);
-            }
-        }
+        dispatch("onCandle", listener -> listener.onCandle(candle));
     }
 
     @Override
     public void onTicker(ReferenceTicker ticker) {
-        for (MarketDataStreamListener listener : listeners) {
-            try {
-                listener.onTicker(ticker);
-            } catch (Exception e) {
-                log.error(
-                        "Error dispatching onTicker to {}: {}",
-                        listener.getClass().getSimpleName(),
-                        e.getMessage(),
-                        e);
-            }
-        }
+        dispatch("onTicker", listener -> listener.onTicker(ticker));
     }
 
     @Override
     public void onOrderBook(ReferenceOrderBook orderBook) {
+        dispatch("onOrderBook", listener -> listener.onOrderBook(orderBook));
+    }
+
+    private void dispatch(String eventName, Consumer<MarketDataStreamListener> action) {
         for (MarketDataStreamListener listener : listeners) {
             try {
-                listener.onOrderBook(orderBook);
+                action.accept(listener);
             } catch (Exception e) {
                 log.error(
-                        "Error dispatching onOrderBook to {}: {}",
+                        "Error dispatching {} to {}: {}",
+                        eventName,
                         listener.getClass().getSimpleName(),
                         e.getMessage(),
                         e);

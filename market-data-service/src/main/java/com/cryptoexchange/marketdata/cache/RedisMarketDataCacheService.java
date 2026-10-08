@@ -18,7 +18,6 @@ import java.util.Objects;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
@@ -50,25 +49,22 @@ public class RedisMarketDataCacheService implements MarketDataStreamListener {
     private final ObjectMapper objectMapper;
     private final Counter redisErrorCounter;
 
-    @Autowired
     public RedisMarketDataCacheService(
             StringRedisTemplate redisTemplate,
             ObjectMapper objectMapper,
-            @Autowired(required = false) MeterRegistry meterRegistry) {
+            Optional<MeterRegistry> meterRegistry) {
         this.redisTemplate =
                 Objects.requireNonNull(redisTemplate, "redisTemplate must not be null");
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper must not be null");
         this.redisErrorCounter =
-                meterRegistry != null
-                        ? Counter.builder("marketdata.redis.errors")
-                                .description("Count of failed Redis market data cache operations")
-                                .register(meterRegistry)
-                        : null;
-    }
-
-    public RedisMarketDataCacheService(
-            StringRedisTemplate redisTemplate, ObjectMapper objectMapper) {
-        this(redisTemplate, objectMapper, null);
+                Objects.requireNonNull(meterRegistry, "meterRegistry must not be null")
+                        .map(
+                                registry ->
+                                        Counter.builder("marketdata.redis.errors")
+                                                .description(
+                                                        "Count of failed Redis market data cache operations")
+                                                .register(registry))
+                        .orElse(null);
     }
 
     @Override
@@ -80,47 +76,43 @@ public class RedisMarketDataCacheService implements MarketDataStreamListener {
     @Override
     public void onTicker(ReferenceTicker ticker) {
         Objects.requireNonNull(ticker, "ticker must not be null");
-        String key = buildTickerKey(ticker.symbol());
-        try {
-            RedisTickerCacheDto dto = RedisTickerCacheDto.fromDomain(ticker);
-            String json = objectMapper.writeValueAsString(dto);
-            redisTemplate.opsForValue().set(key, json);
-            log.trace("Updated Redis ticker cache for key '{}'", key);
-        } catch (JsonProcessingException | RuntimeException e) {
-            handleError("onTicker", key, e);
-        }
+        writeSnapshot(
+                "ticker", buildTickerKey(ticker.symbol()), RedisTickerCacheDto.fromDomain(ticker));
     }
 
     @Override
     public void onCandle(ReferenceCandle candle) {
         Objects.requireNonNull(candle, "candle must not be null");
-        if (candle.interval() != CandleInterval.ONE_MINUTE) {
-            log.trace("Skipping Redis live cache update for non-1m candle: {}", candle.interval());
+        if (candle.interval() != CandleInterval.ONE_MINUTE || candle.isClosed()) {
+            log.trace(
+                    "Skipping Redis live cache update for non-1m or closed candle: interval={}, isClosed={}",
+                    candle.interval(),
+                    candle.isClosed());
             return;
         }
 
-        String key = buildLiveCandleKey(candle.symbol(), candle.interval());
-        try {
-            RedisCandleCacheDto dto = RedisCandleCacheDto.fromDomain(candle);
-            String json = objectMapper.writeValueAsString(dto);
-            redisTemplate.opsForValue().set(key, json);
-            log.trace("Updated Redis live candle cache for key '{}'", key);
-        } catch (JsonProcessingException | RuntimeException e) {
-            handleError("onCandle", key, e);
-        }
+        writeSnapshot(
+                "candle",
+                buildLiveCandleKey(candle.symbol(), candle.interval()),
+                RedisCandleCacheDto.fromDomain(candle));
     }
 
     @Override
     public void onOrderBook(ReferenceOrderBook orderBook) {
         Objects.requireNonNull(orderBook, "orderBook must not be null");
-        String key = buildDepthKey(orderBook.symbol());
+        writeSnapshot(
+                "depth",
+                buildDepthKey(orderBook.symbol()),
+                RedisOrderBookCacheDto.fromDomain(orderBook));
+    }
+
+    private void writeSnapshot(String operation, String key, Object dto) {
         try {
-            RedisOrderBookCacheDto dto = RedisOrderBookCacheDto.fromDomain(orderBook);
             String json = objectMapper.writeValueAsString(dto);
             redisTemplate.opsForValue().set(key, json);
-            log.trace("Updated Redis depth cache for key '{}'", key);
+            log.trace("Updated Redis {} cache for key '{}'", operation, key);
         } catch (JsonProcessingException | RuntimeException e) {
-            handleError("onOrderBook", key, e);
+            handleError(operation, key, e);
         }
     }
 

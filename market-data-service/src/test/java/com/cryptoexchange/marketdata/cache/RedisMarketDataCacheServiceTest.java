@@ -55,7 +55,9 @@ class RedisMarketDataCacheServiceTest {
         objectMapper = new ObjectMapper();
         meterRegistry = new SimpleMeterRegistry();
         org.mockito.Mockito.lenient().when(redisTemplate.opsForValue()).thenReturn(valueOperations);
-        cacheService = new RedisMarketDataCacheService(redisTemplate, objectMapper, meterRegistry);
+        cacheService =
+                new RedisMarketDataCacheService(
+                        redisTemplate, objectMapper, Optional.of(meterRegistry));
     }
 
     @Test
@@ -147,6 +149,26 @@ class RedisMarketDataCacheServiceTest {
                         false);
 
         cacheService.onCandle(fiveMinCandle);
+
+        verify(valueOperations, never()).set(anyString(), anyString());
+    }
+
+    @Test
+    void shouldSkipClosed1mCandleUpdates() {
+        ReferenceCandle closedCandle =
+                new ReferenceCandle(
+                        btcUsdt,
+                        CandleInterval.ONE_MINUTE,
+                        Instant.now(),
+                        Instant.now().plusSeconds(60),
+                        BigDecimal.TEN,
+                        BigDecimal.TEN,
+                        BigDecimal.TEN,
+                        BigDecimal.TEN,
+                        BigDecimal.ONE,
+                        true);
+
+        cacheService.onCandle(closedCandle);
 
         verify(valueOperations, never()).set(anyString(), anyString());
     }

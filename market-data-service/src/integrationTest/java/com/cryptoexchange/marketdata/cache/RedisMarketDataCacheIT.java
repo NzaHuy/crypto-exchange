@@ -223,6 +223,39 @@ class RedisMarketDataCacheIT {
         assertThat(candle.low()).isEqualTo("28480.00");
         assertThat(candle.volume()).isEqualTo("24.5000");
         assertThat(candle.isClosed()).isFalse();
+
+        // Closed candle frame (x=true) must NOT overwrite live forming candle cache
+        String closedKlineFrame =
+                """
+                {
+                  "stream": "btcusdt@kline_1m",
+                  "data": {
+                    "e": "kline",
+                    "E": 1672515840000,
+                    "s": "BTCUSDT",
+                    "k": {
+                      "t": 1672515780000,
+                      "T": 1672515839999,
+                      "s": "BTCUSDT",
+                      "i": "1m",
+                      "o": "28500.00",
+                      "c": "28700.00",
+                      "h": "28700.00",
+                      "l": "28480.00",
+                      "v": "25.0000",
+                      "x": true
+                    }
+                  }
+                }
+                """;
+        parser.parseAndDispatch(closedKlineFrame, streamListener);
+
+        Optional<RedisCandleCacheDto> afterClosed =
+                cacheService.getLiveCandle(btcUsdt, CandleInterval.ONE_MINUTE);
+        assertThat(afterClosed).isPresent();
+        // Price remains from forming candle (28620.00), not overwritten by closed candle (28700.00)
+        assertThat(afterClosed.get().close()).isEqualTo("28620.00");
+        assertThat(afterClosed.get().isClosed()).isFalse();
     }
 
     @Test
