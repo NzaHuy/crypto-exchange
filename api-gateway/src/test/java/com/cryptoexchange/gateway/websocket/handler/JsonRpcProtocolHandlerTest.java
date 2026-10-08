@@ -472,4 +472,41 @@ class JsonRpcProtocolHandlerTest {
         assertThat(registry.getSessionUserId("session-1")).isEmpty();
         assertThat(registry.getSubscriptions("session-1")).doesNotContain("account@order");
     }
+
+    @Test
+    @DisplayName(
+            "Should not consume rate limit on PONG and should never throttle keepalive PONG responses")
+    void shouldNotConsumeRateLimitOnPongAndNeverThrottleKeepalivePong() throws Exception {
+        String pongPayloadWithId = "{\"method\":\"PONG\",\"id\":99}";
+        String pongPayloadNotification = "{\"method\":\"PONG\"}";
+        String listSubPayload = "{\"method\":\"LIST_SUBSCRIPTIONS\",\"id\":1}";
+
+        // Verify PONG does not consume rate limit: send 5 PONGs first
+        for (int i = 0; i < 5; i++) {
+            String resp = handler.handle("session-pong-test", pongPayloadWithId);
+            assertThat(resp).isNull();
+        }
+
+        // Now verify we still have full quota for regular commands (5 allowed)
+        for (int i = 0; i < 5; i++) {
+            String resp = handler.handle("session-pong-test", listSubPayload);
+            assertThat(resp).isNotNull();
+            JsonNode respNode = objectMapper.readTree(resp);
+            assertThat(respNode.has("result")).isTrue();
+        }
+
+        // 6th command is rate limited
+        String rateLimited = handler.handle("session-pong-test", listSubPayload);
+        JsonNode rateLimitedNode = objectMapper.readTree(rateLimited);
+        assertThat(rateLimitedNode.get("error").get("code").asInt())
+                .isEqualTo(JsonRpcError.RATE_LIMIT_EXCEEDED);
+
+        // Keepalive PONG sent while session is throttled MUST still be accepted and return null
+        String throttledPongResp = handler.handle("session-pong-test", pongPayloadWithId);
+        assertThat(throttledPongResp).isNull();
+
+        String throttledPongNotifResp =
+                handler.handle("session-pong-test", pongPayloadNotification);
+        assertThat(throttledPongNotifResp).isNull();
+    }
 }

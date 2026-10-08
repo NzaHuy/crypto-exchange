@@ -78,7 +78,7 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
         if (subscribedStreams != null) {
             synchronized (subscribedStreams) {
                 for (String stream : subscribedStreams) {
-                    removeSessionFromPublicStream(stream, sessionId);
+                    removeSessionFromStream(stream, sessionId);
                 }
                 subscribedStreams.clear();
             }
@@ -181,20 +181,17 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
             for (String stream : streams) {
                 String normalized = normalizeStream(stream);
                 currentSubscriptions.remove(normalized);
-                removeSessionFromPublicStream(normalized, sessionId);
+                removeSessionFromStream(normalized, sessionId);
             }
         }
         log.debug("Session {} unsubscribed from {} stream(s)", sessionId, streams.size());
         return true;
     }
 
-    private void removeSessionFromPublicStream(String stream, String sessionId) {
-        if (!isPrivateStream(stream)) {
-            removeSessionFromStream(stream, sessionId);
-        }
-    }
-
     private void removeSessionFromStream(String stream, String sessionId) {
+        if (isPrivateStream(stream)) {
+            return;
+        }
         streamToSessions.computeIfPresent(
                 stream,
                 (key, sessions) -> {
@@ -313,12 +310,7 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
         String previousUserId = sessionToUser.put(sessionId, userId);
         if (previousUserId != null && !previousUserId.equals(userId)) {
             removeSessionFromUser(previousUserId, sessionId);
-            Set<String> streams = sessionToStreams.get(sessionId);
-            if (streams != null) {
-                synchronized (streams) {
-                    streams.removeIf(DefaultWebSocketSubscriptionRegistry::isPrivateStream);
-                }
-            }
+            purgePrivateStreams(sessionId);
         }
         userToSessions.computeIfAbsent(userId, k -> ConcurrentHashMap.newKeySet()).add(sessionId);
         log.debug("Authenticated session {} for user {}", sessionId, userId);
@@ -329,13 +321,17 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
         String userId = sessionToUser.remove(sessionId);
         if (userId != null) {
             removeSessionFromUser(userId, sessionId);
-            Set<String> streams = sessionToStreams.get(sessionId);
-            if (streams != null) {
-                synchronized (streams) {
-                    streams.removeIf(DefaultWebSocketSubscriptionRegistry::isPrivateStream);
-                }
-            }
+            purgePrivateStreams(sessionId);
             log.debug("De-authenticated session {} and purged private streams", sessionId);
+        }
+    }
+
+    private void purgePrivateStreams(String sessionId) {
+        Set<String> streams = sessionToStreams.get(sessionId);
+        if (streams != null) {
+            synchronized (streams) {
+                streams.removeIf(DefaultWebSocketSubscriptionRegistry::isPrivateStream);
+            }
         }
     }
 

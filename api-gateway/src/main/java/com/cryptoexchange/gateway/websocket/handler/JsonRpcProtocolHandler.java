@@ -60,13 +60,11 @@ public class JsonRpcProtocolHandler {
      * null if the message is a notification or keepalive PONG requiring no response.
      */
     public String handle(String sessionId, String textPayload) {
-        boolean rateLimitAcquired = rateLimiter.tryAcquire(sessionId);
-
         JsonNode rootNode;
         try {
             rootNode = objectMapper.readTree(textPayload);
         } catch (JsonProcessingException e) {
-            if (!rateLimitAcquired) {
+            if (!rateLimiter.tryAcquire(sessionId)) {
                 log.warn("Rate limit exceeded for session {} with malformed JSON", sessionId);
                 return rateLimitError(null);
             }
@@ -79,7 +77,7 @@ public class JsonRpcProtocolHandler {
         }
 
         if (rootNode == null || !rootNode.isObject()) {
-            if (!rateLimitAcquired) {
+            if (!rateLimiter.tryAcquire(sessionId)) {
                 log.warn("Rate limit exceeded for session {} with non-object JSON", sessionId);
                 return rateLimitError(null);
             }
@@ -88,10 +86,19 @@ public class JsonRpcProtocolHandler {
                             null, JsonRpcError.invalidRequest("Payload must be a JSON object")));
         }
 
+        // PONG is a keepalive heartbeat acknowledgment from client; server logs and does not reply.
+        // It never consumes control rate limit quota or returns rate-limit error responses.
+        if (rootNode.has("method")
+                && rootNode.get("method").isTextual()
+                && METHOD_PONG.equals(rootNode.get("method").asText())) {
+            log.debug("Received keepalive PONG from session {}", sessionId);
+            return null;
+        }
+
         boolean isNotification = !rootNode.has("id");
         Object id = extractId(rootNode);
 
-        if (!rateLimitAcquired) {
+        if (!rateLimiter.tryAcquire(sessionId)) {
             log.warn("Rate limit exceeded for session {}", sessionId);
             if (isNotification) {
                 return null;
@@ -106,12 +113,6 @@ public class JsonRpcProtocolHandler {
         }
 
         String method = rootNode.get("method").asText();
-
-        // PONG is a keepalive heartbeat acknowledgment from client; server logs and does not reply
-        if (METHOD_PONG.equals(method)) {
-            log.debug("Received keepalive PONG from session {}", sessionId);
-            return null;
-        }
 
         JsonRpcResponse response =
                 switch (method) {
