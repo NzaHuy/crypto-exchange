@@ -8,6 +8,7 @@ dependencies {
     implementation(project(":common"))
     implementation(libs.findLibrary("spring-boot-starter-web").get())
     implementation(libs.findLibrary("spring-boot-starter-data-jpa").get())
+    implementation(libs.findLibrary("spring-boot-starter-data-redis").get())
     implementation(libs.findBundle("flyway").get())
     implementation(libs.findLibrary("datasource-micrometer-spring-boot").get())
     runtimeOnly(libs.findLibrary("postgresql").get())

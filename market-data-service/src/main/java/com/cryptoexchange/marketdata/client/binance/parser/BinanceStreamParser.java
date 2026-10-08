@@ -257,6 +257,8 @@ public class BinanceStreamParser {
                         raw.lowPrice(),
                         raw.volume(),
                         raw.quoteVolume(),
+                        raw.bestBid(),
+                        raw.bestAsk(),
                         Instant.ofEpochMilli(raw.eventTime()));
         listener.onTicker(ticker);
     }

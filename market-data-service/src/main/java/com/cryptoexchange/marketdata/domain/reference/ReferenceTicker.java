@@ -15,6 +15,8 @@ public record ReferenceTicker(
         BigDecimal lowPrice,
         BigDecimal volume,
         BigDecimal quoteVolume,
+        BigDecimal bestBid,
+        BigDecimal bestAsk,
         Instant timestamp) {
 
     public ReferenceTicker {
@@ -26,6 +28,8 @@ public record ReferenceTicker(
         Objects.requireNonNull(lowPrice, "lowPrice must not be null");
         Objects.requireNonNull(volume, "volume must not be null");
         Objects.requireNonNull(quoteVolume, "quoteVolume must not be null");
+        Objects.requireNonNull(bestBid, "bestBid must not be null");
+        Objects.requireNonNull(bestAsk, "bestAsk must not be null");
         Objects.requireNonNull(timestamp, "timestamp must not be null");
     }
 }

@@ -278,6 +278,8 @@ class BinanceWebSocketClientIT {
         assertThat(ticker.highPrice()).isEqualTo(new BigDecimal("65500.00"));
         assertThat(ticker.lowPrice()).isEqualTo(new BigDecimal("64000.00"));
         assertThat(ticker.volume()).isEqualTo(new BigDecimal("1000.00"));
+        assertThat(ticker.bestBid()).isEqualTo(new BigDecimal("64999.00"));
+        assertThat(ticker.bestAsk()).isEqualTo(new BigDecimal("65001.00"));
     }
 
     @Test
