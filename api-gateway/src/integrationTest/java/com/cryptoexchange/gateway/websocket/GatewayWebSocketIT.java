@@ -2,6 +2,7 @@ package com.cryptoexchange.gateway.websocket;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.cryptoexchange.gateway.websocket.auth.DefaultWebSocketTokenValidator;
 import com.cryptoexchange.gateway.websocket.registry.WebSocketSubscriptionRegistry;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -9,9 +10,7 @@ import io.jsonwebtoken.Jwts;
 import java.net.URI;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
-import java.security.PublicKey;
 import java.time.Instant;
-import java.util.Base64;
 import java.util.Date;
 import java.util.Map;
 import java.util.concurrent.BlockingQueue;
@@ -55,14 +54,10 @@ class GatewayWebSocketIT {
 
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) {
-        registry.add("jwt.public-key", () -> toPem(testKeyPair.getPublic()));
+        registry.add(
+                "jwt.public-key",
+                () -> DefaultWebSocketTokenValidator.toPem(testKeyPair.getPublic()));
         registry.add("jwt.issuer", () -> "crypto-exchange");
-    }
-
-    private static String toPem(PublicKey key) {
-        return "-----BEGIN PUBLIC KEY-----\n"
-                + Base64.getMimeEncoder(64, new byte[] {'\n'}).encodeToString(key.getEncoded())
-                + "\n-----END PUBLIC KEY-----";
     }
 
     @BeforeEach

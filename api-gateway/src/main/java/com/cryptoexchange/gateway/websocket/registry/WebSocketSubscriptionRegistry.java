@@ -15,9 +15,9 @@ public interface WebSocketSubscriptionRegistry {
 
     void unregisterSession(String sessionId);
 
-    boolean subscribe(String sessionId, List<String> streams);
+    SubscriptionResult subscribe(String sessionId, List<String> streams);
 
-    void unsubscribe(String sessionId, List<String> streams);
+    boolean unsubscribe(String sessionId, List<String> streams);
 
     List<String> getSubscriptions(String sessionId);
 
@@ -34,8 +34,4 @@ public interface WebSocketSubscriptionRegistry {
     int getActiveSessionCount();
 
     boolean isSessionRegistered(String sessionId);
-
-    boolean isValidStream(String stream);
-
-    boolean isPrivateStream(String stream);
 }

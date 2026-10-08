@@ -106,4 +106,10 @@ public final class DefaultWebSocketTokenValidator implements WebSocketTokenValid
         KeyFactory kf = KeyFactory.getInstance(RSA_ALGORITHM);
         return kf.generatePublic(new X509EncodedKeySpec(pubBytes));
     }
+
+    public static String toPem(PublicKey key) {
+        return "-----BEGIN PUBLIC KEY-----\n"
+                + Base64.getMimeEncoder(64, new byte[] {'\n'}).encodeToString(key.getEncoded())
+                + "\n-----END PUBLIC KEY-----";
+    }
 }

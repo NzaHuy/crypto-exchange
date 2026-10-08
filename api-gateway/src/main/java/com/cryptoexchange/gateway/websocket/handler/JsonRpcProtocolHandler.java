@@ -3,12 +3,14 @@ package com.cryptoexchange.gateway.websocket.handler;
 import com.cryptoexchange.gateway.websocket.auth.WebSocketTokenValidator;
 import com.cryptoexchange.gateway.websocket.model.JsonRpcError;
 import com.cryptoexchange.gateway.websocket.model.JsonRpcResponse;
+import com.cryptoexchange.gateway.websocket.registry.SubscriptionResult;
 import com.cryptoexchange.gateway.websocket.registry.WebSocketSubscriptionRegistry;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -57,11 +59,18 @@ public class JsonRpcProtocolHandler {
         if (!rateLimiter.tryAcquire(sessionId)) {
             log.warn("Rate limit exceeded for session {}", sessionId);
             Object id = null;
+            boolean isNotification = false;
             try {
                 JsonNode quickNode = objectMapper.readTree(textPayload);
-                id = extractId(quickNode);
-            } catch (Exception ignored) {
+                if (quickNode != null && quickNode.isObject()) {
+                    isNotification = quickNode.has("method") && !quickNode.has("id");
+                    id = extractId(quickNode);
+                }
+            } catch (JsonProcessingException ignored) {
                 // Malformed payloads keep null id
+            }
+            if (isNotification) {
+                return null;
             }
             return serialize(
                     JsonRpcResponse.error(
@@ -106,12 +115,16 @@ public class JsonRpcProtocolHandler {
             return null;
         }
 
+        // PING is a keepalive heartbeat probe; server always replies with PONG
+        if (METHOD_PING.equals(method)) {
+            return serialize(handlePing(id));
+        }
+
         JsonRpcResponse response =
                 switch (method) {
                     case METHOD_SUBSCRIBE -> handleSubscribe(sessionId, rootNode, id);
                     case METHOD_UNSUBSCRIBE -> handleUnsubscribe(sessionId, rootNode, id);
                     case METHOD_LIST_SUBSCRIPTIONS -> handleListSubscriptions(sessionId, id);
-                    case METHOD_PING -> handlePing(id);
                     case METHOD_AUTH -> handleAuth(sessionId, rootNode, id);
                     default ->
                             JsonRpcResponse.error(
@@ -128,40 +141,48 @@ public class JsonRpcProtocolHandler {
     }
 
     private JsonRpcResponse handleSubscribe(String sessionId, JsonNode rootNode, Object id) {
-        StreamExtractionResult result = extractAndValidateStreams(rootNode, id);
+        StreamExtractionResult result = extractStreams(rootNode, id);
         if (result.errorResponse() != null) {
             return result.errorResponse();
         }
 
-        for (String stream : result.streams()) {
-            if (subscriptionRegistry.isPrivateStream(stream)
-                    && !subscriptionRegistry.isSessionAuthenticated(sessionId)) {
-                return JsonRpcResponse.error(
-                        id,
-                        JsonRpcError.unauthorized(
-                                "Authentication required to subscribe to private stream: "
-                                        + stream));
-            }
-        }
-
-        boolean success = subscriptionRegistry.subscribe(sessionId, result.streams());
-        if (!success) {
-            return JsonRpcResponse.error(
-                    id,
-                    JsonRpcError.invalidParams(
-                            "Failed to subscribe: limit exceeded or invalid stream format"));
-        }
-
-        return JsonRpcResponse.success(id, null);
+        SubscriptionResult subResult = subscriptionRegistry.subscribe(sessionId, result.streams());
+        return switch (subResult) {
+            case SUCCESS -> JsonRpcResponse.success(id, null);
+            case UNAUTHORIZED ->
+                    JsonRpcResponse.error(
+                            id,
+                            JsonRpcError.unauthorized(
+                                    "Authentication required to subscribe to private stream"));
+            case LIMIT_EXCEEDED ->
+                    JsonRpcResponse.error(
+                            id,
+                            JsonRpcError.invalidParams(
+                                    "Failed to subscribe: maximum subscription limit exceeded"));
+            case INVALID_STREAM ->
+                    JsonRpcResponse.error(
+                            id,
+                            JsonRpcError.invalidParams(
+                                    "Invalid stream format: Expected format: {symbol}@{streamType}"));
+            case SESSION_NOT_FOUND ->
+                    JsonRpcResponse.error(
+                            id,
+                            JsonRpcError.invalidParams(
+                                    "Failed to subscribe: session not registered"));
+        };
     }
 
     private JsonRpcResponse handleUnsubscribe(String sessionId, JsonNode rootNode, Object id) {
-        StreamExtractionResult result = extractAndValidateStreams(rootNode, id);
+        StreamExtractionResult result = extractStreams(rootNode, id);
         if (result.errorResponse() != null) {
             return result.errorResponse();
         }
 
-        subscriptionRegistry.unsubscribe(sessionId, result.streams());
+        boolean success = subscriptionRegistry.unsubscribe(sessionId, result.streams());
+        if (!success) {
+            return JsonRpcResponse.error(
+                    id, JsonRpcError.invalidParams("Failed to unsubscribe: invalid stream format"));
+        }
         return JsonRpcResponse.success(id, null);
     }
 
@@ -201,12 +222,11 @@ public class JsonRpcProtocolHandler {
         String userId = maybeUserId.get();
         subscriptionRegistry.authenticateSession(sessionId, userId);
         log.info("WebSocket session {} authenticated as user {}", sessionId, userId);
-        return JsonRpcResponse.success(
-                id, java.util.Map.of("authenticated", true, "userId", userId));
+        return JsonRpcResponse.success(id, Map.of("authenticated", true, "userId", userId));
     }
 
     private Object extractId(JsonNode rootNode) {
-        if (rootNode.has("id")) {
+        if (rootNode != null && rootNode.has("id")) {
             JsonNode idNode = rootNode.get("id");
             if (idNode.isNumber()) {
                 return idNode.numberValue();
@@ -224,7 +244,7 @@ public class JsonRpcProtocolHandler {
         }
     }
 
-    private StreamExtractionResult extractAndValidateStreams(JsonNode rootNode, Object id) {
+    private StreamExtractionResult extractStreams(JsonNode rootNode, Object id) {
         if (!rootNode.has("params") || !rootNode.get("params").isArray()) {
             return StreamExtractionResult.error(id, PARAMS_ARRAY_ERROR);
         }
@@ -239,15 +259,7 @@ public class JsonRpcProtocolHandler {
             if (!item.isTextual() || item.asText().isBlank()) {
                 return StreamExtractionResult.error(id, PARAMS_ARRAY_ERROR);
             }
-            String stream = item.asText().trim().toLowerCase();
-            if (!subscriptionRegistry.isValidStream(stream)) {
-                return StreamExtractionResult.error(
-                        id,
-                        "Invalid stream format: '"
-                                + stream
-                                + "'. Expected format: {symbol}@{streamType}");
-            }
-            streams.add(stream);
+            streams.add(item.asText().trim());
         }
         return new StreamExtractionResult(streams, null);
     }
@@ -257,8 +269,13 @@ public class JsonRpcProtocolHandler {
             return objectMapper.writeValueAsString(response);
         } catch (JsonProcessingException e) {
             log.error("Failed to serialize JSON-RPC response", e);
-            return "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32603,\"message\":\"Internal"
-                    + " error\"},\"id\":null}";
+            try {
+                return objectMapper.writeValueAsString(
+                        JsonRpcResponse.error(null, JsonRpcError.internalError("Internal error")));
+            } catch (JsonProcessingException ex) {
+                return "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32603,\"message\":\"Internal"
+                        + " error\"},\"id\":null}";
+            }
         }
     }
 }

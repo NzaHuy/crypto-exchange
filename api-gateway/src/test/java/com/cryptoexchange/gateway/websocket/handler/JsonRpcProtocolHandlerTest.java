@@ -14,9 +14,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.jsonwebtoken.Jwts;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
-import java.security.PublicKey;
 import java.time.Instant;
-import java.util.Base64;
 import java.util.Date;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
@@ -42,7 +40,9 @@ class JsonRpcProtocolHandlerTest {
         keyPair = kpg.generateKeyPair();
 
         GatewayJwtProperties jwtProperties =
-                new GatewayJwtProperties(toPem(keyPair.getPublic()), "crypto-exchange");
+                new GatewayJwtProperties(
+                        DefaultWebSocketTokenValidator.toPem(keyPair.getPublic()),
+                        "crypto-exchange");
         WebSocketTokenValidator tokenValidator = new DefaultWebSocketTokenValidator(jwtProperties);
         WebSocketRateLimiter rateLimiter = new DefaultWebSocketRateLimiter(properties);
         handler = new JsonRpcProtocolHandler(objectMapper, registry, tokenValidator, rateLimiter);
@@ -113,6 +113,19 @@ class JsonRpcProtocolHandlerTest {
         assertThat(node.get("jsonrpc").asText()).isEqualTo("2.0");
         assertThat(node.get("result").asText()).isEqualTo("PONG");
         assertThat(node.get("id").asLong()).isEqualTo(3L);
+        assertThat(node.has("error")).isFalse();
+    }
+
+    @Test
+    @DisplayName("Should handle PING notification without id and respond with PONG")
+    void shouldHandlePingNotificationAndRespondWithPong() throws Exception {
+        String response = handler.handle("session-1", "{\"method\":\"PING\"}");
+
+        assertThat(response).isNotNull();
+        JsonNode node = objectMapper.readTree(response);
+        assertThat(node.get("jsonrpc").asText()).isEqualTo("2.0");
+        assertThat(node.get("result").asText()).isEqualTo("PONG");
+        assertThat(node.get("id").isNull()).isTrue();
         assertThat(node.has("error")).isFalse();
     }
 
@@ -393,9 +406,18 @@ class JsonRpcProtocolHandlerTest {
                 .isEqualTo(JsonRpcError.RATE_LIMIT_EXCEEDED);
     }
 
-    private static String toPem(PublicKey key) {
-        return "-----BEGIN PUBLIC KEY-----\n"
-                + Base64.getMimeEncoder(64, new byte[] {'\n'}).encodeToString(key.getEncoded())
-                + "\n-----END PUBLIC KEY-----";
+    @Test
+    @DisplayName("Should drop rate-limited notifications without returning error response")
+    void shouldDropRateLimitedNotifications() {
+        String subNotification = "{\"method\":\"SUBSCRIBE\",\"params\":[\"btcusdt@trade\"]}";
+        // Send 5 notifications to exhaust limit
+        for (int i = 0; i < 5; i++) {
+            String resp = handler.handle("session-rate-limit-notification", subNotification);
+            assertThat(resp).isNull();
+        }
+
+        // 6th notification exceeds rate limit and must return null (dropped) per JSON-RPC 2.0 §4.1
+        String rateLimitedResp = handler.handle("session-rate-limit-notification", subNotification);
+        assertThat(rateLimitedResp).isNull();
     }
 }

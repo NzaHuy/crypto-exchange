@@ -44,10 +44,10 @@ class WebSocketSubscriptionRegistryTest {
     }
 
     @Test
-    @DisplayName("Should return false when subscribing with unregistered session")
+    @DisplayName("Should return SESSION_NOT_FOUND when subscribing with unregistered session")
     void shouldReturnFalseForUnregisteredSession() {
-        boolean result = registry.subscribe("unknown-session", List.of("btcusdt@trade"));
-        assertThat(result).isFalse();
+        SubscriptionResult result = registry.subscribe("unknown-session", List.of("btcusdt@trade"));
+        assertThat(result).isEqualTo(SubscriptionResult.SESSION_NOT_FOUND);
 
         // Unsubscribe should not throw
         registry.unsubscribe("unknown-session", List.of("btcusdt@trade"));
@@ -60,14 +60,14 @@ class WebSocketSubscriptionRegistryTest {
         Sinks.Many<String> sink = Sinks.many().multicast().onBackpressureBuffer(512, false);
         registry.registerSession("session-1", sink);
 
-        boolean success1 =
+        SubscriptionResult success1 =
                 registry.subscribe("session-1", List.of("btcusdt@trade", "btcusdt@ticker"));
-        assertThat(success1).isTrue();
+        assertThat(success1).isEqualTo(SubscriptionResult.SUCCESS);
 
         // Subscribe to duplicate stream
-        boolean success2 =
+        SubscriptionResult success2 =
                 registry.subscribe("session-1", List.of("btcusdt@trade", "ethusdt@trade"));
-        assertThat(success2).isTrue();
+        assertThat(success2).isEqualTo(SubscriptionResult.SUCCESS);
 
         List<String> subscriptions = registry.getSubscriptions("session-1");
         assertThat(subscriptions)
@@ -84,13 +84,13 @@ class WebSocketSubscriptionRegistryTest {
         for (int i = 0; i < GatewayWebSocketProperties.DEFAULT_MAX_SUBSCRIPTIONS; i++) {
             streams.add("sym" + i + "@trade");
         }
-        boolean subInitial = registry.subscribe("session-1", streams);
-        assertThat(subInitial).isTrue();
+        SubscriptionResult subInitial = registry.subscribe("session-1", streams);
+        assertThat(subInitial).isEqualTo(SubscriptionResult.SUCCESS);
         assertThat(registry.getSubscriptions("session-1")).hasSize(50);
 
         // Attempt to add one more
-        boolean subExtra = registry.subscribe("session-1", List.of("overflow@trade"));
-        assertThat(subExtra).isFalse();
+        SubscriptionResult subExtra = registry.subscribe("session-1", List.of("overflow@trade"));
+        assertThat(subExtra).isEqualTo(SubscriptionResult.LIMIT_EXCEEDED);
         assertThat(registry.getSubscriptions("session-1")).hasSize(50);
     }
 
@@ -113,13 +113,14 @@ class WebSocketSubscriptionRegistryTest {
         Sinks.Many<String> sink = Sinks.many().multicast().onBackpressureBuffer(512, false);
         registry.registerSession("session-1", sink);
 
-        boolean result1 = registry.subscribe("session-1", List.of("invalid_stream"));
-        boolean result2 = registry.subscribe("session-1", List.of("btcusdt@unsupported"));
-        boolean result3 = registry.subscribe("session-1", List.of(""));
+        SubscriptionResult result1 = registry.subscribe("session-1", List.of("invalid_stream"));
+        SubscriptionResult result2 =
+                registry.subscribe("session-1", List.of("btcusdt@unsupported"));
+        SubscriptionResult result3 = registry.subscribe("session-1", List.of(""));
 
-        assertThat(result1).isFalse();
-        assertThat(result2).isFalse();
-        assertThat(result3).isFalse();
+        assertThat(result1).isEqualTo(SubscriptionResult.INVALID_STREAM);
+        assertThat(result2).isEqualTo(SubscriptionResult.INVALID_STREAM);
+        assertThat(result3).isEqualTo(SubscriptionResult.INVALID_STREAM);
         assertThat(registry.getSubscriptions("session-1")).isEmpty();
     }
 
@@ -129,7 +130,7 @@ class WebSocketSubscriptionRegistryTest {
         Sinks.Many<String> sink = Sinks.many().multicast().onBackpressureBuffer(512, false);
         registry.registerSession("session-1", sink);
 
-        boolean success =
+        SubscriptionResult success =
                 registry.subscribe(
                         "session-1",
                         List.of(
@@ -138,7 +139,7 @@ class WebSocketSubscriptionRegistryTest {
                                 "btcusdt@depth20@100ms",
                                 "btcusdt@depth@100ms",
                                 "ethusdt@kline_1m"));
-        assertThat(success).isTrue();
+        assertThat(success).isEqualTo(SubscriptionResult.SUCCESS);
         assertThat(registry.getSubscriptions("session-1"))
                 .containsExactly(
                         "btcusdt@depth",
@@ -154,9 +155,9 @@ class WebSocketSubscriptionRegistryTest {
         Sinks.Many<String> sink = Sinks.many().multicast().onBackpressureBuffer(512, false);
         registry.registerSession("session-1", sink);
 
-        boolean success =
+        SubscriptionResult success =
                 registry.subscribe("session-1", List.of("  BTCUSDT@TRADE  ", "BTC_USDT@TICKER "));
-        assertThat(success).isTrue();
+        assertThat(success).isEqualTo(SubscriptionResult.SUCCESS);
         assertThat(registry.getSubscriptions("session-1"))
                 .containsExactly("btc_usdt@ticker", "btcusdt@trade");
 
@@ -179,14 +180,15 @@ class WebSocketSubscriptionRegistryTest {
         for (int i = 0; i < 49; i++) {
             initialStreams.add("sym" + i + "@trade");
         }
-        assertThat(registry.subscribe("session-1", initialStreams)).isTrue();
+        assertThat(registry.subscribe("session-1", initialStreams))
+                .isEqualTo(SubscriptionResult.SUCCESS);
         assertThat(registry.getSubscriptions("session-1")).hasSize(49);
 
         // Batch contains duplicates of the 50th stream
-        boolean result =
+        SubscriptionResult result =
                 registry.subscribe(
                         "session-1", List.of("final@trade", "FINAL@trade", "final@trade"));
-        assertThat(result).isTrue();
+        assertThat(result).isEqualTo(SubscriptionResult.SUCCESS);
         assertThat(registry.getSubscriptions("session-1")).hasSize(50);
         assertThat(registry.getSubscriptions("session-1")).contains("final@trade");
     }
@@ -280,8 +282,8 @@ class WebSocketSubscriptionRegistryTest {
         Sinks.Many<String> sink = Sinks.many().multicast().onBackpressureBuffer(512, false);
         registry.registerSession("session-1", sink);
 
-        boolean result = registry.subscribe("session-1", List.of("account@order"));
-        assertThat(result).isFalse();
+        SubscriptionResult result = registry.subscribe("session-1", List.of("account@order"));
+        assertThat(result).isEqualTo(SubscriptionResult.UNAUTHORIZED);
         assertThat(registry.getSubscriptions("session-1")).isEmpty();
     }
 
@@ -305,10 +307,10 @@ class WebSocketSubscriptionRegistryTest {
         assertThat(registry.isSessionAuthenticated("session-1")).isTrue();
         assertThat(registry.getSessionUserId("session-1")).contains("user-100");
 
-        boolean subUser1 = registry.subscribe("session-1", List.of("account@order"));
-        boolean subUser2 = registry.subscribe("session-2", List.of("account@order"));
-        assertThat(subUser1).isTrue();
-        assertThat(subUser2).isTrue();
+        SubscriptionResult subUser1 = registry.subscribe("session-1", List.of("account@order"));
+        SubscriptionResult subUser2 = registry.subscribe("session-2", List.of("account@order"));
+        assertThat(subUser1).isEqualTo(SubscriptionResult.SUCCESS);
+        assertThat(subUser2).isEqualTo(SubscriptionResult.SUCCESS);
 
         registry.broadcastUser(
                 "user-100", "account@order", Map.of("orderId", "ord-1", "status", "FILLED"));
