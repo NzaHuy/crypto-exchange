@@ -68,13 +68,7 @@ public class JsonRpcProtocolHandler {
         } catch (JsonProcessingException e) {
             if (!rateLimitAcquired) {
                 log.warn("Rate limit exceeded for session {} with malformed JSON", sessionId);
-                return serialize(
-                        JsonRpcResponse.error(
-                                null,
-                                JsonRpcError.rateLimitExceeded(
-                                        "Rate limit exceeded: maximum "
-                                                + properties.maxControlMessagesPerSecond()
-                                                + " control messages per second")));
+                return rateLimitError(null);
             }
             log.debug(
                     "Failed to parse JSON-RPC payload from session {}: {}",
@@ -87,13 +81,7 @@ public class JsonRpcProtocolHandler {
         if (rootNode == null || !rootNode.isObject()) {
             if (!rateLimitAcquired) {
                 log.warn("Rate limit exceeded for session {} with non-object JSON", sessionId);
-                return serialize(
-                        JsonRpcResponse.error(
-                                null,
-                                JsonRpcError.rateLimitExceeded(
-                                        "Rate limit exceeded: maximum "
-                                                + properties.maxControlMessagesPerSecond()
-                                                + " control messages per second")));
+                return rateLimitError(null);
             }
             return serialize(
                     JsonRpcResponse.error(
@@ -108,13 +96,7 @@ public class JsonRpcProtocolHandler {
             if (isNotification) {
                 return null;
             }
-            return serialize(
-                    JsonRpcResponse.error(
-                            id,
-                            JsonRpcError.rateLimitExceeded(
-                                    "Rate limit exceeded: maximum "
-                                            + properties.maxControlMessagesPerSecond()
-                                            + " control messages per second")));
+            return rateLimitError(id);
         }
 
         if (!rootNode.has("method") || !rootNode.get("method").isTextual()) {
@@ -226,6 +208,7 @@ public class JsonRpcProtocolHandler {
         Optional<String> maybeUserId = tokenValidator.validateAndExtractUserId(token);
         if (maybeUserId.isEmpty()) {
             log.warn("WebSocket AUTH failed for session {}: invalid or expired token", sessionId);
+            subscriptionRegistry.deauthenticateSession(sessionId);
             return JsonRpcResponse.error(
                     id,
                     JsonRpcError.unauthorized("Authentication failed: invalid or expired token"));
@@ -235,6 +218,16 @@ public class JsonRpcProtocolHandler {
         subscriptionRegistry.authenticateSession(sessionId, userId);
         log.info("WebSocket session {} authenticated as user {}", sessionId, userId);
         return JsonRpcResponse.success(id, Map.of("authenticated", true, "userId", userId));
+    }
+
+    private String rateLimitError(Object id) {
+        return serialize(
+                JsonRpcResponse.error(
+                        id,
+                        JsonRpcError.rateLimitExceeded(
+                                "Rate limit exceeded: maximum "
+                                        + properties.maxControlMessagesPerSecond()
+                                        + " control messages per second")));
     }
 
     private Object extractId(JsonNode rootNode) {

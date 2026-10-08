@@ -338,6 +338,21 @@ class GatewayWebSocketIT {
             assertThat(broadcastNode.get("stream").asText()).isEqualTo("account@order");
             assertThat(broadcastNode.get("data").get("orderId").asText()).isEqualTo("order-999");
             assertThat(broadcastNode.get("data").get("status").asText()).isEqualTo("FILLED");
+
+            // 6. Zero-trust: Re-authenticating with invalid token de-authenticates session
+            ws.send("{\"method\":\"AUTH\",\"params\":[\"" + forgedJwt + "\"],\"id\":44}");
+            String reauthFailResp = ws.receive(5);
+            assertThat(reauthFailResp).isNotNull();
+            JsonNode reauthFailNode = objectMapper.readTree(reauthFailResp);
+            assertThat(reauthFailNode.get("error").get("code").asInt()).isEqualTo(-32001);
+
+            // Subsequent user broadcast must not reach client anymore
+            subscriptionRegistry.broadcastUser(
+                    "it-user-123",
+                    "account@order",
+                    Map.of("orderId", "order-1000", "status", "REJECTED"));
+            String unreceivedMsg = ws.receive(1);
+            assertThat(unreceivedMsg).isNull();
         }
     }
 

@@ -519,4 +519,39 @@ class WebSocketSubscriptionRegistryTest {
                 .containsExactly("btcusdt@trade")
                 .doesNotContain("account@order", "account@balance");
     }
+
+    @Test
+    @DisplayName(
+            "Should de-authenticate session and purge private streams while keeping public streams")
+    void shouldDeauthenticateSessionAndPurgePrivateStreams() {
+        Sinks.Many<String> sink = Sinks.many().multicast().onBackpressureBuffer(512, false);
+        List<String> received = new ArrayList<>();
+        sink.asFlux().subscribe(received::add);
+
+        registry.registerSession("session-1", sink);
+        registry.authenticateSession("session-1", "user-1");
+        registry.subscribe(
+                "session-1", List.of("btcusdt@trade", "account@order", "account@balance"));
+
+        assertThat(registry.isSessionAuthenticated("session-1")).isTrue();
+        assertThat(registry.getSessionUserId("session-1")).contains("user-1");
+        assertThat(registry.getSubscriptions("session-1"))
+                .containsExactlyInAnyOrder("btcusdt@trade", "account@order", "account@balance");
+
+        // De-authenticate session
+        registry.deauthenticateSession("session-1");
+
+        assertThat(registry.isSessionAuthenticated("session-1")).isFalse();
+        assertThat(registry.getSessionUserId("session-1")).isEmpty();
+        // Public streams preserved, private streams purged
+        assertThat(registry.getSubscriptions("session-1")).containsExactly("btcusdt@trade");
+
+        // Broadcast to user-1 should not be received
+        registry.broadcastUser("user-1", "account@order", Map.of("orderId", "secret-1"));
+        assertThat(received).isEmpty();
+
+        // Broadcast to public stream should still be received
+        registry.broadcast("btcusdt@trade", Map.of("price", "65000"));
+        assertThat(received).hasSize(1);
+    }
 }

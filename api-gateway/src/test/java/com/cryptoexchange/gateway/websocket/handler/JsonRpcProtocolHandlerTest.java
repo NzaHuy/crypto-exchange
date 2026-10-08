@@ -416,4 +416,60 @@ class JsonRpcProtocolHandlerTest {
         String rateLimitedResp = handler.handle("session-rate-limit-notification", subNotification);
         assertThat(rateLimitedResp).isNull();
     }
+
+    @Test
+    @DisplayName(
+            "Should de-authenticate session and purge private streams when subsequent AUTH fails"
+                    + " (Zero Trust)")
+    void shouldDeauthenticateSessionWhenSubsequentAuthFails() throws Exception {
+        // Step 1: Initial successful AUTH
+        Instant now = Instant.now();
+        String validJwt =
+                Jwts.builder()
+                        .issuer("crypto-exchange")
+                        .subject("user-42")
+                        .claim("type", "ACCESS")
+                        .issuedAt(Date.from(now))
+                        .expiration(Date.from(now.plusSeconds(3600)))
+                        .signWith(keyPair.getPrivate(), Jwts.SIG.RS256)
+                        .compact();
+
+        String authSuccess =
+                handler.handle(
+                        "session-1",
+                        "{\"method\":\"AUTH\",\"params\":[\"" + validJwt + "\"],\"id\":50}");
+        JsonNode successNode = objectMapper.readTree(authSuccess);
+        assertThat(successNode.get("result").get("authenticated").asBoolean()).isTrue();
+        assertThat(registry.isSessionAuthenticated("session-1")).isTrue();
+
+        // Subscribe to private stream
+        handler.handle(
+                "session-1", "{\"method\":\"SUBSCRIBE\",\"params\":[\"account@order\"],\"id\":51}");
+        assertThat(registry.getSubscriptions("session-1")).contains("account@order");
+
+        // Step 2: Subsequent AUTH with expired/invalid token
+        Instant past = Instant.now().minusSeconds(3600);
+        String expiredJwt =
+                Jwts.builder()
+                        .issuer("crypto-exchange")
+                        .subject("user-42")
+                        .claim("type", "ACCESS")
+                        .issuedAt(Date.from(past.minusSeconds(3600)))
+                        .expiration(Date.from(past))
+                        .signWith(keyPair.getPrivate(), Jwts.SIG.RS256)
+                        .compact();
+
+        String authFailed =
+                handler.handle(
+                        "session-1",
+                        "{\"method\":\"AUTH\",\"params\":[\"" + expiredJwt + "\"],\"id\":52}");
+        JsonNode failedNode = objectMapper.readTree(authFailed);
+        assertThat(failedNode.get("error").get("code").asInt())
+                .isEqualTo(JsonRpcError.UNAUTHORIZED);
+
+        // Verification: Session MUST be de-authenticated and private streams purged
+        assertThat(registry.isSessionAuthenticated("session-1")).isFalse();
+        assertThat(registry.getSessionUserId("session-1")).isEmpty();
+        assertThat(registry.getSubscriptions("session-1")).doesNotContain("account@order");
+    }
 }

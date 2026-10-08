@@ -78,9 +78,7 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
         if (subscribedStreams != null) {
             synchronized (subscribedStreams) {
                 for (String stream : subscribedStreams) {
-                    if (!isPrivateStream(stream)) {
-                        removeSessionFromStream(stream, sessionId);
-                    }
+                    removeSessionFromPublicStream(stream, sessionId);
                 }
                 subscribedStreams.clear();
             }
@@ -183,13 +181,17 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
             for (String stream : streams) {
                 String normalized = normalizeStream(stream);
                 currentSubscriptions.remove(normalized);
-                if (!isPrivateStream(normalized)) {
-                    removeSessionFromStream(normalized, sessionId);
-                }
+                removeSessionFromPublicStream(normalized, sessionId);
             }
         }
         log.debug("Session {} unsubscribed from {} stream(s)", sessionId, streams.size());
         return true;
+    }
+
+    private void removeSessionFromPublicStream(String stream, String sessionId) {
+        if (!isPrivateStream(stream)) {
+            removeSessionFromStream(stream, sessionId);
+        }
     }
 
     private void removeSessionFromStream(String stream, String sessionId) {
@@ -320,6 +322,21 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
         }
         userToSessions.computeIfAbsent(userId, k -> ConcurrentHashMap.newKeySet()).add(sessionId);
         log.debug("Authenticated session {} for user {}", sessionId, userId);
+    }
+
+    @Override
+    public void deauthenticateSession(String sessionId) {
+        String userId = sessionToUser.remove(sessionId);
+        if (userId != null) {
+            removeSessionFromUser(userId, sessionId);
+            Set<String> streams = sessionToStreams.get(sessionId);
+            if (streams != null) {
+                synchronized (streams) {
+                    streams.removeIf(DefaultWebSocketSubscriptionRegistry::isPrivateStream);
+                }
+            }
+            log.debug("De-authenticated session {} and purged private streams", sessionId);
+        }
     }
 
     @Override

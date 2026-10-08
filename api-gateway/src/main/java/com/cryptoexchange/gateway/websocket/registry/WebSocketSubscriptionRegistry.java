@@ -27,6 +27,8 @@ public interface WebSocketSubscriptionRegistry {
 
     void authenticateSession(String sessionId, String userId);
 
+    void deauthenticateSession(String sessionId);
+
     boolean isSessionAuthenticated(String sessionId);
 
     Optional<String> getSessionUserId(String sessionId);
