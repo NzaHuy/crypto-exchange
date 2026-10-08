@@ -4,7 +4,6 @@ import com.cryptoexchange.gateway.websocket.config.GatewayWebSocketProperties;
 import com.cryptoexchange.gateway.websocket.model.StreamDataMessage;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -51,6 +50,18 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
     }
 
     @Override
+    public Sinks.Many<String> createSessionSink() {
+        return Sinks.many().multicast().onBackpressureBuffer(properties.bufferCapacity(), false);
+    }
+
+    @Override
+    public Sinks.Many<String> registerSession(String sessionId) {
+        Sinks.Many<String> sink = createSessionSink();
+        registerSession(sessionId, sink);
+        return sink;
+    }
+
+    @Override
     public void registerSession(String sessionId, Sinks.Many<String> sink) {
         if (sessionSinks.containsKey(sessionId)) {
             unregisterSession(sessionId);
@@ -64,19 +75,18 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
     public void unregisterSession(String sessionId) {
         Set<String> subscribedStreams = sessionToStreams.remove(sessionId);
         if (subscribedStreams != null) {
-            for (String stream : subscribedStreams) {
-                removeSessionFromStream(stream, sessionId);
+            synchronized (subscribedStreams) {
+                for (String stream : subscribedStreams) {
+                    if (!isPrivateStream(stream)) {
+                        removeSessionFromStream(stream, sessionId);
+                    }
+                }
+                subscribedStreams.clear();
             }
         }
         String userId = sessionToUser.remove(sessionId);
         if (userId != null) {
-            Set<String> sessions = userToSessions.get(userId);
-            if (sessions != null) {
-                sessions.remove(sessionId);
-                if (sessions.isEmpty()) {
-                    userToSessions.remove(userId, Collections.emptySet());
-                }
-            }
+            removeSessionFromUser(userId, sessionId);
         }
         sessionSinks.remove(sessionId);
         log.debug("Unregistered WebSocket session {}", sessionId);
@@ -109,6 +119,11 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
         }
 
         synchronized (currentSubscriptions) {
+            if (!sessionSinks.containsKey(sessionId)) {
+                log.warn("Session {} is no longer registered; aborting subscribe", sessionId);
+                return false;
+            }
+
             long newStreamsCount =
                     normalizedStreams.stream()
                             .distinct()
@@ -125,9 +140,13 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
 
             for (String stream : normalizedStreams) {
                 currentSubscriptions.add(stream);
-                streamToSessions
-                        .computeIfAbsent(stream, k -> ConcurrentHashMap.newKeySet())
-                        .add(sessionId);
+                // Private streams are isolated to user sessions; never add to global
+                // streamToSessions
+                if (!isPrivateStream(stream)) {
+                    streamToSessions
+                            .computeIfAbsent(stream, k -> ConcurrentHashMap.newKeySet())
+                            .add(sessionId);
+                }
             }
         }
 
@@ -147,7 +166,9 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
                 if (stream != null) {
                     String normalized = normalizeStream(stream);
                     currentSubscriptions.remove(normalized);
-                    removeSessionFromStream(normalized, sessionId);
+                    if (!isPrivateStream(normalized)) {
+                        removeSessionFromStream(normalized, sessionId);
+                    }
                 }
             }
         }
@@ -155,13 +176,21 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
     }
 
     private void removeSessionFromStream(String stream, String sessionId) {
-        Set<String> sessions = streamToSessions.get(stream);
-        if (sessions != null) {
-            sessions.remove(sessionId);
-            if (sessions.isEmpty()) {
-                streamToSessions.remove(stream, Collections.emptySet());
-            }
-        }
+        streamToSessions.computeIfPresent(
+                stream,
+                (key, sessions) -> {
+                    sessions.remove(sessionId);
+                    return sessions.isEmpty() ? null : sessions;
+                });
+    }
+
+    private void removeSessionFromUser(String userId, String sessionId) {
+        userToSessions.computeIfPresent(
+                userId,
+                (key, sessions) -> {
+                    sessions.remove(sessionId);
+                    return sessions.isEmpty() ? null : sessions;
+                });
     }
 
     @Override
@@ -177,6 +206,13 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
 
     @Override
     public <T> void broadcast(String stream, T data) {
+        if (isPrivateStream(stream)) {
+            log.warn(
+                    "Refusing to broadcast private stream '{}' globally. Use broadcastUser() instead.",
+                    stream);
+            return;
+        }
+
         String normalizedStream = normalizeStream(stream);
         Set<String> sessionIds = streamToSessions.get(normalizedStream);
         if (sessionIds == null || sessionIds.isEmpty()) {
@@ -216,7 +252,15 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
 
     private <T> String serializePayload(String stream, T data) {
         try {
-            return objectMapper.writeValueAsString(new StreamDataMessage<>(stream, data));
+            Object payloadData = data;
+            if (data instanceof String str) {
+                String trimmed = str.trim();
+                if ((trimmed.startsWith("{") && trimmed.endsWith("}"))
+                        || (trimmed.startsWith("[") && trimmed.endsWith("]"))) {
+                    payloadData = objectMapper.readTree(trimmed);
+                }
+            }
+            return objectMapper.writeValueAsString(new StreamDataMessage<>(stream, payloadData));
         } catch (JsonProcessingException e) {
             log.error("Failed to serialize stream data for stream {}", stream, e);
             return null;
@@ -225,19 +269,13 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
 
     private void sendPayloadToSession(String sessionId, String payload) {
         Sinks.Many<String> sink = sessionSinks.get(sessionId);
-        if (sink != null) {
+        if (sink == null) {
+            return;
+        }
+
+        synchronized (sink) {
             Sinks.EmitResult result = sink.tryEmitNext(payload);
-            if (result == Sinks.EmitResult.FAIL_NON_SERIALIZED) {
-                try {
-                    sink.emitNext(
-                            payload, Sinks.EmitFailureHandler.busyLooping(Duration.ofMillis(100)));
-                } catch (Exception e) {
-                    log.warn(
-                            "Failed to emit message to session {} after retry: {}",
-                            sessionId,
-                            e.getMessage());
-                }
-            } else if (result == Sinks.EmitResult.FAIL_OVERFLOW) {
+            if (result == Sinks.EmitResult.FAIL_OVERFLOW) {
                 log.warn("Slow consumer detected on session {}. Buffer overflowed.", sessionId);
                 sink.tryEmitError(new IllegalStateException("Slow consumer buffer overflow"));
                 unregisterSession(sessionId);
@@ -255,13 +293,7 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
         }
         String previousUserId = sessionToUser.put(sessionId, userId);
         if (previousUserId != null && !previousUserId.equals(userId)) {
-            Set<String> oldSessions = userToSessions.get(previousUserId);
-            if (oldSessions != null) {
-                oldSessions.remove(sessionId);
-                if (oldSessions.isEmpty()) {
-                    userToSessions.remove(previousUserId, Collections.emptySet());
-                }
-            }
+            removeSessionFromUser(previousUserId, sessionId);
         }
         userToSessions.computeIfAbsent(userId, k -> ConcurrentHashMap.newKeySet()).add(sessionId);
         log.debug("Authenticated session {} for user {}", sessionId, userId);

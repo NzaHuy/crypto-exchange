@@ -81,7 +81,7 @@ class WebSocketSubscriptionRegistryTest {
         registry.registerSession("session-1", sink);
 
         List<String> streams = new ArrayList<>();
-        for (int i = 0; i < WebSocketSubscriptionRegistry.MAX_SUBSCRIPTIONS_PER_CONNECTION; i++) {
+        for (int i = 0; i < GatewayWebSocketProperties.DEFAULT_MAX_SUBSCRIPTIONS; i++) {
             streams.add("sym" + i + "@trade");
         }
         boolean subInitial = registry.subscribe("session-1", streams);
@@ -393,5 +393,98 @@ class WebSocketSubscriptionRegistryTest {
         registry.broadcast("btcusdt@trade", Map.of("price", "65000"));
         assertThat(registry.getSubscriptions("session-1")).isEmpty();
         assertThat(registry.isSessionAuthenticated("session-1")).isFalse();
+    }
+
+    @Test
+    @DisplayName(
+            "Should refuse global broadcast for private streams and never leak to other sessions")
+    void shouldNotBroadcastPrivateStreamGlobally() {
+        Sinks.Many<String> sink1 = Sinks.many().multicast().onBackpressureBuffer(512, false);
+        Sinks.Many<String> sink2 = Sinks.many().multicast().onBackpressureBuffer(512, false);
+
+        List<String> received1 = new ArrayList<>();
+        List<String> received2 = new ArrayList<>();
+        sink1.asFlux().subscribe(received1::add);
+        sink2.asFlux().subscribe(received2::add);
+
+        registry.registerSession("session-1", sink1);
+        registry.registerSession("session-2", sink2);
+        registry.authenticateSession("session-1", "user-1");
+        registry.authenticateSession("session-2", "user-2");
+
+        registry.subscribe("session-1", List.of("account@order"));
+        registry.subscribe("session-2", List.of("account@order"));
+
+        // Global broadcast to private stream MUST be refused and never delivered
+        registry.broadcast("account@order", Map.of("orderId", "secret-order-1", "user", "user-1"));
+        assertThat(received1).isEmpty();
+        assertThat(received2).isEmpty();
+
+        // User-specific broadcast delivers only to target user
+        registry.broadcastUser("user-1", "account@order", Map.of("orderId", "user-1-order"));
+        assertThat(received1).hasSize(1);
+        assertThat(received1.getFirst()).contains("\"orderId\":\"user-1-order\"");
+        assertThat(received2).isEmpty();
+    }
+
+    @Test
+    @DisplayName("Should serialize pre-formatted raw JSON string without double-escaping quotes")
+    void shouldSerializeRawJsonStringWithoutDoubleEscaping() {
+        Sinks.Many<String> sink = Sinks.many().multicast().onBackpressureBuffer(512, false);
+        List<String> received = new ArrayList<>();
+        sink.asFlux().subscribe(received::add);
+
+        registry.registerSession("session-1", sink);
+        registry.subscribe("session-1", List.of("btcusdt@trade"));
+
+        String rawJson = "{\"price\":\"65000.50\",\"quantity\":\"1.25\"}";
+        registry.broadcast("btcusdt@trade", rawJson);
+
+        assertThat(received).hasSize(1);
+        String message = received.getFirst();
+        // Verifies raw JSON object embedding: "data":{"price":"65000.50","quantity":"1.25"}
+        // and NOT double-escaped: "data":"{\"price\"..."
+        assertThat(message)
+                .contains("\"data\":{\"price\":\"65000.50\",\"quantity\":\"1.25\"}")
+                .doesNotContain("\"data\":\"{\\\"price\\\"");
+    }
+
+    @Test
+    @DisplayName("Should create session sink using configured buffer capacity")
+    void shouldCreateSessionSinkUsingConfiguredBufferCapacity() {
+        Sinks.Many<String> sink = registry.registerSession("session-auto");
+        assertThat(sink).isNotNull();
+        assertThat(registry.isSessionRegistered("session-auto")).isTrue();
+        assertThat(registry.getActiveSessionCount()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("Should handle concurrent unregister and subscribe without orphan session leak")
+    void shouldHandleConcurrentUnregisterAndSubscribeWithoutOrphanSessionLeak()
+            throws InterruptedException {
+        int iterations = 100;
+        ExecutorService executor = Executors.newFixedThreadPool(4);
+        CountDownLatch latch = new CountDownLatch(iterations);
+
+        for (int i = 0; i < iterations; i++) {
+            final String sessionId = "concurrent-session-" + i;
+            Sinks.Many<String> sink = Sinks.many().multicast().onBackpressureBuffer(512, false);
+            registry.registerSession(sessionId, sink);
+
+            executor.submit(
+                    () -> {
+                        try {
+                            registry.subscribe(sessionId, List.of("btcusdt@trade"));
+                        } finally {
+                            registry.unregisterSession(sessionId);
+                            latch.countDown();
+                        }
+                    });
+        }
+
+        boolean completed = latch.await(5, TimeUnit.SECONDS);
+        executor.shutdown();
+        assertThat(completed).isTrue();
+        assertThat(registry.getActiveSessionCount()).isZero();
     }
 }

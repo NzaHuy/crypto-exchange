@@ -1,13 +1,15 @@
 package com.cryptoexchange.gateway.websocket.registry;
 
 import java.util.List;
+import java.util.Optional;
 import reactor.core.publisher.Sinks;
 
 /** Registry managing active WebSocket client sessions and their stream subscriptions. */
 public interface WebSocketSubscriptionRegistry {
 
-    int DEFAULT_MAX_SUBSCRIPTIONS = 50;
-    int MAX_SUBSCRIPTIONS_PER_CONNECTION = DEFAULT_MAX_SUBSCRIPTIONS;
+    Sinks.Many<String> createSessionSink();
+
+    Sinks.Many<String> registerSession(String sessionId);
 
     void registerSession(String sessionId, Sinks.Many<String> sink);
 
@@ -27,7 +29,7 @@ public interface WebSocketSubscriptionRegistry {
 
     boolean isSessionAuthenticated(String sessionId);
 
-    java.util.Optional<String> getSessionUserId(String sessionId);
+    Optional<String> getSessionUserId(String sessionId);
 
     int getActiveSessionCount();
 
