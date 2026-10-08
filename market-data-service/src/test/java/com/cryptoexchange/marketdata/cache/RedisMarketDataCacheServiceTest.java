@@ -275,4 +275,70 @@ class RedisMarketDataCacheServiceTest {
         Optional<RedisOrderBookCacheDto> missingDepth = cacheService.getDepth(btcUsdt);
         assertThat(missingDepth).isEmpty();
     }
+
+    @Test
+    void shouldDropOutOfOrderDepthSnapshots() {
+        ReferenceOrderBook newer =
+                new ReferenceOrderBook(
+                        btcUsdt,
+                        200L,
+                        List.of(new PriceLevel(new BigDecimal("28500.00"), BigDecimal.ONE)),
+                        List.of(new PriceLevel(new BigDecimal("28510.00"), BigDecimal.ONE)),
+                        Instant.now());
+
+        ReferenceOrderBook older =
+                new ReferenceOrderBook(
+                        btcUsdt,
+                        150L,
+                        List.of(new PriceLevel(new BigDecimal("28490.00"), BigDecimal.ONE)),
+                        List.of(new PriceLevel(new BigDecimal("28520.00"), BigDecimal.ONE)),
+                        Instant.now());
+
+        ReferenceOrderBook evenNewer =
+                new ReferenceOrderBook(
+                        btcUsdt,
+                        250L,
+                        List.of(new PriceLevel(new BigDecimal("28505.00"), BigDecimal.ONE)),
+                        List.of(new PriceLevel(new BigDecimal("28515.00"), BigDecimal.ONE)),
+                        Instant.now());
+
+        cacheService.onOrderBook(newer);
+        verify(valueOperations, org.mockito.Mockito.times(1))
+                .set(eq("depth:BTC_USDT"), anyString());
+
+        // Out-of-order snapshot must be dropped
+        cacheService.onOrderBook(older);
+        verify(valueOperations, org.mockito.Mockito.times(1))
+                .set(eq("depth:BTC_USDT"), anyString());
+
+        // Monotonically newer snapshot must be accepted
+        cacheService.onOrderBook(evenNewer);
+        verify(valueOperations, org.mockito.Mockito.times(2))
+                .set(eq("depth:BTC_USDT"), anyString());
+    }
+
+    @Test
+    void shouldEnforceDeepImmutabilityAndPairIntegrityOnOrderBookDto() {
+        List<List<String>> mutableBids = new java.util.ArrayList<>();
+        List<String> mutablePair = new java.util.ArrayList<>(List.of("28500.00", "1.5"));
+        mutableBids.add(mutablePair);
+
+        RedisOrderBookCacheDto dto =
+                new RedisOrderBookCacheDto("BTC_USDT", 100L, mutableBids, List.of(), 1000L);
+
+        // Mutating original inner list must not affect DTO
+        mutablePair.set(0, "99999.00");
+        assertThat(dto.bids().get(0).get(0)).isEqualTo("28500.00");
+
+        // Inner list from DTO must be unmodifiable
+        org.junit.jupiter.api.Assertions.assertThrows(
+                UnsupportedOperationException.class, () -> dto.bids().get(0).add("extra"));
+
+        // Invalid pair size must throw
+        org.junit.jupiter.api.Assertions.assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        new RedisOrderBookCacheDto(
+                                "BTC_USDT", 100L, List.of(List.of("28500.00")), List.of(), 1000L));
+    }
 }

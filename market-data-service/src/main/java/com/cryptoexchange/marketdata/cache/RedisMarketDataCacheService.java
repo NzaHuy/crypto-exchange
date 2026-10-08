@@ -16,6 +16,8 @@ import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -48,6 +50,7 @@ public class RedisMarketDataCacheService implements MarketDataStreamListener {
     private final StringRedisTemplate redisTemplate;
     private final ObjectMapper objectMapper;
     private final Counter redisErrorCounter;
+    private final ConcurrentMap<Symbol, Long> lastDepthUpdateIds = new ConcurrentHashMap<>();
 
     public RedisMarketDataCacheService(
             StringRedisTemplate redisTemplate,
@@ -100,6 +103,17 @@ public class RedisMarketDataCacheService implements MarketDataStreamListener {
     @Override
     public void onOrderBook(ReferenceOrderBook orderBook) {
         Objects.requireNonNull(orderBook, "orderBook must not be null");
+        long updateId = orderBook.lastUpdateId();
+        Long prevId = lastDepthUpdateIds.get(orderBook.symbol());
+        if (prevId != null && updateId < prevId) {
+            log.warn(
+                    "Dropping out-of-order depth snapshot for {}: incoming lastUpdateId={} < current={}",
+                    orderBook.symbol(),
+                    updateId,
+                    prevId);
+            return;
+        }
+        lastDepthUpdateIds.put(orderBook.symbol(), updateId);
         writeSnapshot(
                 "depth",
                 buildDepthKey(orderBook.symbol()),
@@ -174,7 +188,7 @@ public class RedisMarketDataCacheService implements MarketDataStreamListener {
 
     private <T> Optional<T> deserialize(String json, Class<T> targetClass) {
         try {
-            return Optional.of(objectMapper.readValue(json, targetClass));
+            return Optional.ofNullable(objectMapper.readValue(json, targetClass));
         } catch (JsonProcessingException e) {
             log.warn(
                     "Failed to deserialize cached Redis payload into {}: {}",

@@ -23,8 +23,30 @@ public record RedisOrderBookCacheDto(
         Objects.requireNonNull(symbol, "symbol must not be null");
         Objects.requireNonNull(bids, "bids must not be null");
         Objects.requireNonNull(asks, "asks must not be null");
-        bids = List.copyOf(bids);
-        asks = List.copyOf(asks);
+        bids =
+                bids.stream()
+                        .map(
+                                pair -> {
+                                    Objects.requireNonNull(pair, "bid pair must not be null");
+                                    if (pair.size() != 2) {
+                                        throw new IllegalArgumentException(
+                                                "Bid level must have [price, quantity] pair");
+                                    }
+                                    return List.copyOf(pair);
+                                })
+                        .toList();
+        asks =
+                asks.stream()
+                        .map(
+                                pair -> {
+                                    Objects.requireNonNull(pair, "ask pair must not be null");
+                                    if (pair.size() != 2) {
+                                        throw new IllegalArgumentException(
+                                                "Ask level must have [price, quantity] pair");
+                                    }
+                                    return List.copyOf(pair);
+                                })
+                        .toList();
     }
 
     @Override
