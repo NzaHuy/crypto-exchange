@@ -2,10 +2,13 @@ package com.cryptoexchange.marketdata.cache;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -25,6 +28,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -54,7 +58,7 @@ class RedisMarketDataCacheServiceTest {
     void setUp() {
         objectMapper = new ObjectMapper();
         meterRegistry = new SimpleMeterRegistry();
-        org.mockito.Mockito.lenient().when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        lenient().when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         cacheService =
                 new RedisMarketDataCacheService(
                         redisTemplate, objectMapper, Optional.of(meterRegistry));
@@ -303,24 +307,21 @@ class RedisMarketDataCacheServiceTest {
                         Instant.now());
 
         cacheService.onOrderBook(newer);
-        verify(valueOperations, org.mockito.Mockito.times(1))
-                .set(eq("depth:BTC_USDT"), anyString());
+        verify(valueOperations, times(1)).set(eq("depth:BTC_USDT"), anyString());
 
         // Out-of-order snapshot must be dropped
         cacheService.onOrderBook(older);
-        verify(valueOperations, org.mockito.Mockito.times(1))
-                .set(eq("depth:BTC_USDT"), anyString());
+        verify(valueOperations, times(1)).set(eq("depth:BTC_USDT"), anyString());
 
         // Monotonically newer snapshot must be accepted
         cacheService.onOrderBook(evenNewer);
-        verify(valueOperations, org.mockito.Mockito.times(2))
-                .set(eq("depth:BTC_USDT"), anyString());
+        verify(valueOperations, times(2)).set(eq("depth:BTC_USDT"), anyString());
     }
 
     @Test
     void shouldEnforceDeepImmutabilityAndPairIntegrityOnOrderBookDto() {
-        List<List<String>> mutableBids = new java.util.ArrayList<>();
-        List<String> mutablePair = new java.util.ArrayList<>(List.of("28500.00", "1.5"));
+        List<List<String>> mutableBids = new ArrayList<>();
+        List<String> mutablePair = new ArrayList<>(List.of("28500.00", "1.5"));
         mutableBids.add(mutablePair);
 
         RedisOrderBookCacheDto dto =
@@ -331,11 +332,10 @@ class RedisMarketDataCacheServiceTest {
         assertThat(dto.bids().get(0).get(0)).isEqualTo("28500.00");
 
         // Inner list from DTO must be unmodifiable
-        org.junit.jupiter.api.Assertions.assertThrows(
-                UnsupportedOperationException.class, () -> dto.bids().get(0).add("extra"));
+        assertThrows(UnsupportedOperationException.class, () -> dto.bids().get(0).add("extra"));
 
         // Invalid pair size must throw
-        org.junit.jupiter.api.Assertions.assertThrows(
+        assertThrows(
                 IllegalArgumentException.class,
                 () ->
                         new RedisOrderBookCacheDto(

@@ -3,6 +3,7 @@ package com.cryptoexchange.marketdata.cache.dto;
 import com.cryptoexchange.marketdata.domain.reference.PriceLevel;
 import com.cryptoexchange.marketdata.domain.reference.ReferenceOrderBook;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 
@@ -51,12 +52,12 @@ public record RedisOrderBookCacheDto(
 
     @Override
     public List<List<String>> bids() {
-        return java.util.Collections.unmodifiableList(bids);
+        return Collections.unmodifiableList(bids);
     }
 
     @Override
     public List<List<String>> asks() {
-        return java.util.Collections.unmodifiableList(asks);
+        return Collections.unmodifiableList(asks);
     }
 
     public static RedisOrderBookCacheDto fromDomain(ReferenceOrderBook orderBook) {

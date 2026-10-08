@@ -1,6 +1,7 @@
 package com.cryptoexchange.marketdata.port;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -119,9 +120,7 @@ class CompositeMarketDataStreamListenerTest {
 
     @Test
     void shouldIsolateExceptionsFromFailingDelegates() {
-        doThrow(new RuntimeException("Delegate 1 exploded"))
-                .when(delegate1)
-                .onTicker(org.mockito.ArgumentMatchers.any());
+        doThrow(new RuntimeException("Delegate 1 exploded")).when(delegate1).onTicker(any());
 
         ReferenceTicker ticker =
                 new ReferenceTicker(

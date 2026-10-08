@@ -4,6 +4,7 @@ import com.cryptoexchange.marketdata.domain.reference.ReferenceCandle;
 import com.cryptoexchange.marketdata.domain.reference.ReferenceOrderBook;
 import com.cryptoexchange.marketdata.domain.reference.ReferenceTicker;
 import com.cryptoexchange.marketdata.domain.reference.ReferenceTrade;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
@@ -41,7 +42,7 @@ public class CompositeMarketDataStreamListener implements MarketDataStreamListen
     }
 
     public List<MarketDataStreamListener> getDelegates() {
-        return java.util.Collections.unmodifiableList(listeners);
+        return Collections.unmodifiableList(listeners);
     }
 
     @Override
