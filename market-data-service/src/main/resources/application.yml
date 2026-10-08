@@ -4,6 +4,11 @@ spring:
   threads:
     virtual:
       enabled: true
+  data:
+    redis:
+      host: ${SPRING_DATA_REDIS_HOST:localhost}
+      port: ${SPRING_DATA_REDIS_PORT:6379}
+      timeout: 2000ms
   datasource:
     url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/marketdata_db
     username: ${POSTGRES_USER:crypto_admin}

@@ -72,6 +72,8 @@ class LoggingMarketDataStreamListenerTest {
                         BigDecimal.valueOf(49000),
                         BigDecimal.valueOf(100),
                         BigDecimal.valueOf(5000000),
+                        BigDecimal.valueOf(49999),
+                        BigDecimal.valueOf(50001),
                         Instant.now());
         assertDoesNotThrow(() -> listener.onTicker(ticker));
     }

@@ -16,4 +16,6 @@ public record BinanceRawTicker(
         @JsonProperty("h") BigDecimal highPrice,
         @JsonProperty("l") BigDecimal lowPrice,
         @JsonProperty("v") BigDecimal volume,
-        @JsonProperty("q") BigDecimal quoteVolume) {}
+        @JsonProperty("q") BigDecimal quoteVolume,
+        @JsonProperty("b") BigDecimal bestBid,
+        @JsonProperty("a") BigDecimal bestAsk) {}

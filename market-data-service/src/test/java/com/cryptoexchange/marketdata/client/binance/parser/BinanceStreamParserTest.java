@@ -167,7 +167,9 @@ class BinanceStreamParserTest {
                     "l": "28000.00",
                     "c": "28500.00",
                     "v": "1500.00",
-                    "q": "42750000.00"
+                    "q": "42750000.00",
+                    "b": "28499.50",
+                    "a": "28500.50"
                   }
                 }
                 """;
@@ -187,6 +189,8 @@ class BinanceStreamParserTest {
         assertThat(ticker.lowPrice()).isEqualTo(new BigDecimal("28000.00"));
         assertThat(ticker.volume()).isEqualTo(new BigDecimal("1500.00"));
         assertThat(ticker.quoteVolume()).isEqualTo(new BigDecimal("42750000.00"));
+        assertThat(ticker.bestBid()).isEqualTo(new BigDecimal("28499.50"));
+        assertThat(ticker.bestAsk()).isEqualTo(new BigDecimal("28500.50"));
     }
 
     @Test
