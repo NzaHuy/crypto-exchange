@@ -10,9 +10,11 @@ import com.cryptoexchange.gateway.websocket.registry.DefaultWebSocketSubscriptio
 import com.cryptoexchange.gateway.websocket.registry.WebSocketSubscriptionRegistry;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import java.nio.charset.StandardCharsets;
+import io.jsonwebtoken.Jwts;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
 import java.time.Instant;
-import java.util.Base64;
+import java.util.Date;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -24,14 +26,25 @@ class JsonRpcProtocolHandlerTest {
     private ObjectMapper objectMapper;
     private WebSocketSubscriptionRegistry registry;
     private JsonRpcProtocolHandler handler;
+    private KeyPair keyPair;
 
     @BeforeEach
-    void setUp() {
+    void setUp() throws Exception {
         objectMapper = new ObjectMapper();
-        GatewayWebSocketProperties properties = new GatewayWebSocketProperties(50, 512);
+        GatewayWebSocketProperties properties = new GatewayWebSocketProperties(50, 512, 5);
         registry = new DefaultWebSocketSubscriptionRegistry(objectMapper, properties);
-        WebSocketTokenValidator tokenValidator = new DefaultWebSocketTokenValidator(objectMapper);
-        handler = new JsonRpcProtocolHandler(objectMapper, registry, tokenValidator);
+
+        KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
+        kpg.initialize(2048);
+        keyPair = kpg.generateKeyPair();
+
+        com.cryptoexchange.gateway.websocket.config.GatewayJwtProperties jwtProperties =
+                new com.cryptoexchange.gateway.websocket.config.GatewayJwtProperties(
+                        toPem(keyPair.getPublic()), "crypto-exchange");
+        WebSocketTokenValidator tokenValidator =
+                new DefaultWebSocketTokenValidator(objectMapper, jwtProperties);
+        WebSocketRateLimiter rateLimiter = new DefaultWebSocketRateLimiter(properties);
+        handler = new JsonRpcProtocolHandler(objectMapper, registry, tokenValidator, rateLimiter);
 
         Sinks.Many<String> sink = Sinks.many().multicast().onBackpressureBuffer(512, false);
         registry.registerSession("session-1", sink);
@@ -43,6 +56,7 @@ class JsonRpcProtocolHandlerTest {
         String response = handler.handle("session-1", "{invalid json");
 
         JsonNode node = objectMapper.readTree(response);
+        assertThat(node.get("jsonrpc").asText()).isEqualTo("2.0");
         assertThat(node.get("error").get("code").asInt()).isEqualTo(JsonRpcError.PARSE_ERROR);
         assertThat(node.get("id").isNull()).isTrue();
     }
@@ -52,6 +66,7 @@ class JsonRpcProtocolHandlerTest {
     void shouldReturnInvalidRequestWhenPayloadNotObject() throws Exception {
         String response = handler.handle("session-1", "\"string-payload\"");
         JsonNode node = objectMapper.readTree(response);
+        assertThat(node.get("jsonrpc").asText()).isEqualTo("2.0");
         assertThat(node.get("error").get("code").asInt()).isEqualTo(JsonRpcError.INVALID_REQUEST);
 
         String arrayResponse = handler.handle("session-1", "[]");
@@ -92,8 +107,21 @@ class JsonRpcProtocolHandlerTest {
         String response = handler.handle("session-1", "{\"method\":\"PING\",\"id\":3}");
 
         JsonNode node = objectMapper.readTree(response);
+        assertThat(node.get("jsonrpc").asText()).isEqualTo("2.0");
         assertThat(node.get("result").asText()).isEqualTo("PONG");
         assertThat(node.get("id").asLong()).isEqualTo(3L);
+        assertThat(node.has("error")).isFalse();
+    }
+
+    @Test
+    @DisplayName("Should handle PONG and respond with PONG_ACK")
+    void shouldHandlePongAndRespondWithPongAck() throws Exception {
+        String response = handler.handle("session-1", "{\"method\":\"PONG\",\"id\":99}");
+
+        JsonNode node = objectMapper.readTree(response);
+        assertThat(node.get("jsonrpc").asText()).isEqualTo("2.0");
+        assertThat(node.get("result").asText()).isEqualTo("PONG_ACK");
+        assertThat(node.get("id").asLong()).isEqualTo(99L);
         assertThat(node.has("error")).isFalse();
     }
 
@@ -105,6 +133,7 @@ class JsonRpcProtocolHandlerTest {
         String response = handler.handle("session-1", subPayload);
 
         JsonNode node = objectMapper.readTree(response);
+        assertThat(node.get("jsonrpc").asText()).isEqualTo("2.0");
         assertThat(node.get("id").asLong()).isEqualTo(4L);
         assertThat(node.has("error")).isFalse();
         assertThat(node.get("result").isNull()).isTrue();
@@ -215,23 +244,19 @@ class JsonRpcProtocolHandlerTest {
     }
 
     @Test
-    @DisplayName("Should authenticate session with valid JWT token")
+    @DisplayName("Should authenticate session with valid RS256 signed JWT token")
     void shouldAuthenticateSessionWithValidToken() throws Exception {
-        String header =
-                Base64.getUrlEncoder()
-                        .withoutPadding()
-                        .encodeToString(
-                                "{\"alg\":\"RS256\",\"typ\":\"JWT\"}"
-                                        .getBytes(StandardCharsets.UTF_8));
-        long futureExp = Instant.now().getEpochSecond() + 3600;
-        String payloadJson = "{\"sub\":\"user-42\",\"exp\":" + futureExp + "}";
-        String payload =
-                Base64.getUrlEncoder()
-                        .withoutPadding()
-                        .encodeToString(payloadJson.getBytes(StandardCharsets.UTF_8));
-        String sampleJwt = header + "." + payload + ".dummy-signature";
+        Instant now = Instant.now();
+        String validJwt =
+                Jwts.builder()
+                        .issuer("crypto-exchange")
+                        .subject("user-42")
+                        .issuedAt(Date.from(now))
+                        .expiration(Date.from(now.plusSeconds(3600)))
+                        .signWith(keyPair.getPrivate(), Jwts.SIG.RS256)
+                        .compact();
 
-        String authPayload = "{\"method\":\"AUTH\",\"params\":[\"" + sampleJwt + "\"],\"id\":31}";
+        String authPayload = "{\"method\":\"AUTH\",\"params\":[\"" + validJwt + "\"],\"id\":31}";
         String response = handler.handle("session-1", authPayload);
 
         JsonNode node = objectMapper.readTree(response);
@@ -251,13 +276,75 @@ class JsonRpcProtocolHandlerTest {
     }
 
     @Test
-    @DisplayName("Should return UNAUTHORIZED when AUTH token is expired or malformed")
-    void shouldReturnUnauthorizedWhenAuthTokenIsInvalid() throws Exception {
-        String invalidPayload = "{\"method\":\"AUTH\",\"params\":[\"invalid.token\"],\"id\":33}";
-        String response = handler.handle("session-1", invalidPayload);
+    @DisplayName("Should return UNAUTHORIZED when token signature is forged with untrusted key")
+    void shouldReturnUnauthorizedWhenTokenSignatureForged() throws Exception {
+        KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
+        kpg.initialize(2048);
+        KeyPair evilKeyPair = kpg.generateKeyPair();
+
+        Instant now = Instant.now();
+        String forgedJwt =
+                Jwts.builder()
+                        .issuer("crypto-exchange")
+                        .subject("victim-user")
+                        .issuedAt(Date.from(now))
+                        .expiration(Date.from(now.plusSeconds(3600)))
+                        .signWith(evilKeyPair.getPrivate(), Jwts.SIG.RS256)
+                        .compact();
+
+        String authPayload = "{\"method\":\"AUTH\",\"params\":[\"" + forgedJwt + "\"],\"id\":33}";
+        String response = handler.handle("session-1", authPayload);
 
         JsonNode node = objectMapper.readTree(response);
         assertThat(node.get("error").get("code").asInt()).isEqualTo(JsonRpcError.UNAUTHORIZED);
         assertThat(node.get("id").asLong()).isEqualTo(33L);
+        assertThat(registry.isSessionAuthenticated("session-1")).isFalse();
+    }
+
+    @Test
+    @DisplayName("Should return UNAUTHORIZED when AUTH token is expired")
+    void shouldReturnUnauthorizedWhenAuthTokenIsExpired() throws Exception {
+        Instant past = Instant.now().minusSeconds(3600);
+        String expiredJwt =
+                Jwts.builder()
+                        .issuer("crypto-exchange")
+                        .subject("user-42")
+                        .issuedAt(Date.from(past.minusSeconds(3600)))
+                        .expiration(Date.from(past))
+                        .signWith(keyPair.getPrivate(), Jwts.SIG.RS256)
+                        .compact();
+
+        String invalidPayload =
+                "{\"method\":\"AUTH\",\"params\":[\"" + expiredJwt + "\"],\"id\":34}";
+        String response = handler.handle("session-1", invalidPayload);
+
+        JsonNode node = objectMapper.readTree(response);
+        assertThat(node.get("error").get("code").asInt()).isEqualTo(JsonRpcError.UNAUTHORIZED);
+        assertThat(node.get("id").asLong()).isEqualTo(34L);
+    }
+
+    @Test
+    @DisplayName("Should reject requests exceeding rate limit (5 msg/s)")
+    void shouldRejectRequestsExceedingRateLimit() throws Exception {
+        String pingPayload = "{\"method\":\"PING\",\"id\":1}";
+        for (int i = 0; i < 5; i++) {
+            String resp = handler.handle("session-rate-limit", pingPayload);
+            JsonNode node = objectMapper.readTree(resp);
+            assertThat(node.has("error")).isFalse();
+        }
+
+        // 6th message in same second should trigger rate limit error
+        String rateLimitedResp = handler.handle("session-rate-limit", pingPayload);
+        JsonNode node = objectMapper.readTree(rateLimitedResp);
+        assertThat(node.get("error").get("code").asInt())
+                .isEqualTo(JsonRpcError.RATE_LIMIT_EXCEEDED);
+        assertThat(node.get("error").get("message").asText()).contains("Rate limit exceeded");
+    }
+
+    private static String toPem(java.security.PublicKey key) {
+        return "-----BEGIN PUBLIC KEY-----\n"
+                + java.util.Base64.getMimeEncoder(64, new byte[] {'\n'})
+                        .encodeToString(key.getEncoded())
+                + "\n-----END PUBLIC KEY-----";
     }
 }

@@ -5,18 +5,28 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.cryptoexchange.gateway.websocket.registry.WebSocketSubscriptionRegistry;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.jsonwebtoken.Jwts;
 import java.net.URI;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.PublicKey;
+import java.time.Instant;
+import java.util.Base64;
+import java.util.Date;
 import java.util.Map;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.web.reactive.socket.WebSocketMessage;
 import org.springframework.web.reactive.socket.client.ReactorNettyWebSocketClient;
 import reactor.core.Disposable;
@@ -26,6 +36,8 @@ import reactor.core.publisher.Sinks;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class GatewayWebSocketIT {
 
+    private static KeyPair testKeyPair;
+
     @LocalServerPort private int port;
 
     @Autowired private WebSocketSubscriptionRegistry subscriptionRegistry;
@@ -33,6 +45,25 @@ class GatewayWebSocketIT {
     private ObjectMapper objectMapper;
     private ReactorNettyWebSocketClient client;
     private URI wsUri;
+
+    @BeforeAll
+    static void generateKeys() throws Exception {
+        KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
+        kpg.initialize(2048);
+        testKeyPair = kpg.generateKeyPair();
+    }
+
+    @DynamicPropertySource
+    static void configureProperties(DynamicPropertyRegistry registry) {
+        registry.add("jwt.public-key", () -> toPem(testKeyPair.getPublic()));
+        registry.add("jwt.issuer", () -> "crypto-exchange");
+    }
+
+    private static String toPem(PublicKey key) {
+        return "-----BEGIN PUBLIC KEY-----\n"
+                + Base64.getMimeEncoder(64, new byte[] {'\n'}).encodeToString(key.getEncoded())
+                + "\n-----END PUBLIC KEY-----";
+    }
 
     @BeforeEach
     void setUp() {
@@ -87,7 +118,7 @@ class GatewayWebSocketIT {
     }
 
     @Test
-    @DisplayName("Should connect to /ws, send PING, and receive PONG")
+    @DisplayName("Should connect to /ws, send PING, and receive PONG with jsonrpc 2.0")
     void connectAndPing_shouldReturnPong() throws Exception {
         try (WsClientSession ws = new WsClientSession(client, wsUri)) {
             ws.send("{\"method\":\"PING\",\"id\":1}");
@@ -96,6 +127,7 @@ class GatewayWebSocketIT {
             assertThat(response).isNotNull();
 
             JsonNode node = objectMapper.readTree(response);
+            assertThat(node.get("jsonrpc").asText()).isEqualTo("2.0");
             assertThat(node.get("result").asText()).isEqualTo("PONG");
             assertThat(node.get("id").asLong()).isEqualTo(1L);
         }
@@ -112,6 +144,7 @@ class GatewayWebSocketIT {
             String subResponse = ws.receive(5);
             assertThat(subResponse).isNotNull();
             JsonNode subNode = objectMapper.readTree(subResponse);
+            assertThat(subNode.get("jsonrpc").asText()).isEqualTo("2.0");
             assertThat(subNode.get("result").isNull()).isTrue();
             assertThat(subNode.get("id").asLong()).isEqualTo(2L);
 
@@ -192,6 +225,7 @@ class GatewayWebSocketIT {
             assertThat(response).isNotNull();
 
             JsonNode node = objectMapper.readTree(response);
+            assertThat(node.get("jsonrpc").asText()).isEqualTo("2.0");
             assertThat(node.get("error").get("code").asInt()).isEqualTo(-32700);
             assertThat(node.get("error").get("message").asText()).contains("Invalid JSON payload");
             assertThat(node.get("id").isNull()).isTrue();
@@ -216,7 +250,7 @@ class GatewayWebSocketIT {
 
     @Test
     @DisplayName(
-            "Should enforce authentication before subscribing to private stream, authenticate with AUTH, and receive private user broadcast")
+            "Should enforce RS256 signature verification for AUTH, and deliver private broadcast")
     void authAndPrivateStream_shouldEnforceAuthAndDeliverPrivateBroadcast() throws Exception {
         try (WsClientSession ws = new WsClientSession(client, wsUri)) {
             // 1. Try to subscribe to private stream before AUTH -> should return UNAUTHORIZED
@@ -230,23 +264,37 @@ class GatewayWebSocketIT {
                     .contains("Authentication required");
             assertThat(unauthNode.get("id").asLong()).isEqualTo(40L);
 
-            // 2. Send valid AUTH message
-            String header =
-                    java.util.Base64.getUrlEncoder()
-                            .withoutPadding()
-                            .encodeToString(
-                                    "{\"alg\":\"RS256\",\"typ\":\"JWT\"}"
-                                            .getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            long futureExp = java.time.Instant.now().getEpochSecond() + 3600;
-            String payloadJson = "{\"sub\":\"it-user-123\",\"exp\":" + futureExp + "}";
-            String payload =
-                    java.util.Base64.getUrlEncoder()
-                            .withoutPadding()
-                            .encodeToString(
-                                    payloadJson.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            String validJwt = header + "." + payload + ".signature";
+            // 2. Try sending forged token signed with untrusted key -> should be rejected
+            KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
+            kpg.initialize(2048);
+            KeyPair evilKeyPair = kpg.generateKeyPair();
+            Instant now = Instant.now();
+            String forgedJwt =
+                    Jwts.builder()
+                            .issuer("crypto-exchange")
+                            .subject("it-user-123")
+                            .issuedAt(Date.from(now))
+                            .expiration(Date.from(now.plusSeconds(3600)))
+                            .signWith(evilKeyPair.getPrivate(), Jwts.SIG.RS256)
+                            .compact();
 
-            ws.send("{\"method\":\"AUTH\",\"params\":[\"" + validJwt + "\"],\"id\":41}");
+            ws.send("{\"method\":\"AUTH\",\"params\":[\"" + forgedJwt + "\"],\"id\":41}");
+            String forgedResponse = ws.receive(5);
+            assertThat(forgedResponse).isNotNull();
+            JsonNode forgedNode = objectMapper.readTree(forgedResponse);
+            assertThat(forgedNode.get("error").get("code").asInt()).isEqualTo(-32001);
+
+            // 3. Send valid RS256 token signed with trusted private key
+            String validJwt =
+                    Jwts.builder()
+                            .issuer("crypto-exchange")
+                            .subject("it-user-123")
+                            .issuedAt(Date.from(now))
+                            .expiration(Date.from(now.plusSeconds(3600)))
+                            .signWith(testKeyPair.getPrivate(), Jwts.SIG.RS256)
+                            .compact();
+
+            ws.send("{\"method\":\"AUTH\",\"params\":[\"" + validJwt + "\"],\"id\":42}");
             String authResponse = ws.receive(5);
             assertThat(authResponse).isNotNull();
             JsonNode authNode = objectMapper.readTree(authResponse);
@@ -254,15 +302,15 @@ class GatewayWebSocketIT {
             assertThat(authNode.get("result").get("authenticated").asBoolean()).isTrue();
             assertThat(authNode.get("result").get("userId").asText()).isEqualTo("it-user-123");
 
-            // 3. Now subscribe to private stream -> should succeed
-            ws.send("{\"method\":\"SUBSCRIBE\",\"params\":[\"account@order\"],\"id\":42}");
+            // 4. Now subscribe to private stream -> should succeed
+            ws.send("{\"method\":\"SUBSCRIBE\",\"params\":[\"account@order\"],\"id\":43}");
             String subResponse = ws.receive(5);
             assertThat(subResponse).isNotNull();
             JsonNode subNode = objectMapper.readTree(subResponse);
             assertThat(subNode.has("error")).isFalse();
             assertThat(subNode.get("result").isNull()).isTrue();
 
-            // 4. Server broadcasts private user data
+            // 5. Server broadcasts private user data
             subscriptionRegistry.broadcastUser(
                     "it-user-123",
                     "account@order",
@@ -274,6 +322,30 @@ class GatewayWebSocketIT {
             assertThat(broadcastNode.get("stream").asText()).isEqualTo("account@order");
             assertThat(broadcastNode.get("data").get("orderId").asText()).isEqualTo("order-999");
             assertThat(broadcastNode.get("data").get("status").asText()).isEqualTo("FILLED");
+        }
+    }
+
+    @Test
+    @DisplayName("Should enforce rate limiting of 5 messages per second over WebSocket")
+    void rateLimiting_shouldThrottleExcessiveMessages() throws Exception {
+        try (WsClientSession ws = new WsClientSession(client, wsUri)) {
+            String ping = "{\"method\":\"PING\",\"id\":1}";
+            for (int i = 0; i < 5; i++) {
+                ws.send(ping);
+                String resp = ws.receive(5);
+                assertThat(resp).isNotNull();
+                JsonNode node = objectMapper.readTree(resp);
+                assertThat(node.has("error")).isFalse();
+            }
+
+            // 6th message should be throttled
+            ws.send(ping);
+            String throttledResp = ws.receive(5);
+            assertThat(throttledResp).isNotNull();
+            JsonNode throttledNode = objectMapper.readTree(throttledResp);
+            assertThat(throttledNode.get("error").get("code").asInt()).isEqualTo(-32000);
+            assertThat(throttledNode.get("error").get("message").asText())
+                    .contains("Rate limit exceeded");
         }
     }
 }

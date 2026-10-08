@@ -1,9 +1,16 @@
 package com.cryptoexchange.gateway.websocket.auth;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import com.cryptoexchange.gateway.websocket.config.GatewayJwtProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import java.nio.charset.StandardCharsets;
-import java.time.Instant;
+import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.JwtException;
+import io.jsonwebtoken.Jwts;
+import java.security.GeneralSecurityException;
+import java.security.KeyFactory;
+import java.security.KeyPairGenerator;
+import java.security.NoSuchAlgorithmException;
+import java.security.PublicKey;
+import java.security.spec.X509EncodedKeySpec;
 import java.util.Base64;
 import java.util.Optional;
 import org.slf4j.Logger;
@@ -11,17 +18,28 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 /**
- * Default implementation of WebSocketTokenValidator decoding JWT payloads and verifying expiration
- * and subject claim.
+ * Validates WebSocket AUTH tokens by cryptographically verifying RS256 signatures against
+ * configured RSA public keys, enforcing token expiration and subject claims.
  */
 @Component
-public class DefaultWebSocketTokenValidator implements WebSocketTokenValidator {
+public final class DefaultWebSocketTokenValidator implements WebSocketTokenValidator {
 
     private static final Logger log = LoggerFactory.getLogger(DefaultWebSocketTokenValidator.class);
-    private final ObjectMapper objectMapper;
+    private static final String RSA_ALGORITHM = "RSA";
+    private static final int RSA_KEY_SIZE = 2048;
 
-    public DefaultWebSocketTokenValidator(ObjectMapper objectMapper) {
+    private final ObjectMapper objectMapper;
+    private final PublicKey publicKey;
+    private final String expectedIssuer;
+
+    public DefaultWebSocketTokenValidator(
+            ObjectMapper objectMapper, GatewayJwtProperties jwtProperties) {
         this.objectMapper = objectMapper.copy();
+        this.expectedIssuer =
+                jwtProperties != null && jwtProperties.issuer() != null
+                        ? jwtProperties.issuer()
+                        : "crypto-exchange";
+        this.publicKey = resolvePublicKey(jwtProperties);
     }
 
     @Override
@@ -30,37 +48,60 @@ public class DefaultWebSocketTokenValidator implements WebSocketTokenValidator {
             return Optional.empty();
         }
 
-        String[] parts = token.trim().split("\\.");
-        if (parts.length != 3) {
-            log.debug("Token does not have 3 parts separated by dot");
-            return Optional.empty();
-        }
-
         try {
-            byte[] decodedBytes = Base64.getUrlDecoder().decode(parts[1]);
-            String payloadJson = new String(decodedBytes, StandardCharsets.UTF_8);
-            JsonNode payload = objectMapper.readTree(payloadJson);
+            Claims claims =
+                    Jwts.parser()
+                            .verifyWith(publicKey)
+                            .requireIssuer(expectedIssuer)
+                            .build()
+                            .parseSignedClaims(token.trim())
+                            .getPayload();
 
-            if (!payload.has("sub") || payload.get("sub").asText().isBlank()) {
-                log.debug("Token payload missing 'sub' claim");
+            String sub = claims.getSubject();
+            if (sub == null || sub.isBlank()) {
+                log.debug("Token payload missing subject claim");
                 return Optional.empty();
             }
 
-            if (payload.has("exp")) {
-                long exp = payload.get("exp").asLong();
-                if (exp > 0 && exp < Instant.now().getEpochSecond()) {
-                    log.debug(
-                            "Token is expired: exp={}, now={}",
-                            exp,
-                            Instant.now().getEpochSecond());
-                    return Optional.empty();
-                }
-            }
-
-            return Optional.of(payload.get("sub").asText());
-        } catch (Exception e) {
-            log.debug("Failed to decode token payload: {}", e.getMessage());
+            return Optional.of(sub);
+        } catch (JwtException | IllegalArgumentException e) {
+            log.debug("Failed to verify RS256 JWT token: {}", e.getMessage());
             return Optional.empty();
         }
+    }
+
+    public PublicKey getPublicKey() {
+        return publicKey;
+    }
+
+    private static PublicKey resolvePublicKey(GatewayJwtProperties properties) {
+        if (properties != null
+                && properties.publicKey() != null
+                && !properties.publicKey().isBlank()) {
+            try {
+                return loadPublicKeyFromPem(properties.publicKey());
+            } catch (GeneralSecurityException | IllegalArgumentException e) {
+                throw new IllegalStateException(
+                        "Failed to parse configured RSA public key for JWT validation", e);
+            }
+        }
+
+        log.warn(
+                "No RSA public key configured for JWT. Generating ephemeral in-memory 2048-bit"
+                        + " RSA public key for development/testing.");
+        try {
+            KeyPairGenerator kpg = KeyPairGenerator.getInstance(RSA_ALGORITHM);
+            kpg.initialize(RSA_KEY_SIZE);
+            return kpg.generateKeyPair().getPublic();
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("RSA key generator unavailable in runtime", e);
+        }
+    }
+
+    private static PublicKey loadPublicKeyFromPem(String pem) throws GeneralSecurityException {
+        String clean = pem.replaceAll("-----[A-Z0-9 _]+-----", "").replaceAll("\\s+", "");
+        byte[] pubBytes = Base64.getDecoder().decode(clean);
+        KeyFactory kf = KeyFactory.getInstance(RSA_ALGORITHM);
+        return kf.generatePublic(new X509EncodedKeySpec(pubBytes));
     }
 }

@@ -34,4 +34,8 @@ public interface WebSocketSubscriptionRegistry {
     int getActiveSessionCount();
 
     boolean isSessionRegistered(String sessionId);
+
+    boolean isValidStream(String stream);
+
+    boolean isPrivateStream(String stream);
 }

@@ -46,7 +46,8 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
     public DefaultWebSocketSubscriptionRegistry(
             ObjectMapper objectMapper, GatewayWebSocketProperties properties) {
         this.objectMapper = objectMapper.copy();
-        this.properties = properties != null ? properties : new GatewayWebSocketProperties(50, 512);
+        this.properties =
+                properties != null ? properties : new GatewayWebSocketProperties(50, 512, 5);
     }
 
     @Override
@@ -323,7 +324,8 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
         return stream != null ? stream.trim().toLowerCase(Locale.ROOT) : "";
     }
 
-    private static boolean isValidStream(String stream) {
+    @Override
+    public boolean isValidStream(String stream) {
         if (stream == null || stream.isBlank()) {
             return false;
         }
@@ -332,7 +334,8 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
                 || PRIVATE_STREAM_PATTERN.matcher(normalized).matches();
     }
 
-    private static boolean isPrivateStream(String stream) {
+    @Override
+    public boolean isPrivateStream(String stream) {
         if (stream == null || stream.isBlank()) {
             return false;
         }

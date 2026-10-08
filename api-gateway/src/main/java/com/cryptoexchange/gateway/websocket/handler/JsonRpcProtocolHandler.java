@@ -11,40 +11,42 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 /**
  * Handles incoming JSON-RPC 2.0 control messages over WebSocket connections. Dispatches SUBSCRIBE,
- * UNSUBSCRIBE, LIST_SUBSCRIPTIONS, PING, and AUTH commands.
+ * UNSUBSCRIBE, LIST_SUBSCRIPTIONS, PING, PONG, and AUTH commands.
  */
 @Component
 public class JsonRpcProtocolHandler {
 
     private static final Logger log = LoggerFactory.getLogger(JsonRpcProtocolHandler.class);
-
-    private static final Pattern STREAM_NAME_PATTERN =
-            Pattern.compile("^[a-z0-9_-]+(@[a-z0-9_-]+)+$");
+    private static final String PARAMS_ARRAY_ERROR =
+            "Params must be a non-empty array of stream names";
 
     public static final String METHOD_SUBSCRIBE = "SUBSCRIBE";
     public static final String METHOD_UNSUBSCRIBE = "UNSUBSCRIBE";
     public static final String METHOD_LIST_SUBSCRIPTIONS = "LIST_SUBSCRIPTIONS";
     public static final String METHOD_PING = "PING";
+    public static final String METHOD_PONG = "PONG";
     public static final String METHOD_AUTH = "AUTH";
 
     private final ObjectMapper objectMapper;
     private final WebSocketSubscriptionRegistry subscriptionRegistry;
     private final WebSocketTokenValidator tokenValidator;
+    private final WebSocketRateLimiter rateLimiter;
 
     public JsonRpcProtocolHandler(
             ObjectMapper objectMapper,
             WebSocketSubscriptionRegistry subscriptionRegistry,
-            WebSocketTokenValidator tokenValidator) {
+            WebSocketTokenValidator tokenValidator,
+            WebSocketRateLimiter rateLimiter) {
         this.objectMapper = objectMapper.copy();
         this.subscriptionRegistry = subscriptionRegistry;
         this.tokenValidator = tokenValidator;
+        this.rateLimiter = rateLimiter;
     }
 
     /**
@@ -71,6 +73,16 @@ public class JsonRpcProtocolHandler {
 
         Object id = extractId(rootNode);
 
+        if (!rateLimiter.tryAcquire(sessionId)) {
+            log.warn("Rate limit exceeded for session {}", sessionId);
+            return serialize(
+                    JsonRpcResponse.error(
+                            id,
+                            JsonRpcError.rateLimitExceeded(
+                                    "Rate limit exceeded: maximum 5 control messages per"
+                                            + " second")));
+        }
+
         if (!rootNode.has("method") || !rootNode.get("method").isTextual()) {
             return serialize(
                     JsonRpcResponse.error(
@@ -85,6 +97,7 @@ public class JsonRpcProtocolHandler {
                     case METHOD_UNSUBSCRIBE -> handleUnsubscribe(sessionId, rootNode, id);
                     case METHOD_LIST_SUBSCRIPTIONS -> handleListSubscriptions(sessionId, id);
                     case METHOD_PING -> handlePing(id);
+                    case METHOD_PONG -> handlePong(id);
                     case METHOD_AUTH -> handleAuth(sessionId, rootNode, id);
                     default ->
                             JsonRpcResponse.error(
@@ -102,7 +115,7 @@ public class JsonRpcProtocolHandler {
         }
 
         for (String stream : result.streams()) {
-            if (stream.startsWith("account@")
+            if (subscriptionRegistry.isPrivateStream(stream)
                     && !subscriptionRegistry.isSessionAuthenticated(sessionId)) {
                 return JsonRpcResponse.error(
                         id,
@@ -140,6 +153,10 @@ public class JsonRpcProtocolHandler {
 
     private JsonRpcResponse handlePing(Object id) {
         return JsonRpcResponse.success(id, "PONG");
+    }
+
+    private JsonRpcResponse handlePong(Object id) {
+        return JsonRpcResponse.success(id, "PONG_ACK");
     }
 
     private JsonRpcResponse handleAuth(String sessionId, JsonNode rootNode, Object id) {
@@ -185,20 +202,14 @@ public class JsonRpcProtocolHandler {
         if (!rootNode.has("params") || !rootNode.get("params").isArray()) {
             return new StreamExtractionResult(
                     null,
-                    JsonRpcResponse.error(
-                            id,
-                            JsonRpcError.invalidParams(
-                                    "Params must be a non-empty array of stream names")));
+                    JsonRpcResponse.error(id, JsonRpcError.invalidParams(PARAMS_ARRAY_ERROR)));
         }
 
         JsonNode paramsArray = rootNode.get("params");
         if (paramsArray.isEmpty()) {
             return new StreamExtractionResult(
                     null,
-                    JsonRpcResponse.error(
-                            id,
-                            JsonRpcError.invalidParams(
-                                    "Params must be a non-empty array of stream names")));
+                    JsonRpcResponse.error(id, JsonRpcError.invalidParams(PARAMS_ARRAY_ERROR)));
         }
 
         List<String> streams = new ArrayList<>();
@@ -206,13 +217,10 @@ public class JsonRpcProtocolHandler {
             if (!item.isTextual() || item.asText().isBlank()) {
                 return new StreamExtractionResult(
                         null,
-                        JsonRpcResponse.error(
-                                id,
-                                JsonRpcError.invalidParams(
-                                        "Params must be a non-empty array of stream names")));
+                        JsonRpcResponse.error(id, JsonRpcError.invalidParams(PARAMS_ARRAY_ERROR)));
             }
             String stream = item.asText().trim().toLowerCase();
-            if (!STREAM_NAME_PATTERN.matcher(stream).matches()) {
+            if (!subscriptionRegistry.isValidStream(stream)) {
                 return new StreamExtractionResult(
                         null,
                         JsonRpcResponse.error(
@@ -232,7 +240,8 @@ public class JsonRpcProtocolHandler {
             return objectMapper.writeValueAsString(response);
         } catch (JsonProcessingException e) {
             log.error("Failed to serialize JSON-RPC response", e);
-            return "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32603,\"message\":\"Internal error\"},\"id\":null}";
+            return "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32603,\"message\":\"Internal"
+                    + " error\"},\"id\":null}";
         }
     }
 }

@@ -7,6 +7,10 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.cryptoexchange.gateway.websocket.auth.DefaultWebSocketTokenValidator;
+import com.cryptoexchange.gateway.websocket.auth.WebSocketTokenValidator;
+import com.cryptoexchange.gateway.websocket.config.GatewayJwtProperties;
+import com.cryptoexchange.gateway.websocket.config.GatewayWebSocketProperties;
 import com.cryptoexchange.gateway.websocket.registry.DefaultWebSocketSubscriptionRegistry;
 import com.cryptoexchange.gateway.websocket.registry.WebSocketSubscriptionRegistry;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -23,20 +27,21 @@ class GatewayWebSocketHandlerTest {
 
     private ObjectMapper objectMapper;
     private WebSocketSubscriptionRegistry registry;
+    private WebSocketRateLimiter rateLimiter;
     private JsonRpcProtocolHandler protocolHandler;
     private GatewayWebSocketHandler handler;
 
     @BeforeEach
     void setUp() {
         objectMapper = new ObjectMapper();
-        com.cryptoexchange.gateway.websocket.config.GatewayWebSocketProperties properties =
-                new com.cryptoexchange.gateway.websocket.config.GatewayWebSocketProperties(50, 512);
+        GatewayWebSocketProperties properties = new GatewayWebSocketProperties(50, 512, 5);
         registry = new DefaultWebSocketSubscriptionRegistry(objectMapper, properties);
-        com.cryptoexchange.gateway.websocket.auth.WebSocketTokenValidator tokenValidator =
-                new com.cryptoexchange.gateway.websocket.auth.DefaultWebSocketTokenValidator(
-                        objectMapper);
-        protocolHandler = new JsonRpcProtocolHandler(objectMapper, registry, tokenValidator);
-        handler = new GatewayWebSocketHandler(protocolHandler, registry);
+        WebSocketTokenValidator tokenValidator =
+                new DefaultWebSocketTokenValidator(objectMapper, (GatewayJwtProperties) null);
+        rateLimiter = new DefaultWebSocketRateLimiter(properties);
+        protocolHandler =
+                new JsonRpcProtocolHandler(objectMapper, registry, tokenValidator, rateLimiter);
+        handler = new GatewayWebSocketHandler(protocolHandler, registry, rateLimiter);
     }
 
     @Test
@@ -71,6 +76,26 @@ class GatewayWebSocketHandlerTest {
         // Registry should clean up session on termination
         assertThat(registry.isSessionRegistered("test-session-1")).isFalse();
         verify(session).send(any());
+    }
+
+    @Test
+    @DisplayName("Should release DataBuffer for non-text binary frames without error")
+    void shouldReleaseDataBufferForNonTextFrames() {
+        WebSocketSession session = mock(WebSocketSession.class);
+        when(session.getId()).thenReturn("test-session-binary");
+
+        DefaultDataBufferFactory bufferFactory = new DefaultDataBufferFactory();
+        WebSocketMessage binaryMessage =
+                new WebSocketMessage(
+                        WebSocketMessage.Type.BINARY,
+                        bufferFactory.wrap(new byte[] {0x01, 0x02, 0x03}));
+
+        when(session.receive()).thenReturn(Flux.just(binaryMessage));
+        when(session.send(any())).thenReturn(Mono.empty());
+
+        handler.handle(session).block();
+
+        assertThat(registry.isSessionRegistered("test-session-binary")).isFalse();
     }
 
     @Test
