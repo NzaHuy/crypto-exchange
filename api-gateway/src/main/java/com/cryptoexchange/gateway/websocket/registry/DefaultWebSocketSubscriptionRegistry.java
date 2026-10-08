@@ -311,6 +311,12 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
         String previousUserId = sessionToUser.put(sessionId, userId);
         if (previousUserId != null && !previousUserId.equals(userId)) {
             removeSessionFromUser(previousUserId, sessionId);
+            Set<String> streams = sessionToStreams.get(sessionId);
+            if (streams != null) {
+                synchronized (streams) {
+                    streams.removeIf(DefaultWebSocketSubscriptionRegistry::isPrivateStream);
+                }
+            }
         }
         userToSessions.computeIfAbsent(userId, k -> ConcurrentHashMap.newKeySet()).add(sessionId);
         log.debug("Authenticated session {} for user {}", sessionId, userId);

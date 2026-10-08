@@ -11,3 +11,8 @@ dependencies {
     implementation(libs.findBundle("jjwt").get())
     testImplementation(libs.findLibrary("wiremock").get())
 }
+
+sourceSets.named("integrationTest") {
+    compileClasspath += sourceSets["test"].output
+    runtimeClasspath += sourceSets["test"].output
+}

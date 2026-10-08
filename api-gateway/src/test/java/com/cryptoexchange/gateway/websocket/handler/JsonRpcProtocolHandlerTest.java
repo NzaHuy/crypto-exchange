@@ -2,6 +2,7 @@ package com.cryptoexchange.gateway.websocket.handler;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.cryptoexchange.gateway.websocket.WebSocketTestUtils;
 import com.cryptoexchange.gateway.websocket.auth.DefaultWebSocketTokenValidator;
 import com.cryptoexchange.gateway.websocket.auth.WebSocketTokenValidator;
 import com.cryptoexchange.gateway.websocket.config.GatewayJwtProperties;
@@ -41,11 +42,12 @@ class JsonRpcProtocolHandlerTest {
 
         GatewayJwtProperties jwtProperties =
                 new GatewayJwtProperties(
-                        DefaultWebSocketTokenValidator.toPem(keyPair.getPublic()),
-                        "crypto-exchange");
+                        WebSocketTestUtils.toPem(keyPair.getPublic()), "crypto-exchange");
         WebSocketTokenValidator tokenValidator = new DefaultWebSocketTokenValidator(jwtProperties);
         WebSocketRateLimiter rateLimiter = new DefaultWebSocketRateLimiter(properties);
-        handler = new JsonRpcProtocolHandler(objectMapper, registry, tokenValidator, rateLimiter);
+        handler =
+                new JsonRpcProtocolHandler(
+                        objectMapper, registry, tokenValidator, rateLimiter, properties);
 
         Sinks.Many<String> sink = Sinks.many().multicast().onBackpressureBuffer(512, false);
         registry.registerSession("session-1", sink);
@@ -117,16 +119,10 @@ class JsonRpcProtocolHandlerTest {
     }
 
     @Test
-    @DisplayName("Should handle PING notification without id and respond with PONG")
-    void shouldHandlePingNotificationAndRespondWithPong() throws Exception {
+    @DisplayName("Should drop PING notification without id per JSON-RPC 2.0 section 4.1")
+    void shouldDropPingNotificationWithoutId() {
         String response = handler.handle("session-1", "{\"method\":\"PING\"}");
-
-        assertThat(response).isNotNull();
-        JsonNode node = objectMapper.readTree(response);
-        assertThat(node.get("jsonrpc").asText()).isEqualTo("2.0");
-        assertThat(node.get("result").asText()).isEqualTo("PONG");
-        assertThat(node.get("id").isNull()).isTrue();
-        assertThat(node.has("error")).isFalse();
+        assertThat(response).isNull();
     }
 
     @Test

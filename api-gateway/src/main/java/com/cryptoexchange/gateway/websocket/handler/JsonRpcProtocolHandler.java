@@ -1,6 +1,7 @@
 package com.cryptoexchange.gateway.websocket.handler;
 
 import com.cryptoexchange.gateway.websocket.auth.WebSocketTokenValidator;
+import com.cryptoexchange.gateway.websocket.config.GatewayWebSocketProperties;
 import com.cryptoexchange.gateway.websocket.model.JsonRpcError;
 import com.cryptoexchange.gateway.websocket.model.JsonRpcResponse;
 import com.cryptoexchange.gateway.websocket.registry.SubscriptionResult;
@@ -38,16 +39,20 @@ public class JsonRpcProtocolHandler {
     private final WebSocketSubscriptionRegistry subscriptionRegistry;
     private final WebSocketTokenValidator tokenValidator;
     private final WebSocketRateLimiter rateLimiter;
+    private final GatewayWebSocketProperties properties;
 
     public JsonRpcProtocolHandler(
             ObjectMapper objectMapper,
             WebSocketSubscriptionRegistry subscriptionRegistry,
             WebSocketTokenValidator tokenValidator,
-            WebSocketRateLimiter rateLimiter) {
+            WebSocketRateLimiter rateLimiter,
+            GatewayWebSocketProperties properties) {
         this.objectMapper = objectMapper.copy();
         this.subscriptionRegistry = subscriptionRegistry;
         this.tokenValidator = tokenValidator;
         this.rateLimiter = rateLimiter;
+        this.properties =
+                properties != null ? properties : new GatewayWebSocketProperties(50, 512, 5);
     }
 
     /**
@@ -55,35 +60,22 @@ public class JsonRpcProtocolHandler {
      * null if the message is a notification or keepalive PONG requiring no response.
      */
     public String handle(String sessionId, String textPayload) {
-        // Enforce rate limiting before processing
-        if (!rateLimiter.tryAcquire(sessionId)) {
-            log.warn("Rate limit exceeded for session {}", sessionId);
-            Object id = null;
-            boolean isNotification = false;
-            try {
-                JsonNode quickNode = objectMapper.readTree(textPayload);
-                if (quickNode != null && quickNode.isObject()) {
-                    isNotification = quickNode.has("method") && !quickNode.has("id");
-                    id = extractId(quickNode);
-                }
-            } catch (JsonProcessingException ignored) {
-                // Malformed payloads keep null id
-            }
-            if (isNotification) {
-                return null;
-            }
-            return serialize(
-                    JsonRpcResponse.error(
-                            id,
-                            JsonRpcError.rateLimitExceeded(
-                                    "Rate limit exceeded: maximum 5 control messages per"
-                                            + " second")));
-        }
+        boolean rateLimitAcquired = rateLimiter.tryAcquire(sessionId);
 
         JsonNode rootNode;
         try {
             rootNode = objectMapper.readTree(textPayload);
         } catch (JsonProcessingException e) {
+            if (!rateLimitAcquired) {
+                log.warn("Rate limit exceeded for session {} with malformed JSON", sessionId);
+                return serialize(
+                        JsonRpcResponse.error(
+                                null,
+                                JsonRpcError.rateLimitExceeded(
+                                        "Rate limit exceeded: maximum "
+                                                + properties.maxControlMessagesPerSecond()
+                                                + " control messages per second")));
+            }
             log.debug(
                     "Failed to parse JSON-RPC payload from session {}: {}",
                     sessionId,
@@ -93,6 +85,16 @@ public class JsonRpcProtocolHandler {
         }
 
         if (rootNode == null || !rootNode.isObject()) {
+            if (!rateLimitAcquired) {
+                log.warn("Rate limit exceeded for session {} with non-object JSON", sessionId);
+                return serialize(
+                        JsonRpcResponse.error(
+                                null,
+                                JsonRpcError.rateLimitExceeded(
+                                        "Rate limit exceeded: maximum "
+                                                + properties.maxControlMessagesPerSecond()
+                                                + " control messages per second")));
+            }
             return serialize(
                     JsonRpcResponse.error(
                             null, JsonRpcError.invalidRequest("Payload must be a JSON object")));
@@ -100,6 +102,20 @@ public class JsonRpcProtocolHandler {
 
         boolean isNotification = !rootNode.has("id");
         Object id = extractId(rootNode);
+
+        if (!rateLimitAcquired) {
+            log.warn("Rate limit exceeded for session {}", sessionId);
+            if (isNotification) {
+                return null;
+            }
+            return serialize(
+                    JsonRpcResponse.error(
+                            id,
+                            JsonRpcError.rateLimitExceeded(
+                                    "Rate limit exceeded: maximum "
+                                            + properties.maxControlMessagesPerSecond()
+                                            + " control messages per second")));
+        }
 
         if (!rootNode.has("method") || !rootNode.get("method").isTextual()) {
             return serialize(
@@ -115,13 +131,9 @@ public class JsonRpcProtocolHandler {
             return null;
         }
 
-        // PING is a keepalive heartbeat probe; server always replies with PONG
-        if (METHOD_PING.equals(method)) {
-            return serialize(handlePing(id));
-        }
-
         JsonRpcResponse response =
                 switch (method) {
+                    case METHOD_PING -> handlePing(id);
                     case METHOD_SUBSCRIBE -> handleSubscribe(sessionId, rootNode, id);
                     case METHOD_UNSUBSCRIBE -> handleUnsubscribe(sessionId, rootNode, id);
                     case METHOD_LIST_SUBSCRIPTIONS -> handleListSubscriptions(sessionId, id);

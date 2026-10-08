@@ -235,7 +235,11 @@ class WebSocketSubscriptionRegistryTest {
         registry.broadcastUser("user-1", "account@order", Map.of("orderId", "1"));
         assertThat(received).isEmpty();
 
-        // Broadcast to new user-2 should be delivered
+        // Private stream subscriptions of previous user are purged on re-auth for security
+        assertThat(registry.getSubscriptions("session-1")).doesNotContain("account@order");
+
+        // When new user-2 subscribes, broadcast to user-2 is delivered
+        registry.subscribe("session-1", List.of("account@order"));
         registry.broadcastUser("user-2", "account@order", Map.of("orderId", "2"));
         assertThat(received).hasSize(1);
     }
@@ -488,5 +492,31 @@ class WebSocketSubscriptionRegistryTest {
         executor.shutdown();
         assertThat(completed).isTrue();
         assertThat(registry.getActiveSessionCount()).isZero();
+    }
+
+    @Test
+    @DisplayName(
+            "Should purge private stream subscriptions when re-authenticating under a different"
+                    + " user")
+    void shouldPurgePrivateSubscriptionsOnReauthenticationWithDifferentUser() {
+        Sinks.Many<String> sink = Sinks.many().multicast().onBackpressureBuffer(512, false);
+        registry.registerSession("session-1", sink);
+
+        registry.authenticateSession("session-1", "user-1");
+        SubscriptionResult result =
+                registry.subscribe(
+                        "session-1", List.of("btcusdt@trade", "account@order", "account@balance"));
+        assertThat(result).isEqualTo(SubscriptionResult.SUCCESS);
+        assertThat(registry.getSubscriptions("session-1"))
+                .containsExactlyInAnyOrder("btcusdt@trade", "account@order", "account@balance");
+
+        // Re-authenticate as a different user
+        registry.authenticateSession("session-1", "user-2");
+        assertThat(registry.getSessionUserId("session-1")).contains("user-2");
+
+        // Public streams should remain, private streams must be purged
+        assertThat(registry.getSubscriptions("session-1"))
+                .containsExactly("btcusdt@trade")
+                .doesNotContain("account@order", "account@balance");
     }
 }

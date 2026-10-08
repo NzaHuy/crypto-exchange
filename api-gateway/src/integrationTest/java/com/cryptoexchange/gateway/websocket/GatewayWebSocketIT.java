@@ -2,7 +2,6 @@ package com.cryptoexchange.gateway.websocket;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.cryptoexchange.gateway.websocket.auth.DefaultWebSocketTokenValidator;
 import com.cryptoexchange.gateway.websocket.registry.WebSocketSubscriptionRegistry;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -54,9 +53,7 @@ class GatewayWebSocketIT {
 
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) {
-        registry.add(
-                "jwt.public-key",
-                () -> DefaultWebSocketTokenValidator.toPem(testKeyPair.getPublic()));
+        registry.add("jwt.public-key", () -> WebSocketTestUtils.toPem(testKeyPair.getPublic()));
         registry.add("jwt.issuer", () -> "crypto-exchange");
     }
 
@@ -130,6 +127,11 @@ class GatewayWebSocketIT {
             ws.send("{\"method\":\"PONG\",\"id\":2}");
             String pongResp = ws.receive(1);
             assertThat(pongResp).isNull();
+
+            // Send PING notification without id per JSON-RPC 2.0 §4.1 -> server must not reply
+            ws.send("{\"method\":\"PING\"}");
+            String pingNotificationResp = ws.receive(1);
+            assertThat(pingNotificationResp).isNull();
         }
     }
 

@@ -96,7 +96,6 @@ Settings are defined in `application.yml` and bound to `GatewayRoutesProperties`
 | `TRADING_SERVICE_URL` | `gateway.routes.trading-service-url` | `http://trading-service:8082` | Trading service URI |
 | `WALLET_SERVICE_URL` | `gateway.routes.wallet-service-url` | `http://wallet-service:8083` | Wallet service URI |
 | `MARKET_DATA_SERVICE_URL` | `gateway.routes.market-data-service-url` | `http://market-data-service:8084` | Market data REST URI |
-| `MARKET_DATA_WS_URL` | `gateway.routes.market-data-ws-url` | `ws://market-data-service:8084` | Market data WebSocket URI |
 
 ### HTTP Client Timeouts
 

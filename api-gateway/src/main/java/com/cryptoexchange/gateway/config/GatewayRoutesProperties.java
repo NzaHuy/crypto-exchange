@@ -9,8 +9,7 @@ public record GatewayRoutesProperties(
         @DefaultValue("http://auth-service:8081") String authServiceUrl,
         @DefaultValue("http://trading-service:8082") String tradingServiceUrl,
         @DefaultValue("http://wallet-service:8083") String walletServiceUrl,
-        @DefaultValue("http://market-data-service:8084") String marketDataServiceUrl,
-        @DefaultValue("ws://market-data-service:8084") String marketDataWsUrl) {
+        @DefaultValue("http://market-data-service:8084") String marketDataServiceUrl) {
 
     public GatewayRoutesProperties {
         authServiceUrl = defaultIfBlank(authServiceUrl, "http://auth-service:8081");
@@ -18,7 +17,6 @@ public record GatewayRoutesProperties(
         walletServiceUrl = defaultIfBlank(walletServiceUrl, "http://wallet-service:8083");
         marketDataServiceUrl =
                 defaultIfBlank(marketDataServiceUrl, "http://market-data-service:8084");
-        marketDataWsUrl = defaultIfBlank(marketDataWsUrl, "ws://market-data-service:8084");
     }
 
     private static String defaultIfBlank(String value, String defaultValue) {
