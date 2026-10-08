@@ -130,6 +130,11 @@ class GatewayWebSocketIT {
             assertThat(node.get("jsonrpc").asText()).isEqualTo("2.0");
             assertThat(node.get("result").asText()).isEqualTo("PONG");
             assertThat(node.get("id").asLong()).isEqualTo(1L);
+
+            // Send keepalive PONG from client -> server should not reply
+            ws.send("{\"method\":\"PONG\",\"id\":2}");
+            String pongResp = ws.receive(1);
+            assertThat(pongResp).isNull();
         }
     }
 
@@ -147,6 +152,13 @@ class GatewayWebSocketIT {
             assertThat(subNode.get("jsonrpc").asText()).isEqualTo("2.0");
             assertThat(subNode.get("result").isNull()).isTrue();
             assertThat(subNode.get("id").asLong()).isEqualTo(2L);
+
+            // Verify message delivery works for subscribed stream
+            subscriptionRegistry.broadcast("btcusdt@trade", Map.of("price", "60000.5"));
+            String tradeMsg = ws.receive(5);
+            assertThat(tradeMsg).isNotNull();
+            JsonNode tradeNode = objectMapper.readTree(tradeMsg);
+            assertThat(tradeNode.get("stream").asText()).isEqualTo("btcusdt@trade");
 
             // 2. List Subscriptions
             ws.send("{\"method\":\"LIST_SUBSCRIPTIONS\",\"id\":3}");
@@ -167,6 +179,11 @@ class GatewayWebSocketIT {
             JsonNode unsubNode = objectMapper.readTree(unsubResponse);
             assertThat(unsubNode.get("result").isNull()).isTrue();
             assertThat(unsubNode.get("id").asLong()).isEqualTo(4L);
+
+            // Verify message delivery halts for unsubscribed stream
+            subscriptionRegistry.broadcast("btcusdt@trade", Map.of("price", "61000.0"));
+            String haltedMsg = ws.receive(1);
+            assertThat(haltedMsg).isNull();
 
             // 4. Verify remaining subscription
             ws.send("{\"method\":\"LIST_SUBSCRIPTIONS\",\"id\":5}");
@@ -273,6 +290,7 @@ class GatewayWebSocketIT {
                     Jwts.builder()
                             .issuer("crypto-exchange")
                             .subject("it-user-123")
+                            .claim("type", "ACCESS")
                             .issuedAt(Date.from(now))
                             .expiration(Date.from(now.plusSeconds(3600)))
                             .signWith(evilKeyPair.getPrivate(), Jwts.SIG.RS256)
@@ -289,6 +307,7 @@ class GatewayWebSocketIT {
                     Jwts.builder()
                             .issuer("crypto-exchange")
                             .subject("it-user-123")
+                            .claim("type", "ACCESS")
                             .issuedAt(Date.from(now))
                             .expiration(Date.from(now.plusSeconds(3600)))
                             .signWith(testKeyPair.getPrivate(), Jwts.SIG.RS256)

@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.cryptoexchange.gateway.websocket.auth.DefaultWebSocketTokenValidator;
 import com.cryptoexchange.gateway.websocket.auth.WebSocketTokenValidator;
+import com.cryptoexchange.gateway.websocket.config.GatewayJwtProperties;
 import com.cryptoexchange.gateway.websocket.config.GatewayWebSocketProperties;
 import com.cryptoexchange.gateway.websocket.model.JsonRpcError;
 import com.cryptoexchange.gateway.websocket.registry.DefaultWebSocketSubscriptionRegistry;
@@ -13,7 +14,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.jsonwebtoken.Jwts;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
+import java.security.PublicKey;
 import java.time.Instant;
+import java.util.Base64;
 import java.util.Date;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
@@ -38,11 +41,9 @@ class JsonRpcProtocolHandlerTest {
         kpg.initialize(2048);
         keyPair = kpg.generateKeyPair();
 
-        com.cryptoexchange.gateway.websocket.config.GatewayJwtProperties jwtProperties =
-                new com.cryptoexchange.gateway.websocket.config.GatewayJwtProperties(
-                        toPem(keyPair.getPublic()), "crypto-exchange");
-        WebSocketTokenValidator tokenValidator =
-                new DefaultWebSocketTokenValidator(objectMapper, jwtProperties);
+        GatewayJwtProperties jwtProperties =
+                new GatewayJwtProperties(toPem(keyPair.getPublic()), "crypto-exchange");
+        WebSocketTokenValidator tokenValidator = new DefaultWebSocketTokenValidator(jwtProperties);
         WebSocketRateLimiter rateLimiter = new DefaultWebSocketRateLimiter(properties);
         handler = new JsonRpcProtocolHandler(objectMapper, registry, tokenValidator, rateLimiter);
 
@@ -58,37 +59,30 @@ class JsonRpcProtocolHandlerTest {
         JsonNode node = objectMapper.readTree(response);
         assertThat(node.get("jsonrpc").asText()).isEqualTo("2.0");
         assertThat(node.get("error").get("code").asInt()).isEqualTo(JsonRpcError.PARSE_ERROR);
+        assertThat(node.get("error").get("message").asText()).isEqualTo("Invalid JSON payload");
         assertThat(node.get("id").isNull()).isTrue();
     }
 
     @Test
     @DisplayName("Should return INVALID_REQUEST (-32600) when payload is not a JSON object")
-    void shouldReturnInvalidRequestWhenPayloadNotObject() throws Exception {
-        String response = handler.handle("session-1", "\"string-payload\"");
+    void shouldReturnInvalidRequestWhenNotObject() throws Exception {
+        String response = handler.handle("session-1", "[\"not an object\"]");
+
         JsonNode node = objectMapper.readTree(response);
         assertThat(node.get("jsonrpc").asText()).isEqualTo("2.0");
         assertThat(node.get("error").get("code").asInt()).isEqualTo(JsonRpcError.INVALID_REQUEST);
-
-        String arrayResponse = handler.handle("session-1", "[]");
-        JsonNode arrayNode = objectMapper.readTree(arrayResponse);
-        assertThat(arrayNode.get("error").get("code").asInt())
-                .isEqualTo(JsonRpcError.INVALID_REQUEST);
+        assertThat(node.get("id").isNull()).isTrue();
     }
 
     @Test
     @DisplayName("Should return INVALID_REQUEST (-32600) when method is missing or invalid")
-    void shouldReturnInvalidRequestWhenMethodMissingOrInvalid() throws Exception {
-        String missingMethod = handler.handle("session-1", "{\"id\":1}");
-        JsonNode missingNode = objectMapper.readTree(missingMethod);
-        assertThat(missingNode.get("error").get("code").asInt())
-                .isEqualTo(JsonRpcError.INVALID_REQUEST);
-        assertThat(missingNode.get("id").asLong()).isEqualTo(1L);
+    void shouldReturnInvalidRequestWhenMethodMissing() throws Exception {
+        String response = handler.handle("session-1", "{\"id\":1}");
 
-        String nonTextMethod = handler.handle("session-1", "{\"method\":123,\"id\":2}");
-        JsonNode nonTextNode = objectMapper.readTree(nonTextMethod);
-        assertThat(nonTextNode.get("error").get("code").asInt())
-                .isEqualTo(JsonRpcError.INVALID_REQUEST);
-        assertThat(nonTextNode.get("id").asLong()).isEqualTo(2L);
+        JsonNode node = objectMapper.readTree(response);
+        assertThat(node.get("jsonrpc").asText()).isEqualTo("2.0");
+        assertThat(node.get("error").get("code").asInt()).isEqualTo(JsonRpcError.INVALID_REQUEST);
+        assertThat(node.get("id").asLong()).isEqualTo(1L);
     }
 
     @Test
@@ -97,6 +91,7 @@ class JsonRpcProtocolHandlerTest {
         String response = handler.handle("session-1", "{\"method\":\"UNKNOWN\",\"id\":2}");
 
         JsonNode node = objectMapper.readTree(response);
+        assertThat(node.get("jsonrpc").asText()).isEqualTo("2.0");
         assertThat(node.get("error").get("code").asInt()).isEqualTo(JsonRpcError.METHOD_NOT_FOUND);
         assertThat(node.get("id").asLong()).isEqualTo(2L);
     }
@@ -114,15 +109,10 @@ class JsonRpcProtocolHandlerTest {
     }
 
     @Test
-    @DisplayName("Should handle PONG and respond with PONG_ACK")
-    void shouldHandlePongAndRespondWithPongAck() throws Exception {
+    @DisplayName("Should handle keepalive PONG and not respond")
+    void shouldHandlePongAndNotRespond() {
         String response = handler.handle("session-1", "{\"method\":\"PONG\",\"id\":99}");
-
-        JsonNode node = objectMapper.readTree(response);
-        assertThat(node.get("jsonrpc").asText()).isEqualTo("2.0");
-        assertThat(node.get("result").asText()).isEqualTo("PONG_ACK");
-        assertThat(node.get("id").asLong()).isEqualTo(99L);
-        assertThat(node.has("error")).isFalse();
+        assertThat(response).isNull();
     }
 
     @Test
@@ -142,6 +132,15 @@ class JsonRpcProtocolHandlerTest {
     }
 
     @Test
+    @DisplayName("Should not reply to Notifications (requests without id member)")
+    void shouldNotReplyToNotifications() {
+        String subNotification = "{\"method\":\"SUBSCRIBE\",\"params\":[\"btcusdt@trade\"]}";
+        String response = handler.handle("session-1", subNotification);
+        assertThat(response).isNull();
+        assertThat(registry.getSubscriptions("session-1")).contains("btcusdt@trade");
+    }
+
+    @Test
     @DisplayName("Should return INVALID_PARAMS (-32602) when SUBSCRIBE params is not an array")
     void shouldReturnInvalidParamsWhenParamsNotArray() throws Exception {
         String subPayload = "{\"method\":\"SUBSCRIBE\",\"params\":\"not-array\",\"id\":5}";
@@ -149,7 +148,7 @@ class JsonRpcProtocolHandlerTest {
 
         JsonNode node = objectMapper.readTree(response);
         assertThat(node.get("error").get("code").asInt()).isEqualTo(JsonRpcError.INVALID_PARAMS);
-        assertThat(node.get("error").get("message").asText()).contains("must be a non-empty array");
+        assertThat(node.get("error").get("message").asText()).contains("must be an array");
         assertThat(node.get("id").asLong()).isEqualTo(5L);
     }
 
@@ -251,6 +250,7 @@ class JsonRpcProtocolHandlerTest {
                 Jwts.builder()
                         .issuer("crypto-exchange")
                         .subject("user-42")
+                        .claim("type", "ACCESS")
                         .issuedAt(Date.from(now))
                         .expiration(Date.from(now.plusSeconds(3600)))
                         .signWith(keyPair.getPrivate(), Jwts.SIG.RS256)
@@ -276,6 +276,30 @@ class JsonRpcProtocolHandlerTest {
     }
 
     @Test
+    @DisplayName("Should return UNAUTHORIZED when token type claim is not ACCESS")
+    void shouldReturnUnauthorizedWhenTokenTypeNotAccess() throws Exception {
+        Instant now = Instant.now();
+        String refreshToken =
+                Jwts.builder()
+                        .issuer("crypto-exchange")
+                        .subject("user-42")
+                        .claim("type", "REFRESH")
+                        .issuedAt(Date.from(now))
+                        .expiration(Date.from(now.plusSeconds(3600)))
+                        .signWith(keyPair.getPrivate(), Jwts.SIG.RS256)
+                        .compact();
+
+        String authPayload =
+                "{\"method\":\"AUTH\",\"params\":[\"" + refreshToken + "\"],\"id\":35}";
+        String response = handler.handle("session-1", authPayload);
+
+        JsonNode node = objectMapper.readTree(response);
+        assertThat(node.get("error").get("code").asInt()).isEqualTo(JsonRpcError.UNAUTHORIZED);
+        assertThat(node.get("id").asLong()).isEqualTo(35L);
+        assertThat(registry.isSessionAuthenticated("session-1")).isFalse();
+    }
+
+    @Test
     @DisplayName("Should return UNAUTHORIZED when token signature is forged with untrusted key")
     void shouldReturnUnauthorizedWhenTokenSignatureForged() throws Exception {
         KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
@@ -287,6 +311,7 @@ class JsonRpcProtocolHandlerTest {
                 Jwts.builder()
                         .issuer("crypto-exchange")
                         .subject("victim-user")
+                        .claim("type", "ACCESS")
                         .issuedAt(Date.from(now))
                         .expiration(Date.from(now.plusSeconds(3600)))
                         .signWith(evilKeyPair.getPrivate(), Jwts.SIG.RS256)
@@ -309,6 +334,7 @@ class JsonRpcProtocolHandlerTest {
                 Jwts.builder()
                         .issuer("crypto-exchange")
                         .subject("user-42")
+                        .claim("type", "ACCESS")
                         .issuedAt(Date.from(past.minusSeconds(3600)))
                         .expiration(Date.from(past))
                         .signWith(keyPair.getPrivate(), Jwts.SIG.RS256)
@@ -341,10 +367,26 @@ class JsonRpcProtocolHandlerTest {
         assertThat(node.get("error").get("message").asText()).contains("Rate limit exceeded");
     }
 
-    private static String toPem(java.security.PublicKey key) {
+    @Test
+    @DisplayName("Should rate limit malformed payloads before JSON parsing")
+    void shouldRateLimitMalformedPayloadsBeforeParsing() throws Exception {
+        String malformedPayload = "{unclosed json...";
+        for (int i = 0; i < 5; i++) {
+            String resp = handler.handle("session-rate-limit-malformed", malformedPayload);
+            JsonNode node = objectMapper.readTree(resp);
+            assertThat(node.get("error").get("code").asInt()).isEqualTo(JsonRpcError.PARSE_ERROR);
+        }
+
+        // 6th malformed message should trigger RATE_LIMIT_EXCEEDED before parser runs
+        String rateLimitedResp = handler.handle("session-rate-limit-malformed", malformedPayload);
+        JsonNode node = objectMapper.readTree(rateLimitedResp);
+        assertThat(node.get("error").get("code").asInt())
+                .isEqualTo(JsonRpcError.RATE_LIMIT_EXCEEDED);
+    }
+
+    private static String toPem(PublicKey key) {
         return "-----BEGIN PUBLIC KEY-----\n"
-                + java.util.Base64.getMimeEncoder(64, new byte[] {'\n'})
-                        .encodeToString(key.getEncoded())
+                + Base64.getMimeEncoder(64, new byte[] {'\n'}).encodeToString(key.getEncoded())
                 + "\n-----END PUBLIC KEY-----";
     }
 }

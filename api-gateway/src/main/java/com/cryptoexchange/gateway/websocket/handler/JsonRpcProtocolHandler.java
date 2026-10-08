@@ -9,22 +9,21 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 /**
- * Handles incoming JSON-RPC 2.0 control messages over WebSocket connections. Dispatches SUBSCRIBE,
- * UNSUBSCRIBE, LIST_SUBSCRIPTIONS, PING, PONG, and AUTH commands.
+ * Parses and processes JSON-RPC 2.0 control protocol messages for WebSocket sessions. Supports
+ * SUBSCRIBE, UNSUBSCRIBE, LIST_SUBSCRIPTIONS, PING/PONG keepalive, and AUTH methods.
  */
 @Component
 public class JsonRpcProtocolHandler {
 
     private static final Logger log = LoggerFactory.getLogger(JsonRpcProtocolHandler.class);
     private static final String PARAMS_ARRAY_ERROR =
-            "Params must be a non-empty array of stream names";
+            "Params must be an array of stream names, e.g. [\"btcusdt@trade\"]";
 
     public static final String METHOD_SUBSCRIBE = "SUBSCRIBE";
     public static final String METHOD_UNSUBSCRIBE = "UNSUBSCRIBE";
@@ -50,9 +49,21 @@ public class JsonRpcProtocolHandler {
     }
 
     /**
-     * Parses and processes an incoming JSON-RPC message, returning the serialized JSON response.
+     * Parses and processes an incoming JSON-RPC message, returning the serialized JSON response or
+     * null if the message is a notification or keepalive PONG requiring no response.
      */
     public String handle(String sessionId, String textPayload) {
+        // Enforce rate limiting before JSON parsing to protect gateway from parser DoS
+        if (!rateLimiter.tryAcquire(sessionId)) {
+            log.warn("Rate limit exceeded for session {}", sessionId);
+            return serialize(
+                    JsonRpcResponse.error(
+                            null,
+                            JsonRpcError.rateLimitExceeded(
+                                    "Rate limit exceeded: maximum 5 control messages per"
+                                            + " second")));
+        }
+
         JsonNode rootNode;
         try {
             rootNode = objectMapper.readTree(textPayload);
@@ -71,19 +82,13 @@ public class JsonRpcProtocolHandler {
                             null, JsonRpcError.invalidRequest("Payload must be a JSON object")));
         }
 
+        boolean isNotification = !rootNode.has("id");
         Object id = extractId(rootNode);
 
-        if (!rateLimiter.tryAcquire(sessionId)) {
-            log.warn("Rate limit exceeded for session {}", sessionId);
-            return serialize(
-                    JsonRpcResponse.error(
-                            id,
-                            JsonRpcError.rateLimitExceeded(
-                                    "Rate limit exceeded: maximum 5 control messages per"
-                                            + " second")));
-        }
-
         if (!rootNode.has("method") || !rootNode.get("method").isTextual()) {
+            if (isNotification) {
+                return null;
+            }
             return serialize(
                     JsonRpcResponse.error(
                             id, JsonRpcError.invalidRequest("Missing or invalid 'method' field")));
@@ -91,19 +96,29 @@ public class JsonRpcProtocolHandler {
 
         String method = rootNode.get("method").asText();
 
+        // PONG is a keepalive heartbeat acknowledgment from client; server logs and does not reply
+        if (METHOD_PONG.equals(method)) {
+            log.debug("Received keepalive PONG from session {}", sessionId);
+            return null;
+        }
+
         JsonRpcResponse response =
                 switch (method) {
                     case METHOD_SUBSCRIBE -> handleSubscribe(sessionId, rootNode, id);
                     case METHOD_UNSUBSCRIBE -> handleUnsubscribe(sessionId, rootNode, id);
                     case METHOD_LIST_SUBSCRIPTIONS -> handleListSubscriptions(sessionId, id);
                     case METHOD_PING -> handlePing(id);
-                    case METHOD_PONG -> handlePong(id);
                     case METHOD_AUTH -> handleAuth(sessionId, rootNode, id);
                     default ->
                             JsonRpcResponse.error(
                                     id,
                                     JsonRpcError.methodNotFound("Method not supported: " + method));
                 };
+
+        // Per JSON-RPC 2.0 specification section 4.1, the server MUST NOT reply to a Notification
+        if (isNotification) {
+            return null;
+        }
 
         return serialize(response);
     }
@@ -155,10 +170,6 @@ public class JsonRpcProtocolHandler {
         return JsonRpcResponse.success(id, "PONG");
     }
 
-    private JsonRpcResponse handlePong(Object id) {
-        return JsonRpcResponse.success(id, "PONG_ACK");
-    }
-
     private JsonRpcResponse handleAuth(String sessionId, JsonNode rootNode, Object id) {
         if (!rootNode.has("params") || !rootNode.get("params").isArray()) {
             return JsonRpcResponse.error(
@@ -171,20 +182,26 @@ public class JsonRpcProtocolHandler {
                 || paramsArray.get(0).asText().isBlank()) {
             return JsonRpcResponse.error(
                     id,
-                    JsonRpcError.invalidParams("First param must be a non-empty JWT token string"));
+                    JsonRpcError.invalidParams("Params must be an array containing a JWT token"));
         }
+
         String token = paramsArray.get(0).asText();
-        Optional<String> userIdOpt = tokenValidator.validateAndExtractUserId(token);
-        if (userIdOpt.isEmpty()) {
+        Optional<String> maybeUserId = tokenValidator.validateAndExtractUserId(token);
+        if (maybeUserId.isEmpty()) {
+            log.warn("WebSocket AUTH failed for session {}: invalid or expired token", sessionId);
             return JsonRpcResponse.error(
-                    id, JsonRpcError.unauthorized("Invalid or expired authentication token"));
+                    id,
+                    JsonRpcError.unauthorized("Authentication failed: invalid or expired token"));
         }
-        String userId = userIdOpt.get();
+
+        String userId = maybeUserId.get();
         subscriptionRegistry.authenticateSession(sessionId, userId);
-        return JsonRpcResponse.success(id, Map.of("authenticated", true, "userId", userId));
+        log.info("WebSocket session {} authenticated as user {}", sessionId, userId);
+        return JsonRpcResponse.success(
+                id, java.util.Map.of("authenticated", true, "userId", userId));
     }
 
-    private static Object extractId(JsonNode rootNode) {
+    private Object extractId(JsonNode rootNode) {
         if (rootNode.has("id")) {
             JsonNode idNode = rootNode.get("id");
             if (idNode.isNumber()) {

@@ -1,7 +1,6 @@
 package com.cryptoexchange.gateway.websocket.auth;
 
 import com.cryptoexchange.gateway.websocket.config.GatewayJwtProperties;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
@@ -19,7 +18,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * Validates WebSocket AUTH tokens by cryptographically verifying RS256 signatures against
- * configured RSA public keys, enforcing token expiration and subject claims.
+ * configured RSA public keys, enforcing token expiration, subject claims, and access token type.
  */
 @Component
 public final class DefaultWebSocketTokenValidator implements WebSocketTokenValidator {
@@ -27,14 +26,12 @@ public final class DefaultWebSocketTokenValidator implements WebSocketTokenValid
     private static final Logger log = LoggerFactory.getLogger(DefaultWebSocketTokenValidator.class);
     private static final String RSA_ALGORITHM = "RSA";
     private static final int RSA_KEY_SIZE = 2048;
+    private static final String ACCESS_TOKEN_TYPE = "ACCESS";
 
-    private final ObjectMapper objectMapper;
     private final PublicKey publicKey;
     private final String expectedIssuer;
 
-    public DefaultWebSocketTokenValidator(
-            ObjectMapper objectMapper, GatewayJwtProperties jwtProperties) {
-        this.objectMapper = objectMapper.copy();
+    public DefaultWebSocketTokenValidator(GatewayJwtProperties jwtProperties) {
         this.expectedIssuer =
                 jwtProperties != null && jwtProperties.issuer() != null
                         ? jwtProperties.issuer()
@@ -56,6 +53,15 @@ public final class DefaultWebSocketTokenValidator implements WebSocketTokenValid
                             .build()
                             .parseSignedClaims(token.trim())
                             .getPayload();
+
+            String tokenType = claims.get("type", String.class);
+            if (!ACCESS_TOKEN_TYPE.equals(tokenType)) {
+                log.debug(
+                        "Token type claim is invalid: expected {}, got {}",
+                        ACCESS_TOKEN_TYPE,
+                        tokenType);
+                return Optional.empty();
+            }
 
             String sub = claims.getSubject();
             if (sub == null || sub.isBlank()) {

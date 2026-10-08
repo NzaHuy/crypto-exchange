@@ -37,7 +37,7 @@ class GatewayWebSocketHandlerTest {
         GatewayWebSocketProperties properties = new GatewayWebSocketProperties(50, 512, 5);
         registry = new DefaultWebSocketSubscriptionRegistry(objectMapper, properties);
         WebSocketTokenValidator tokenValidator =
-                new DefaultWebSocketTokenValidator(objectMapper, (GatewayJwtProperties) null);
+                new DefaultWebSocketTokenValidator((GatewayJwtProperties) null);
         rateLimiter = new DefaultWebSocketRateLimiter(properties);
         protocolHandler =
                 new JsonRpcProtocolHandler(objectMapper, registry, tokenValidator, rateLimiter);
