@@ -46,13 +46,7 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
     public DefaultWebSocketSubscriptionRegistry(
             ObjectMapper objectMapper, GatewayWebSocketProperties properties) {
         this.objectMapper = objectMapper.copy();
-        this.properties =
-                properties != null
-                        ? properties
-                        : new GatewayWebSocketProperties(
-                                GatewayWebSocketProperties.DEFAULT_MAX_SUBSCRIPTIONS,
-                                GatewayWebSocketProperties.DEFAULT_BUFFER_CAPACITY,
-                                GatewayWebSocketProperties.DEFAULT_MAX_CONTROL_MESSAGES_PER_SECOND);
+        this.properties = properties != null ? properties : GatewayWebSocketProperties.DEFAULT;
     }
 
     @Override

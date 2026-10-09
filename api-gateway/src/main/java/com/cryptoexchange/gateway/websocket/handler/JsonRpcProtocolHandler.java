@@ -51,13 +51,7 @@ public class JsonRpcProtocolHandler {
         this.subscriptionRegistry = subscriptionRegistry;
         this.tokenValidator = tokenValidator;
         this.rateLimiter = rateLimiter;
-        this.properties =
-                properties != null
-                        ? properties
-                        : new GatewayWebSocketProperties(
-                                GatewayWebSocketProperties.DEFAULT_MAX_SUBSCRIPTIONS,
-                                GatewayWebSocketProperties.DEFAULT_BUFFER_CAPACITY,
-                                GatewayWebSocketProperties.DEFAULT_MAX_CONTROL_MESSAGES_PER_SECOND);
+        this.properties = properties != null ? properties : GatewayWebSocketProperties.DEFAULT;
     }
 
     /**

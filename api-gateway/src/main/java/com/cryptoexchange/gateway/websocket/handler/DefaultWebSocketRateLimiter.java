@@ -22,9 +22,8 @@ public class DefaultWebSocketRateLimiter implements WebSocketRateLimiter {
 
     public DefaultWebSocketRateLimiter(GatewayWebSocketProperties properties) {
         this.maxMessagesPerSecond =
-                properties != null
-                        ? properties.maxControlMessagesPerSecond()
-                        : GatewayWebSocketProperties.DEFAULT_MAX_CONTROL_MESSAGES_PER_SECOND;
+                (properties != null ? properties : GatewayWebSocketProperties.DEFAULT)
+                        .maxControlMessagesPerSecond();
     }
 
     @Override
