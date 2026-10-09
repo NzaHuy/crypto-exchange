@@ -25,8 +25,9 @@ class WebSocketSubscriptionRegistryTest {
     @BeforeEach
     void setUp() {
         objectMapper = new ObjectMapper();
-        GatewayWebSocketProperties properties = new GatewayWebSocketProperties(50, 512, 5);
-        registry = new DefaultWebSocketSubscriptionRegistry(objectMapper, properties);
+        registry =
+                new DefaultWebSocketSubscriptionRegistry(
+                        objectMapper, GatewayWebSocketProperties.DEFAULT);
     }
 
     @Test

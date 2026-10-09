@@ -40,7 +40,7 @@ class JsonRpcProtocolHandlerTest {
     @BeforeEach
     void setUp() throws Exception {
         objectMapper = new ObjectMapper();
-        GatewayWebSocketProperties properties = new GatewayWebSocketProperties(50, 512, 5);
+        GatewayWebSocketProperties properties = GatewayWebSocketProperties.DEFAULT;
         registry = new DefaultWebSocketSubscriptionRegistry(objectMapper, properties);
 
         KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");

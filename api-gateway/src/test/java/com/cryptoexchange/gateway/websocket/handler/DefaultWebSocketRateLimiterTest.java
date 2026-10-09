@@ -13,8 +13,7 @@ class DefaultWebSocketRateLimiterTest {
 
     @BeforeEach
     void setUp() {
-        GatewayWebSocketProperties properties = new GatewayWebSocketProperties(50, 512, 5);
-        rateLimiter = new DefaultWebSocketRateLimiter(properties);
+        rateLimiter = new DefaultWebSocketRateLimiter(GatewayWebSocketProperties.DEFAULT);
     }
 
     @Test

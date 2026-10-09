@@ -33,8 +33,10 @@ public class DefaultWebSocketRateLimiter implements WebSocketRateLimiter {
         }
         long now = System.currentTimeMillis();
         SlidingWindowState state =
-                sessionLimits.computeIfAbsent(sessionId, id -> new SlidingWindowState());
-        return state.tryAcquire(now, maxMessagesPerSecond, WINDOW_SIZE_MS);
+                sessionLimits.computeIfAbsent(
+                        sessionId,
+                        id -> new SlidingWindowState(maxMessagesPerSecond, WINDOW_SIZE_MS));
+        return state.tryAcquire(now);
     }
 
     @Override
@@ -45,9 +47,16 @@ public class DefaultWebSocketRateLimiter implements WebSocketRateLimiter {
     }
 
     private static final class SlidingWindowState {
+        private final int limit;
+        private final long windowSizeMs;
         private final Queue<Long> timestamps = new ArrayDeque<>();
 
-        public synchronized boolean tryAcquire(long now, int limit, long windowSizeMs) {
+        SlidingWindowState(int limit, long windowSizeMs) {
+            this.limit = limit;
+            this.windowSizeMs = windowSizeMs;
+        }
+
+        public synchronized boolean tryAcquire(long now) {
             long cutoff = now - windowSizeMs;
             while (!timestamps.isEmpty() && timestamps.peek() <= cutoff) {
                 timestamps.poll();
