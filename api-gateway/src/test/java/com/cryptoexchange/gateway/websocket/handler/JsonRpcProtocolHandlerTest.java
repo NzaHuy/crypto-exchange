@@ -2,7 +2,6 @@ package com.cryptoexchange.gateway.websocket.handler;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.cryptoexchange.gateway.websocket.WebSocketTestUtils;
 import com.cryptoexchange.gateway.websocket.auth.DefaultWebSocketTokenValidator;
 import com.cryptoexchange.gateway.websocket.auth.WebSocketTokenValidator;
 import com.cryptoexchange.gateway.websocket.config.GatewayJwtProperties;
@@ -15,7 +14,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.jsonwebtoken.Jwts;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
+import java.security.PublicKey;
 import java.time.Instant;
+import java.util.Base64;
 import java.util.Date;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
@@ -30,6 +31,12 @@ class JsonRpcProtocolHandlerTest {
     private JsonRpcProtocolHandler handler;
     private KeyPair keyPair;
 
+    private static String toPem(PublicKey key) {
+        return "-----BEGIN PUBLIC KEY-----\n"
+                + Base64.getMimeEncoder(64, new byte[] {'\n'}).encodeToString(key.getEncoded())
+                + "\n-----END PUBLIC KEY-----";
+    }
+
     @BeforeEach
     void setUp() throws Exception {
         objectMapper = new ObjectMapper();
@@ -41,8 +48,7 @@ class JsonRpcProtocolHandlerTest {
         keyPair = kpg.generateKeyPair();
 
         GatewayJwtProperties jwtProperties =
-                new GatewayJwtProperties(
-                        WebSocketTestUtils.toPem(keyPair.getPublic()), "crypto-exchange");
+                new GatewayJwtProperties(toPem(keyPair.getPublic()), "crypto-exchange");
         WebSocketTokenValidator tokenValidator = new DefaultWebSocketTokenValidator(jwtProperties);
         WebSocketRateLimiter rateLimiter = new DefaultWebSocketRateLimiter(properties);
         handler =
@@ -475,33 +481,28 @@ class JsonRpcProtocolHandlerTest {
 
     @Test
     @DisplayName(
-            "Should not consume rate limit on PONG and should never throttle keepalive PONG responses")
-    void shouldNotConsumeRateLimitOnPongAndNeverThrottleKeepalivePong() throws Exception {
+            "Should rate limit PONG control messages without emitting error responses when"
+                    + " throttled")
+    void shouldRateLimitPongControlMessagesWithoutEmittingErrorWhenThrottled() throws Exception {
         String pongPayloadWithId = "{\"method\":\"PONG\",\"id\":99}";
         String pongPayloadNotification = "{\"method\":\"PONG\"}";
         String listSubPayload = "{\"method\":\"LIST_SUBSCRIPTIONS\",\"id\":1}";
 
-        // Verify PONG does not consume rate limit: send 5 PONGs first
+        // Send 5 PONGs (consuming the 5/sec control message rate limit quota)
         for (int i = 0; i < 5; i++) {
             String resp = handler.handle("session-pong-test", pongPayloadWithId);
             assertThat(resp).isNull();
         }
 
-        // Now verify we still have full quota for regular commands (5 allowed)
-        for (int i = 0; i < 5; i++) {
-            String resp = handler.handle("session-pong-test", listSubPayload);
-            assertThat(resp).isNotNull();
-            JsonNode respNode = objectMapper.readTree(resp);
-            assertThat(respNode.has("result")).isTrue();
-        }
-
-        // 6th command is rate limited
+        // 6th control message is a regular request: MUST be rate-limited (verifying PONG counts
+        // toward quota)
         String rateLimited = handler.handle("session-pong-test", listSubPayload);
         JsonNode rateLimitedNode = objectMapper.readTree(rateLimited);
         assertThat(rateLimitedNode.get("error").get("code").asInt())
                 .isEqualTo(JsonRpcError.RATE_LIMIT_EXCEEDED);
 
-        // Keepalive PONG sent while session is throttled MUST still be accepted and return null
+        // Keepalive PONG sent while session is throttled MUST return null (never emit -32000 error
+        // response)
         String throttledPongResp = handler.handle("session-pong-test", pongPayloadWithId);
         assertThat(throttledPongResp).isNull();
 

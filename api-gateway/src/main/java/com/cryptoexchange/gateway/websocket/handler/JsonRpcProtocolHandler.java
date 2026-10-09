@@ -52,7 +52,12 @@ public class JsonRpcProtocolHandler {
         this.tokenValidator = tokenValidator;
         this.rateLimiter = rateLimiter;
         this.properties =
-                properties != null ? properties : new GatewayWebSocketProperties(50, 512, 5);
+                properties != null
+                        ? properties
+                        : new GatewayWebSocketProperties(
+                                GatewayWebSocketProperties.DEFAULT_MAX_SUBSCRIPTIONS,
+                                GatewayWebSocketProperties.DEFAULT_BUFFER_CAPACITY,
+                                GatewayWebSocketProperties.DEFAULT_MAX_CONTROL_MESSAGES_PER_SECOND);
     }
 
     /**
@@ -86,33 +91,33 @@ public class JsonRpcProtocolHandler {
                             null, JsonRpcError.invalidRequest("Payload must be a JSON object")));
         }
 
-        // PONG is a keepalive heartbeat acknowledgment from client; server logs and does not reply.
-        // It never consumes control rate limit quota or returns rate-limit error responses.
-        if (rootNode.has("method")
-                && rootNode.get("method").isTextual()
-                && METHOD_PONG.equals(rootNode.get("method").asText())) {
-            log.debug("Received keepalive PONG from session {}", sessionId);
-            return null;
-        }
+        String method =
+                rootNode.has("method") && rootNode.get("method").isTextual()
+                        ? rootNode.get("method").asText()
+                        : null;
 
         boolean isNotification = !rootNode.has("id");
         Object id = extractId(rootNode);
 
         if (!rateLimiter.tryAcquire(sessionId)) {
             log.warn("Rate limit exceeded for session {}", sessionId);
-            if (isNotification) {
+            if (isNotification || METHOD_PONG.equals(method)) {
                 return null;
             }
             return rateLimitError(id);
         }
 
-        if (!rootNode.has("method") || !rootNode.get("method").isTextual()) {
+        if (method == null) {
             return serialize(
                     JsonRpcResponse.error(
                             id, JsonRpcError.invalidRequest("Missing or invalid 'method' field")));
         }
 
-        String method = rootNode.get("method").asText();
+        // PONG is a keepalive heartbeat acknowledgment from client; server logs and does not reply
+        if (METHOD_PONG.equals(method)) {
+            log.debug("Received keepalive PONG from session {}", sessionId);
+            return null;
+        }
 
         JsonRpcResponse response =
                 switch (method) {
@@ -191,13 +196,10 @@ public class JsonRpcProtocolHandler {
     }
 
     private JsonRpcResponse handleAuth(String sessionId, JsonNode rootNode, Object id) {
-        if (!rootNode.has("params") || !rootNode.get("params").isArray()) {
-            return JsonRpcResponse.error(
-                    id,
-                    JsonRpcError.invalidParams("Params must be an array containing a JWT token"));
-        }
         JsonNode paramsArray = rootNode.get("params");
-        if (paramsArray.isEmpty()
+        if (paramsArray == null
+                || !paramsArray.isArray()
+                || paramsArray.isEmpty()
                 || !paramsArray.get(0).isTextual()
                 || paramsArray.get(0).asText().isBlank()) {
             return JsonRpcResponse.error(

@@ -53,8 +53,15 @@ class GatewayWebSocketIT {
 
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) {
-        registry.add("jwt.public-key", () -> WebSocketTestUtils.toPem(testKeyPair.getPublic()));
+        registry.add("jwt.public-key", () -> toPem(testKeyPair.getPublic()));
         registry.add("jwt.issuer", () -> "crypto-exchange");
+    }
+
+    private static String toPem(java.security.PublicKey key) {
+        return "-----BEGIN PUBLIC KEY-----\n"
+                + java.util.Base64.getMimeEncoder(64, new byte[] {'\n'})
+                        .encodeToString(key.getEncoded())
+                + "\n-----END PUBLIC KEY-----";
     }
 
     @BeforeEach

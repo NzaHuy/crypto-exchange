@@ -7,8 +7,4 @@ public enum SubscriptionResult {
     LIMIT_EXCEEDED,
     INVALID_STREAM,
     SESSION_NOT_FOUND;
-
-    public boolean isSuccess() {
-        return this == SUCCESS;
-    }
 }
