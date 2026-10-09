@@ -55,7 +55,8 @@ public class GatewayWebSocketHandler implements WebSocketHandler {
                                                     jsonRpcProtocolHandler.handle(
                                                             sessionId, payload);
                                             if (response != null) {
-                                                emitOutboundResponse(outboundSink, response);
+                                                subscriptionRegistry.sendToSession(
+                                                        sessionId, response);
                                             }
                                         } else {
                                             // Prevent Netty pooled direct ByteBuf off-heap leak
@@ -90,14 +91,5 @@ public class GatewayWebSocketHandler implements WebSocketHandler {
                             rateLimiter.releaseSession(sessionId);
                             subscriptionRegistry.unregisterSession(sessionId);
                         });
-    }
-
-    private void emitOutboundResponse(Sinks.Many<String> sink, String response) {
-        synchronized (sink) {
-            Sinks.EmitResult result = sink.tryEmitNext(response);
-            if (result.isFailure()) {
-                log.warn("Failed to emit JSON-RPC response to session sink: {}", result);
-            }
-        }
     }
 }

@@ -156,9 +156,12 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
     }
 
     @Override
-    public boolean unsubscribe(String sessionId, List<String> streams) {
-        if (sessionId == null || streams == null || streams.isEmpty()) {
-            return false;
+    public UnsubscribeResult unsubscribe(String sessionId, List<String> streams) {
+        if (sessionId == null) {
+            return UnsubscribeResult.SESSION_NOT_FOUND;
+        }
+        if (streams == null || streams.isEmpty()) {
+            return UnsubscribeResult.INVALID_STREAM;
         }
 
         for (String stream : streams) {
@@ -167,13 +170,14 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
                         "Session {} attempted to unsubscribe from invalid stream '{}'",
                         sessionId,
                         stream);
-                return false;
+                return UnsubscribeResult.INVALID_STREAM;
             }
         }
 
         Set<String> currentSubscriptions = sessionToStreams.get(sessionId);
-        if (currentSubscriptions == null) {
-            return true;
+        if (currentSubscriptions == null || !sessionSinks.containsKey(sessionId)) {
+            log.warn("Session {} is not registered; cannot unsubscribe", sessionId);
+            return UnsubscribeResult.SESSION_NOT_FOUND;
         }
 
         synchronized (currentSubscriptions) {
@@ -184,7 +188,7 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
             }
         }
         log.debug("Session {} unsubscribed from {} stream(s)", sessionId, streams.size());
-        return true;
+        return UnsubscribeResult.SUCCESS;
     }
 
     private void removeSessionFromStream(String stream, String sessionId) {
@@ -240,7 +244,7 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
         }
 
         for (String sessionId : sessionIds) {
-            sendPayloadToSession(sessionId, payload);
+            sendToSession(sessionId, payload);
         }
     }
 
@@ -260,7 +264,7 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
         for (String sessionId : sessions) {
             Set<String> subscriptions = sessionToStreams.get(sessionId);
             if (subscriptions != null && subscriptions.contains(normalizedStream)) {
-                sendPayloadToSession(sessionId, payload);
+                sendToSession(sessionId, payload);
             }
         }
     }
@@ -282,10 +286,11 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
         }
     }
 
-    private void sendPayloadToSession(String sessionId, String payload) {
+    @Override
+    public boolean sendToSession(String sessionId, String payload) {
         Sinks.Many<String> sink = sessionSinks.get(sessionId);
         if (sink == null) {
-            return;
+            return false;
         }
 
         synchronized (sink) {
@@ -294,9 +299,12 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
                 log.warn("Slow consumer detected on session {}. Buffer overflowed.", sessionId);
                 sink.tryEmitError(new IllegalStateException("Slow consumer buffer overflow"));
                 unregisterSession(sessionId);
+                return false;
             } else if (result.isFailure() && result != Sinks.EmitResult.FAIL_TERMINATED) {
                 log.warn("Failed to emit message to session {}: {}", sessionId, result);
+                return false;
             }
+            return result.isSuccess();
         }
     }
 

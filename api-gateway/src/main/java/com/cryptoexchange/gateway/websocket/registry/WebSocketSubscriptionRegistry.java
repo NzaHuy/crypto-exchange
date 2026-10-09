@@ -17,9 +17,11 @@ public interface WebSocketSubscriptionRegistry {
 
     SubscriptionResult subscribe(String sessionId, List<String> streams);
 
-    boolean unsubscribe(String sessionId, List<String> streams);
+    UnsubscribeResult unsubscribe(String sessionId, List<String> streams);
 
     List<String> getSubscriptions(String sessionId);
+
+    boolean sendToSession(String sessionId, String message);
 
     <T> void broadcast(String stream, T data);
 

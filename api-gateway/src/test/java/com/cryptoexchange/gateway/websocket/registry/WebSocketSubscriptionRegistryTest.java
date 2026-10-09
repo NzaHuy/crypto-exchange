@@ -49,8 +49,10 @@ class WebSocketSubscriptionRegistryTest {
         SubscriptionResult result = registry.subscribe("unknown-session", List.of("btcusdt@trade"));
         assertThat(result).isEqualTo(SubscriptionResult.SESSION_NOT_FOUND);
 
-        // Unsubscribe should not throw
-        registry.unsubscribe("unknown-session", List.of("btcusdt@trade"));
+        // Unsubscribe should return SESSION_NOT_FOUND and not throw
+        UnsubscribeResult unsubResult =
+                registry.unsubscribe("unknown-session", List.of("btcusdt@trade"));
+        assertThat(unsubResult).isEqualTo(UnsubscribeResult.SESSION_NOT_FOUND);
         assertThat(registry.getSubscriptions("unknown-session")).isEmpty();
     }
 
@@ -101,7 +103,9 @@ class WebSocketSubscriptionRegistryTest {
         registry.registerSession("session-1", sink);
 
         registry.subscribe("session-1", List.of("btcusdt@trade", "btcusdt@ticker"));
-        registry.unsubscribe("session-1", List.of("btcusdt@ticker", "nonexistent@trade"));
+        UnsubscribeResult result =
+                registry.unsubscribe("session-1", List.of("btcusdt@ticker", "nonexistent@trade"));
+        assertThat(result).isEqualTo(UnsubscribeResult.SUCCESS);
 
         List<String> subscriptions = registry.getSubscriptions("session-1");
         assertThat(subscriptions).containsExactly("btcusdt@trade");
@@ -553,5 +557,64 @@ class WebSocketSubscriptionRegistryTest {
         // Broadcast to public stream should still be received
         registry.broadcast("btcusdt@trade", Map.of("price", "65000"));
         assertThat(received).hasSize(1);
+    }
+
+    @Test
+    @DisplayName(
+            "Should return INVALID_STREAM when unsubscribing with invalid stream pattern or empty list")
+    void shouldReturnInvalidStreamWhenUnsubscribingWithInvalidPattern() {
+        Sinks.Many<String> sink = Sinks.many().multicast().onBackpressureBuffer(512, false);
+        registry.registerSession("session-1", sink);
+
+        UnsubscribeResult result1 = registry.unsubscribe("session-1", List.of("invalid_stream"));
+        assertThat(result1).isEqualTo(UnsubscribeResult.INVALID_STREAM);
+
+        UnsubscribeResult result2 = registry.unsubscribe("session-1", List.of());
+        assertThat(result2).isEqualTo(UnsubscribeResult.INVALID_STREAM);
+
+        UnsubscribeResult result3 = registry.unsubscribe("session-1", null);
+        assertThat(result3).isEqualTo(UnsubscribeResult.INVALID_STREAM);
+    }
+
+    @Test
+    @DisplayName("Should send direct message to session using sendToSession")
+    void shouldSendDirectMessageToSession() {
+        Sinks.Many<String> sink = Sinks.many().multicast().onBackpressureBuffer(512, false);
+        List<String> received = new ArrayList<>();
+        sink.asFlux().subscribe(received::add);
+
+        registry.registerSession("session-1", sink);
+
+        boolean sent = registry.sendToSession("session-1", "{\"id\":1,\"result\":\"pong\"}");
+        assertThat(sent).isTrue();
+        assertThat(received).containsExactly("{\"id\":1,\"result\":\"pong\"}");
+
+        boolean sentUnknown = registry.sendToSession("unknown-session", "{\"test\":true}");
+        assertThat(sentUnknown).isFalse();
+    }
+
+    @Test
+    @DisplayName(
+            "Should detect slow consumer and unregister session when buffer overflows in sendToSession")
+    void shouldDetectSlowConsumerInSendToSession() {
+        Sinks.Many<String> sink = Sinks.many().multicast().onBackpressureBuffer(1, false);
+        sink.asFlux()
+                .subscribe(
+                        new reactor.core.publisher.BaseSubscriber<>() {
+                            @Override
+                            protected void hookOnSubscribe(
+                                    org.reactivestreams.Subscription subscription) {
+                                // Request 0 items to simulate an unresponsive consumer
+                            }
+                        });
+        registry.registerSession("session-slow", sink);
+
+        // Fill buffer (capacity 1)
+        assertThat(registry.sendToSession("session-slow", "msg-1")).isTrue();
+
+        // 2nd message overflows buffer
+        boolean overflowSent = registry.sendToSession("session-slow", "msg-2");
+        assertThat(overflowSent).isFalse();
+        assertThat(registry.isSessionRegistered("session-slow")).isFalse();
     }
 }

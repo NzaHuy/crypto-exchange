@@ -5,6 +5,7 @@ import com.cryptoexchange.gateway.websocket.config.GatewayWebSocketProperties;
 import com.cryptoexchange.gateway.websocket.model.JsonRpcError;
 import com.cryptoexchange.gateway.websocket.model.JsonRpcResponse;
 import com.cryptoexchange.gateway.websocket.registry.SubscriptionResult;
+import com.cryptoexchange.gateway.websocket.registry.UnsubscribeResult;
 import com.cryptoexchange.gateway.websocket.registry.WebSocketSubscriptionRegistry;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -59,39 +60,22 @@ public class JsonRpcProtocolHandler {
      * null if the message is a notification or keepalive PONG requiring no response.
      */
     public String handle(String sessionId, String textPayload) {
-        JsonNode rootNode;
+        JsonNode rootNode = null;
+        JsonProcessingException parseException = null;
         try {
             rootNode = objectMapper.readTree(textPayload);
         } catch (JsonProcessingException e) {
-            if (!rateLimiter.tryAcquire(sessionId)) {
-                log.warn("Rate limit exceeded for session {} with malformed JSON", sessionId);
-                return rateLimitError(null);
-            }
-            log.debug(
-                    "Failed to parse JSON-RPC payload from session {}: {}",
-                    sessionId,
-                    e.getMessage());
-            return serialize(
-                    JsonRpcResponse.error(null, JsonRpcError.parseError("Invalid JSON payload")));
+            parseException = e;
         }
 
-        if (rootNode == null || !rootNode.isObject()) {
-            if (!rateLimiter.tryAcquire(sessionId)) {
-                log.warn("Rate limit exceeded for session {} with non-object JSON", sessionId);
-                return rateLimitError(null);
-            }
-            return serialize(
-                    JsonRpcResponse.error(
-                            null, JsonRpcError.invalidRequest("Payload must be a JSON object")));
-        }
-
+        boolean isObject = rootNode != null && rootNode.isObject();
         String method =
-                rootNode.has("method") && rootNode.get("method").isTextual()
+                isObject && rootNode.has("method") && rootNode.get("method").isTextual()
                         ? rootNode.get("method").asText()
                         : null;
 
-        boolean isNotification = !rootNode.has("id");
-        Object id = extractId(rootNode);
+        boolean isNotification = isObject && !rootNode.has("id");
+        Object id = isObject ? extractId(rootNode) : null;
 
         if (!rateLimiter.tryAcquire(sessionId)) {
             log.warn("Rate limit exceeded for session {}", sessionId);
@@ -99,6 +83,21 @@ public class JsonRpcProtocolHandler {
                 return null;
             }
             return rateLimitError(id);
+        }
+
+        if (parseException != null) {
+            log.debug(
+                    "Failed to parse JSON-RPC payload from session {}: {}",
+                    sessionId,
+                    parseException.getMessage());
+            return serialize(
+                    JsonRpcResponse.error(null, JsonRpcError.parseError("Invalid JSON payload")));
+        }
+
+        if (!isObject) {
+            return serialize(
+                    JsonRpcResponse.error(
+                            null, JsonRpcError.invalidRequest("Payload must be a JSON object")));
         }
 
         if (method == null) {
@@ -161,7 +160,7 @@ public class JsonRpcProtocolHandler {
             case SESSION_NOT_FOUND ->
                     JsonRpcResponse.error(
                             id,
-                            JsonRpcError.invalidParams(
+                            JsonRpcError.internalError(
                                     "Failed to subscribe: session not registered"));
         };
     }
@@ -172,12 +171,21 @@ public class JsonRpcProtocolHandler {
             return result.errorResponse();
         }
 
-        boolean success = subscriptionRegistry.unsubscribe(sessionId, result.streams());
-        if (!success) {
-            return JsonRpcResponse.error(
-                    id, JsonRpcError.invalidParams("Failed to unsubscribe: invalid stream format"));
-        }
-        return JsonRpcResponse.success(id, null);
+        UnsubscribeResult unSubResult =
+                subscriptionRegistry.unsubscribe(sessionId, result.streams());
+        return switch (unSubResult) {
+            case SUCCESS -> JsonRpcResponse.success(id, null);
+            case INVALID_STREAM ->
+                    JsonRpcResponse.error(
+                            id,
+                            JsonRpcError.invalidParams(
+                                    "Invalid stream format: Expected format: {symbol}@{streamType}"));
+            case SESSION_NOT_FOUND ->
+                    JsonRpcResponse.error(
+                            id,
+                            JsonRpcError.internalError(
+                                    "Failed to unsubscribe: session not registered"));
+        };
     }
 
     private JsonRpcResponse handleListSubscriptions(String sessionId, Object id) {
