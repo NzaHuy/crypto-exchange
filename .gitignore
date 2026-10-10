@@ -96,6 +96,7 @@ CONTEXT.md
 .scratch/
 .out-of-scope/
 .gemini/
+.worktrees/
 docs/
 
 # Gradle
