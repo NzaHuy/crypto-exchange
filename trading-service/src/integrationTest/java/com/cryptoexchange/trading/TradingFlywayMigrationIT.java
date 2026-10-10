@@ -28,7 +28,6 @@ class TradingFlywayMigrationIT {
 
     private static PostgreSQLContainer<?> container;
 
-    @SuppressWarnings("resource")
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) {
         if (isLocalPostgresReachable()) {
@@ -37,12 +36,12 @@ class TradingFlywayMigrationIT {
             registry.add("spring.datasource.username", () -> "crypto_admin");
             registry.add("spring.datasource.password", () -> "crypto_secret");
         } else {
-            container =
-                    new PostgreSQLContainer<>(TIMESCALE_IMAGE)
-                            .withDatabaseName("trading_db")
-                            .withUsername("crypto_admin")
-                            .withPassword("crypto_secret");
-            container.start();
+            PostgreSQLContainer<?> pg = new PostgreSQLContainer<>(TIMESCALE_IMAGE);
+            pg.withDatabaseName("trading_db");
+            pg.withUsername("crypto_admin");
+            pg.withPassword("crypto_secret");
+            pg.start();
+            container = pg;
             registry.add("spring.datasource.url", container::getJdbcUrl);
             registry.add("spring.datasource.username", container::getUsername);
             registry.add("spring.datasource.password", container::getPassword);

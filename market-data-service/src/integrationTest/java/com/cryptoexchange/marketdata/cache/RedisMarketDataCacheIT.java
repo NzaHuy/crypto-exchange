@@ -37,7 +37,6 @@ class RedisMarketDataCacheIT {
     private static PostgreSQLContainer<?> postgresContainer;
     private static GenericContainer<?> redisContainer;
 
-    @SuppressWarnings("resource")
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) {
         // PostgreSQL / TimescaleDB

@@ -46,15 +46,14 @@ class LoginEndpointIT {
 
     private static PostgreSQLContainer<?> container;
 
-    @SuppressWarnings("resource")
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) {
-        container =
-                new PostgreSQLContainer<>(TIMESCALE_IMAGE)
-                        .withDatabaseName("auth_db")
-                        .withUsername("crypto_admin")
-                        .withPassword("crypto_secret");
-        container.start();
+        PostgreSQLContainer<?> pg = new PostgreSQLContainer<>(TIMESCALE_IMAGE);
+        pg.withDatabaseName("auth_db");
+        pg.withUsername("crypto_admin");
+        pg.withPassword("crypto_secret");
+        pg.start();
+        container = pg;
         registry.add("spring.datasource.url", container::getJdbcUrl);
         registry.add("spring.datasource.username", container::getUsername);
         registry.add("spring.datasource.password", container::getPassword);

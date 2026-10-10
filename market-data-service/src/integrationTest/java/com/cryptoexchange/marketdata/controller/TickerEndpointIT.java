@@ -44,7 +44,6 @@ class TickerEndpointIT {
     private static PostgreSQLContainer<?> postgresContainer;
     private static GenericContainer<?> redisContainer;
 
-    @SuppressWarnings("resource")
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) {
         if (isPortReachable(5432)) {
