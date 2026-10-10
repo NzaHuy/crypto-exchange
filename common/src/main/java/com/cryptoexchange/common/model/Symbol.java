@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonValue;
 import jakarta.validation.constraints.NotNull;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.regex.Pattern;
 
 /**
@@ -52,6 +53,39 @@ public record Symbol(@NotNull @JsonValue String value) implements Comparable<Sym
     @JsonCreator
     public static Symbol of(String value) {
         return value == null ? null : new Symbol(value);
+    }
+
+    /**
+     * Parses a raw trading pair string by trimming whitespace, converting to uppercase, and
+     * normalizing hyphens to underscores.
+     *
+     * @param raw input trading pair string (e.g. {@code btc-usdt}, {@code BTC_USDT})
+     * @return constructed Symbol instance
+     * @throws IllegalArgumentException if input is null, blank, or invalid format
+     */
+    public static Symbol parse(String raw) {
+        if (raw == null || raw.isBlank()) {
+            throw new IllegalArgumentException("Trading pair symbol must not be blank");
+        }
+        String normalized = raw.trim().toUpperCase().replace('-', '_');
+        return new Symbol(normalized);
+    }
+
+    /**
+     * Safely attempts to parse a raw trading pair string.
+     *
+     * @param raw input trading pair string
+     * @return Optional containing the Symbol if valid, or empty Optional otherwise
+     */
+    public static Optional<Symbol> tryParse(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(parse(raw));
+        } catch (IllegalArgumentException e) {
+            return Optional.empty();
+        }
     }
 
     /**

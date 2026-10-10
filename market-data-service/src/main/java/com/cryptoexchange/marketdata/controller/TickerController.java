@@ -4,6 +4,7 @@ import com.cryptoexchange.common.model.Symbol;
 import com.cryptoexchange.common.response.ApiResponse;
 import com.cryptoexchange.marketdata.dto.response.TickerResponse;
 import com.cryptoexchange.marketdata.service.TickerQueryService;
+import java.util.List;
 import java.util.Objects;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -37,12 +38,19 @@ public class TickerController {
     @GetMapping("/ticker/{symbol}")
     public ResponseEntity<ApiResponse<TickerResponse>> getTickerBySymbol(
             @PathVariable("symbol") String rawSymbol) {
-        if (rawSymbol == null || rawSymbol.isBlank()) {
-            throw new IllegalArgumentException("Trading pair symbol must not be blank");
-        }
-        String normalized = rawSymbol.trim().toUpperCase().replace('-', '_');
-        Symbol symbol = Symbol.of(normalized);
+        Symbol symbol = Symbol.parse(rawSymbol);
         TickerResponse response = tickerQueryService.getTicker(symbol);
         return ResponseEntity.ok(ApiResponse.ok(response));
+    }
+
+    /**
+     * Retrieves 24-hour rolling ticker statistics for all supported trading pairs.
+     *
+     * @return 200 OK with list of TickerResponse wrapped in ApiResponse envelope
+     */
+    @GetMapping("/ticker")
+    public ResponseEntity<ApiResponse<List<TickerResponse>>> getAllTickers() {
+        List<TickerResponse> responses = tickerQueryService.getAllTickers();
+        return ResponseEntity.ok(ApiResponse.ok(responses));
     }
 }

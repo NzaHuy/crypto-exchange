@@ -281,6 +281,118 @@ class RedisMarketDataCacheServiceTest {
     }
 
     @Test
+    void shouldMultiGetAndDeserializeTickersCorrectly() {
+        Symbol ethUsdt = Symbol.of("ETH_USDT");
+        String btcJson =
+                """
+                {
+                  "symbol": "BTC_USDT",
+                  "lastPrice": "28500.00",
+                  "priceChange": "500.00",
+                  "priceChangePercent": "1.75",
+                  "highPrice": "29000.00",
+                  "lowPrice": "28000.00",
+                  "volume": "1500.00",
+                  "quoteVolume": "42750000.00",
+                  "bestBid": "28499.50",
+                  "bestAsk": "28500.50",
+                  "timestamp": 1672515782000
+                }
+                """;
+        String ethJson =
+                """
+                {
+                  "symbol": "ETH_USDT",
+                  "lastPrice": "1850.00",
+                  "priceChange": "50.00",
+                  "priceChangePercent": "2.75",
+                  "highPrice": "1900.00",
+                  "lowPrice": "1800.00",
+                  "volume": "10000.00",
+                  "quoteVolume": "18500000.00",
+                  "bestBid": "1849.50",
+                  "bestAsk": "1850.50",
+                  "timestamp": 1672515782000
+                }
+                """;
+
+        List<String> keys = List.of("ticker:BTC_USDT", "ticker:ETH_USDT");
+        when(valueOperations.multiGet(keys)).thenReturn(List.of(btcJson, ethJson));
+
+        List<RedisTickerCacheDto> tickers = cacheService.getTickers(List.of(btcUsdt, ethUsdt));
+
+        assertThat(tickers).hasSize(2);
+        assertThat(tickers.get(0).symbol()).isEqualTo("BTC_USDT");
+        assertThat(tickers.get(0).lastPrice()).isEqualTo("28500.00");
+        assertThat(tickers.get(1).symbol()).isEqualTo("ETH_USDT");
+        assertThat(tickers.get(1).lastPrice()).isEqualTo("1850.00");
+    }
+
+    @Test
+    void shouldHandlePartialCacheMissInGetTickers() {
+        Symbol ethUsdt = Symbol.of("ETH_USDT");
+        String btcJson =
+                """
+                {
+                  "symbol": "BTC_USDT",
+                  "lastPrice": "28500.00",
+                  "priceChange": "500.00",
+                  "priceChangePercent": "1.75",
+                  "highPrice": "29000.00",
+                  "lowPrice": "28000.00",
+                  "volume": "1500.00",
+                  "quoteVolume": "42750000.00",
+                  "bestBid": "28499.50",
+                  "bestAsk": "28500.50",
+                  "timestamp": 1672515782000
+                }
+                """;
+
+        List<String> keys = List.of("ticker:BTC_USDT", "ticker:ETH_USDT");
+        List<String> valuesWithNull = new java.util.ArrayList<>();
+        valuesWithNull.add(btcJson);
+        valuesWithNull.add(null);
+        when(valueOperations.multiGet(keys)).thenReturn(valuesWithNull);
+
+        List<RedisTickerCacheDto> tickers = cacheService.getTickers(List.of(btcUsdt, ethUsdt));
+
+        assertThat(tickers).hasSize(1);
+        assertThat(tickers.get(0).symbol()).isEqualTo("BTC_USDT");
+    }
+
+    @Test
+    void shouldReturnEmptyListWhenSymbolsEmptyOrAllMiss() {
+        assertThat(cacheService.getTickers(null)).isEmpty();
+        assertThat(cacheService.getTickers(List.of())).isEmpty();
+        verify(valueOperations, never()).multiGet(org.mockito.ArgumentMatchers.anyList());
+
+        Symbol ethUsdt = Symbol.of("ETH_USDT");
+        List<String> keys = List.of("ticker:BTC_USDT", "ticker:ETH_USDT");
+        List<String> allNulls = new java.util.ArrayList<>();
+        allNulls.add(null);
+        allNulls.add(null);
+        when(valueOperations.multiGet(keys)).thenReturn(allNulls);
+
+        assertThat(cacheService.getTickers(List.of(btcUsdt, ethUsdt))).isEmpty();
+    }
+
+    @Test
+    void shouldPropagateExceptionWhenMultiGetFails() {
+        Symbol ethUsdt = Symbol.of("ETH_USDT");
+        List<String> keys = List.of("ticker:BTC_USDT", "ticker:ETH_USDT");
+        doThrow(new QueryTimeoutException("Redis multiGet timeout"))
+                .when(valueOperations)
+                .multiGet(keys);
+
+        assertThrows(
+                QueryTimeoutException.class,
+                () -> cacheService.getTickers(List.of(btcUsdt, ethUsdt)));
+
+        double errorCount = meterRegistry.get("marketdata.redis.errors").counter().count();
+        assertThat(errorCount).isEqualTo(1.0);
+    }
+
+    @Test
     void shouldDropOutOfOrderDepthSnapshots() {
         ReferenceOrderBook newer =
                 new ReferenceOrderBook(
