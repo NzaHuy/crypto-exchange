@@ -3,7 +3,6 @@ package com.cryptoexchange.gateway.websocket.handler;
 import com.cryptoexchange.gateway.websocket.registry.WebSocketSubscriptionRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.socket.WebSocketHandler;
 import org.springframework.web.reactive.socket.WebSocketMessage;
@@ -58,9 +57,6 @@ public class GatewayWebSocketHandler implements WebSocketHandler {
                                                 subscriptionRegistry.sendToSession(
                                                         sessionId, response);
                                             }
-                                        } else {
-                                            // Prevent Netty pooled direct ByteBuf off-heap leak
-                                            DataBufferUtils.release(message.getPayload());
                                         }
                                     } catch (Exception e) {
                                         log.warn(
@@ -76,7 +72,12 @@ public class GatewayWebSocketHandler implements WebSocketHandler {
                                                 "WebSocket error on session {}: {}",
                                                 sessionId,
                                                 error.getMessage()))
-                        .doFinally(signalType -> outboundSink.tryEmitComplete())
+                        .doFinally(
+                                signalType -> {
+                                    synchronized (outboundSink) {
+                                        outboundSink.tryEmitComplete();
+                                    }
+                                })
                         .then();
 
         Mono<Void> outbound = session.send(outboundSink.asFlux().map(session::textMessage));

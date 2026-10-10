@@ -109,13 +109,6 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
                         stream);
                 return SubscriptionResult.INVALID_STREAM;
             }
-            if (isPrivateStream(stream) && !isSessionAuthenticated(sessionId)) {
-                log.warn(
-                        "Session {} attempted to subscribe to private stream '{}' without authentication",
-                        sessionId,
-                        stream);
-                return SubscriptionResult.UNAUTHORIZED;
-            }
             normalizedStreams.add(normalizeStream(stream));
         }
 
@@ -123,6 +116,16 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
             if (!sessionSinks.containsKey(sessionId)) {
                 log.warn("Session {} is no longer registered; aborting subscribe", sessionId);
                 return SubscriptionResult.SESSION_NOT_FOUND;
+            }
+
+            for (String stream : normalizedStreams) {
+                if (isPrivateStream(stream) && !isSessionAuthenticated(sessionId)) {
+                    log.warn(
+                            "Session {} attempted to subscribe to private stream '{}' without authentication",
+                            sessionId,
+                            stream);
+                    return SubscriptionResult.UNAUTHORIZED;
+                }
             }
 
             long newStreamsCount =
@@ -195,18 +198,18 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
         if (isPrivateStream(stream)) {
             return;
         }
-        streamToSessions.computeIfPresent(
-                stream,
-                (key, sessions) -> {
-                    sessions.remove(sessionId);
-                    return sessions.isEmpty() ? null : sessions;
-                });
+        removeSessionFromMap(streamToSessions, stream, sessionId);
     }
 
     private void removeSessionFromUser(String userId, String sessionId) {
-        userToSessions.computeIfPresent(
-                userId,
-                (key, sessions) -> {
+        removeSessionFromMap(userToSessions, userId, sessionId);
+    }
+
+    private static void removeSessionFromMap(
+            ConcurrentMap<String, Set<String>> map, String key, String sessionId) {
+        map.computeIfPresent(
+                key,
+                (k, sessions) -> {
                     sessions.remove(sessionId);
                     return sessions.isEmpty() ? null : sessions;
                 });

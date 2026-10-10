@@ -297,6 +297,19 @@ class WebSocketSubscriptionRegistryTest {
     }
 
     @Test
+    @DisplayName(
+            "Should reject mixed subscription atomically if any private stream is unauthenticated")
+    void shouldRejectMixedBatchAtomicallyWhenUnauthenticated() {
+        Sinks.Many<String> sink = Sinks.many().multicast().onBackpressureBuffer(512, false);
+        registry.registerSession("session-1", sink);
+
+        SubscriptionResult result =
+                registry.subscribe("session-1", List.of("btcusdt@trade", "account@order"));
+        assertThat(result).isEqualTo(SubscriptionResult.UNAUTHORIZED);
+        assertThat(registry.getSubscriptions("session-1")).isEmpty();
+    }
+
+    @Test
     @DisplayName("Should allow private stream when authenticated and broadcast only to that user")
     void shouldAllowPrivateStreamWhenAuthenticatedAndBroadcastOnlyToUser() {
         Sinks.Many<String> sink1 = Sinks.many().multicast().onBackpressureBuffer(512, false);

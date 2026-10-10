@@ -28,6 +28,8 @@ public class JsonRpcProtocolHandler {
     private static final Logger log = LoggerFactory.getLogger(JsonRpcProtocolHandler.class);
     private static final String PARAMS_ARRAY_ERROR =
             "Params must be an array of stream names, e.g. [\"btcusdt@trade\"]";
+    private static final String INVALID_STREAM_FORMAT_MSG =
+            "Invalid stream format: Expected format: {symbol}@{streamType}";
 
     public static final String METHOD_SUBSCRIBE = "SUBSCRIBE";
     public static final String METHOD_UNSUBSCRIBE = "UNSUBSCRIBE";
@@ -100,6 +102,16 @@ public class JsonRpcProtocolHandler {
                             null, JsonRpcError.invalidRequest("Payload must be a JSON object")));
         }
 
+        if (rootNode.has("jsonrpc")
+                && (!rootNode.get("jsonrpc").isTextual()
+                        || !"2.0".equals(rootNode.get("jsonrpc").asText()))) {
+            return serialize(
+                    JsonRpcResponse.error(
+                            id,
+                            JsonRpcError.invalidRequest(
+                                    "Invalid JSON-RPC protocol version: expected '2.0'")));
+        }
+
         if (method == null) {
             return serialize(
                     JsonRpcResponse.error(
@@ -154,9 +166,7 @@ public class JsonRpcProtocolHandler {
                                     "Failed to subscribe: maximum subscription limit exceeded"));
             case INVALID_STREAM ->
                     JsonRpcResponse.error(
-                            id,
-                            JsonRpcError.invalidParams(
-                                    "Invalid stream format: Expected format: {symbol}@{streamType}"));
+                            id, JsonRpcError.invalidParams(INVALID_STREAM_FORMAT_MSG));
             case SESSION_NOT_FOUND ->
                     JsonRpcResponse.error(
                             id,
@@ -177,9 +187,7 @@ public class JsonRpcProtocolHandler {
             case SUCCESS -> JsonRpcResponse.success(id, null);
             case INVALID_STREAM ->
                     JsonRpcResponse.error(
-                            id,
-                            JsonRpcError.invalidParams(
-                                    "Invalid stream format: Expected format: {symbol}@{streamType}"));
+                            id, JsonRpcError.invalidParams(INVALID_STREAM_FORMAT_MSG));
             case SESSION_NOT_FOUND ->
                     JsonRpcResponse.error(
                             id,

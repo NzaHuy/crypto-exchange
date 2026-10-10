@@ -80,8 +80,8 @@ class GatewayWebSocketHandlerTest {
     }
 
     @Test
-    @DisplayName("Should release DataBuffer for non-text binary frames without error")
-    void shouldReleaseDataBufferForNonTextFrames() {
+    @DisplayName("Should handle non-text binary frames without error")
+    void shouldHandleNonTextFramesWithoutError() {
         WebSocketSession session = mock(WebSocketSession.class);
         when(session.getId()).thenReturn("test-session-binary");
 

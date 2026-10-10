@@ -83,6 +83,32 @@ class JsonRpcProtocolHandlerTest {
     }
 
     @Test
+    @DisplayName("Should return INVALID_REQUEST (-32600) when jsonrpc version is not 2.0")
+    void shouldReturnInvalidRequestWhenJsonRpcVersionInvalid() throws Exception {
+        String invalidVersionResponse =
+                handler.handle("session-1", "{\"jsonrpc\":\"1.0\",\"method\":\"PING\",\"id\":1}");
+        JsonNode node = objectMapper.readTree(invalidVersionResponse);
+        assertThat(node.get("jsonrpc").asText()).isEqualTo("2.0");
+        assertThat(node.get("error").get("code").asInt()).isEqualTo(JsonRpcError.INVALID_REQUEST);
+        assertThat(node.get("error").get("message").asText())
+                .contains("Invalid JSON-RPC protocol version");
+        assertThat(node.get("id").asLong()).isEqualTo(1L);
+
+        String nonTextualVersionResponse =
+                handler.handle("session-1", "{\"jsonrpc\":2.0,\"method\":\"PING\",\"id\":2}");
+        JsonNode nonTextualNode = objectMapper.readTree(nonTextualVersionResponse);
+        assertThat(nonTextualNode.get("error").get("code").asInt())
+                .isEqualTo(JsonRpcError.INVALID_REQUEST);
+        assertThat(nonTextualNode.get("id").asLong()).isEqualTo(2L);
+
+        String validResponse =
+                handler.handle("session-1", "{\"jsonrpc\":\"2.0\",\"method\":\"PING\",\"id\":3}");
+        JsonNode validNode = objectMapper.readTree(validResponse);
+        assertThat(validNode.get("result").asText()).isEqualTo("PONG");
+        assertThat(validNode.get("id").asLong()).isEqualTo(3L);
+    }
+
+    @Test
     @DisplayName("Should return INVALID_REQUEST (-32600) when method is missing or invalid")
     void shouldReturnInvalidRequestWhenMethodMissing() throws Exception {
         String response = handler.handle("session-1", "{\"id\":1}");
