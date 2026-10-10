@@ -456,6 +456,9 @@ class BinanceWebSocketClientIT {
         assertThat(connectedLatch.await(5, TimeUnit.SECONDS)).isTrue();
         assertThat(serverSocketRef.get()).isNotNull();
 
+        // Wait until client has fully established the connection and registered active socket
+        await().atMost(Duration.ofSeconds(5)).until(() -> client.getActiveSocket() != null);
+
         WebSocket serverWs = serverSocketRef.get();
         assertThat(serverWs).isInstanceOf(RealWebSocket.class);
         RealWebSocket realWs = (RealWebSocket) serverWs;
@@ -463,13 +466,14 @@ class BinanceWebSocketClientIT {
         int initialPongCount = realWs.receivedPongCount();
         Instant timestampBefore = client.getLastMessageTime();
 
-        // Server initiates a Ping frame to the client
-        realWs.writePingFrame$okhttp();
-
-        // Client must reply with a Pong frame immediately, and server registers received pong
+        // Server initiates Ping frame and verifies client responds with Pong frame
         await().atMost(Duration.ofSeconds(5))
                 .untilAsserted(
                         () -> {
+                            if (realWs.sentPingCount() == 0) {
+                                realWs.writePingFrame$okhttp();
+                            }
+                            assertThat(realWs.sentPingCount()).isGreaterThan(0);
                             assertThat(realWs.receivedPongCount()).isGreaterThan(initialPongCount);
                             assertThat(client.getLastMessageTime()).isNotNull();
                             assertThat(client.getLastMessageTime())
