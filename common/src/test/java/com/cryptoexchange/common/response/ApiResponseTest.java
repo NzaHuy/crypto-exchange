@@ -137,4 +137,33 @@ class ApiResponseTest {
         assertThat(node.get("timestamp").isIntegralNumber()).isTrue();
         assertThat(response.errors()).isEmpty();
     }
+
+    @Test
+    @DisplayName("ApiErrorResponse.of(ErrorCode) uses custom message when non-blank")
+    void shouldUseCustomMessageWhenProvided() {
+        ApiErrorResponse response =
+                ApiErrorResponse.of(
+                        ErrorCode.INSUFFICIENT_BALANCE,
+                        "Custom message",
+                        "/api/v1/orders",
+                        "trace-789");
+
+        assertThat(response.message()).isEqualTo("Custom message");
+
+        ApiErrorResponse blankMsgResponse =
+                ApiErrorResponse.of(
+                        ErrorCode.INSUFFICIENT_BALANCE, "   ", "/api/v1/orders", "trace-789");
+        assertThat(blankMsgResponse.message())
+                .isEqualTo(ErrorCode.INSUFFICIENT_BALANCE.getDefaultMessage());
+    }
+
+    @Test
+    @DisplayName("ApiErrorResponse compact constructor defaults null errors to empty list")
+    void shouldDefaultNullErrorsToEmptyList() {
+        ApiErrorResponse response =
+                new ApiErrorResponse(
+                        400, "CODE", "msg", System.currentTimeMillis(), "/path", "trace", null);
+
+        assertThat(response.errors()).isEmpty();
+    }
 }

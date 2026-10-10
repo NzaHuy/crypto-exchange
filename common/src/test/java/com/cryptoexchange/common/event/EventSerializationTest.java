@@ -1,6 +1,7 @@
 package com.cryptoexchange.common.event;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.cryptoexchange.common.command.CancelOrderCommand;
 import com.cryptoexchange.common.command.OrderCommand;
@@ -650,5 +651,24 @@ class EventSerializationTest {
                                         null))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("STOP_LIMIT orders require a non-null stopPrice");
+    }
+
+    @Test
+    @DisplayName(
+            "DomainEvent polymorphic deserialization rejects malformed JSON or unknown eventType")
+    void shouldRejectMalformedOrUnknownEventTypeJson() {
+        String malformedJson = "{ \"eventType\": \"ORDER_ACCEPTED\", ";
+        assertThatThrownBy(() -> objectMapper.readValue(malformedJson, DomainEvent.class))
+                .isInstanceOf(com.fasterxml.jackson.core.JsonParseException.class);
+
+        String unknownEventTypeJson =
+                """
+                {
+                  "eventType": "UNKNOWN_EVENT_TYPE",
+                  "eventId": "11111111-1111-1111-1111-111111111111"
+                }
+                """;
+        assertThatThrownBy(() -> objectMapper.readValue(unknownEventTypeJson, DomainEvent.class))
+                .isInstanceOf(com.fasterxml.jackson.databind.exc.InvalidTypeIdException.class);
     }
 }

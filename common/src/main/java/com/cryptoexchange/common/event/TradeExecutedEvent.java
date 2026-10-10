@@ -67,14 +67,31 @@ public record TradeExecutedEvent(
     }
 
     /**
-     * Compact constructor validating participant invariants.
+     * Compact constructor validating event and participant invariants.
      *
-     * @throws NullPointerException if maker or taker is null
-     * @throws IllegalArgumentException if maker and taker have identical order sides
+     * @throws NullPointerException if any required field or participant is null
+     * @throws IllegalArgumentException if numbers violate bounds or participants share identical
+     *     sides
      */
     public TradeExecutedEvent {
+        Objects.requireNonNull(eventId, "eventId must not be null");
+        Objects.requireNonNull(timestamp, "timestamp must not be null");
+        Objects.requireNonNull(tradeId, "tradeId must not be null");
+        Objects.requireNonNull(symbol, "symbol must not be null");
+        Objects.requireNonNull(price, "price must not be null");
+        Objects.requireNonNull(quantity, "quantity must not be null");
         Objects.requireNonNull(maker, "maker participant must not be null");
         Objects.requireNonNull(taker, "taker participant must not be null");
+
+        if (price.signum() <= 0) {
+            throw new IllegalArgumentException("price must be strictly positive");
+        }
+        if (quantity.signum() <= 0) {
+            throw new IllegalArgumentException("quantity must be strictly positive");
+        }
+        if (tradeSequence < 0) {
+            throw new IllegalArgumentException("tradeSequence must not be negative");
+        }
         if (maker.side() == taker.side()) {
             throw new IllegalArgumentException(
                     "Maker and taker participants must have opposing order sides");

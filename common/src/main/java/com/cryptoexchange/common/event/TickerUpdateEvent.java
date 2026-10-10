@@ -8,6 +8,7 @@ import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -39,6 +40,30 @@ public record TickerUpdateEvent(
         @NotNull @PositiveOrZero @JsonFormat(shape = JsonFormat.Shape.STRING)
                 BigDecimal quoteVolume)
         implements DomainEvent {
+
+    /** Compact constructor enforcing ticker invariants. */
+    public TickerUpdateEvent {
+        Objects.requireNonNull(eventId, "eventId must not be null");
+        Objects.requireNonNull(timestamp, "timestamp must not be null");
+        Objects.requireNonNull(symbol, "symbol must not be null");
+        Objects.requireNonNull(lastPrice, "lastPrice must not be null");
+        Objects.requireNonNull(priceChange, "priceChange must not be null");
+        Objects.requireNonNull(priceChangePercent, "priceChangePercent must not be null");
+        Objects.requireNonNull(highPrice, "highPrice must not be null");
+        Objects.requireNonNull(lowPrice, "lowPrice must not be null");
+        Objects.requireNonNull(volume, "volume must not be null");
+        Objects.requireNonNull(quoteVolume, "quoteVolume must not be null");
+
+        if (lastPrice.signum() <= 0 || highPrice.signum() <= 0 || lowPrice.signum() <= 0) {
+            throw new IllegalArgumentException("Ticker prices must be strictly positive");
+        }
+        if (volume.signum() < 0) {
+            throw new IllegalArgumentException("volume must not be negative");
+        }
+        if (quoteVolume.signum() < 0) {
+            throw new IllegalArgumentException("quoteVolume must not be negative");
+        }
+    }
 
     /** Convenience constructor accepting symbol as String. */
     public TickerUpdateEvent(

@@ -6,6 +6,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.PositiveOrZero;
 import java.math.BigDecimal;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -25,6 +26,21 @@ public record ReleaseBalanceResponse(
                 BigDecimal releasedAmount,
         @NotNull @PositiveOrZero @JsonFormat(shape = JsonFormat.Shape.STRING)
                 BigDecimal availableBalance) {
+
+    /** Compact constructor enforcing non-null and non-negative amounts. */
+    public ReleaseBalanceResponse {
+        Objects.requireNonNull(userId, "userId must not be null");
+        Objects.requireNonNull(orderId, "orderId must not be null");
+        Objects.requireNonNull(asset, "asset must not be null");
+        Objects.requireNonNull(releasedAmount, "releasedAmount must not be null");
+        Objects.requireNonNull(availableBalance, "availableBalance must not be null");
+        if (releasedAmount.signum() < 0) {
+            throw new IllegalArgumentException("releasedAmount must not be negative");
+        }
+        if (availableBalance.signum() < 0) {
+            throw new IllegalArgumentException("availableBalance must not be negative");
+        }
+    }
 
     /** Convenience constructor accepting asset as String. */
     public ReleaseBalanceResponse(
