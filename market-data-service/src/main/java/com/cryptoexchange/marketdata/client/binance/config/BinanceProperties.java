@@ -14,7 +14,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 public class BinanceProperties {
 
     private String wsBaseUrl = "wss://stream.binance.com:9443";
-    private List<String> symbols = new ArrayList<>(List.of("BTC_USDT", "ETH_USDT"));
+    private List<String> symbols = List.of("BTC_USDT", "ETH_USDT");
     private List<String> streams =
             new ArrayList<>(List.of("trade", "kline_1m", "ticker", "depth20@100ms"));
     private Duration rolloverInterval = Duration.ofMinutes(1430); // 23h 50m
@@ -30,11 +30,11 @@ public class BinanceProperties {
     }
 
     public List<String> getSymbols() {
-        return symbols != null ? List.copyOf(symbols) : List.of();
+        return symbols != null ? symbols : List.of();
     }
 
     public void setSymbols(List<String> symbols) {
-        this.symbols = symbols != null ? new ArrayList<>(symbols) : new ArrayList<>();
+        this.symbols = symbols != null ? List.copyOf(symbols) : List.of();
     }
 
     public List<String> getStreams() {

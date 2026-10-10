@@ -182,7 +182,7 @@ public class RedisMarketDataCacheService implements MarketDataStreamListener {
             return Optional.ofNullable(redisTemplate.opsForValue().get(key));
         } catch (RuntimeException e) {
             handleError("getRaw", key, e);
-            return Optional.empty();
+            throw e;
         }
     }
 
