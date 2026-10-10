@@ -46,7 +46,7 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
     public DefaultWebSocketSubscriptionRegistry(
             ObjectMapper objectMapper, GatewayWebSocketProperties properties) {
         this.objectMapper = objectMapper.copy();
-        this.properties = properties != null ? properties : new GatewayWebSocketProperties(50, 512);
+        this.properties = properties != null ? properties : GatewayWebSocketProperties.DEFAULT;
     }
 
     @Override
@@ -77,9 +77,7 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
         if (subscribedStreams != null) {
             synchronized (subscribedStreams) {
                 for (String stream : subscribedStreams) {
-                    if (!isPrivateStream(stream)) {
-                        removeSessionFromStream(stream, sessionId);
-                    }
+                    removeSessionFromStream(stream, sessionId);
                 }
                 subscribedStreams.clear();
             }
@@ -93,10 +91,13 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
     }
 
     @Override
-    public boolean subscribe(String sessionId, List<String> streams) {
+    public SubscriptionResult subscribe(String sessionId, List<String> streams) {
         Set<String> currentSubscriptions = sessionToStreams.get(sessionId);
-        if (currentSubscriptions == null || streams == null || streams.isEmpty()) {
-            return false;
+        if (currentSubscriptions == null) {
+            return SubscriptionResult.SESSION_NOT_FOUND;
+        }
+        if (streams == null || streams.isEmpty()) {
+            return SubscriptionResult.INVALID_STREAM;
         }
 
         List<String> normalizedStreams = new ArrayList<>(streams.size());
@@ -106,14 +107,7 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
                         "Session {} attempted to subscribe to invalid stream '{}'",
                         sessionId,
                         stream);
-                return false;
-            }
-            if (isPrivateStream(stream) && !isSessionAuthenticated(sessionId)) {
-                log.warn(
-                        "Session {} attempted to subscribe to private stream '{}' without authentication",
-                        sessionId,
-                        stream);
-                return false;
+                return SubscriptionResult.INVALID_STREAM;
             }
             normalizedStreams.add(normalizeStream(stream));
         }
@@ -121,7 +115,17 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
         synchronized (currentSubscriptions) {
             if (!sessionSinks.containsKey(sessionId)) {
                 log.warn("Session {} is no longer registered; aborting subscribe", sessionId);
-                return false;
+                return SubscriptionResult.SESSION_NOT_FOUND;
+            }
+
+            for (String stream : normalizedStreams) {
+                if (isPrivateStream(stream) && !isSessionAuthenticated(sessionId)) {
+                    log.warn(
+                            "Session {} attempted to subscribe to private stream '{}' without authentication",
+                            sessionId,
+                            stream);
+                    return SubscriptionResult.UNAUTHORIZED;
+                }
             }
 
             long newStreamsCount =
@@ -135,7 +139,7 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
                         "Session {} exceeded max subscriptions limit ({})",
                         sessionId,
                         properties.maxSubscriptionsPerConnection());
-                return false;
+                return SubscriptionResult.LIMIT_EXCEEDED;
             }
 
             for (String stream : normalizedStreams) {
@@ -151,43 +155,61 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
         }
 
         log.debug("Session {} subscribed to {} stream(s)", sessionId, normalizedStreams.size());
-        return true;
+        return SubscriptionResult.SUCCESS;
     }
 
     @Override
-    public void unsubscribe(String sessionId, List<String> streams) {
+    public UnsubscribeResult unsubscribe(String sessionId, List<String> streams) {
+        if (sessionId == null) {
+            return UnsubscribeResult.SESSION_NOT_FOUND;
+        }
+        if (streams == null || streams.isEmpty()) {
+            return UnsubscribeResult.INVALID_STREAM;
+        }
+
+        for (String stream : streams) {
+            if (!isValidStream(stream)) {
+                log.warn(
+                        "Session {} attempted to unsubscribe from invalid stream '{}'",
+                        sessionId,
+                        stream);
+                return UnsubscribeResult.INVALID_STREAM;
+            }
+        }
+
         Set<String> currentSubscriptions = sessionToStreams.get(sessionId);
-        if (currentSubscriptions == null || streams == null) {
-            return;
+        if (currentSubscriptions == null || !sessionSinks.containsKey(sessionId)) {
+            log.warn("Session {} is not registered; cannot unsubscribe", sessionId);
+            return UnsubscribeResult.SESSION_NOT_FOUND;
         }
 
         synchronized (currentSubscriptions) {
             for (String stream : streams) {
-                if (stream != null) {
-                    String normalized = normalizeStream(stream);
-                    currentSubscriptions.remove(normalized);
-                    if (!isPrivateStream(normalized)) {
-                        removeSessionFromStream(normalized, sessionId);
-                    }
-                }
+                String normalized = normalizeStream(stream);
+                currentSubscriptions.remove(normalized);
+                removeSessionFromStream(normalized, sessionId);
             }
         }
         log.debug("Session {} unsubscribed from {} stream(s)", sessionId, streams.size());
+        return UnsubscribeResult.SUCCESS;
     }
 
     private void removeSessionFromStream(String stream, String sessionId) {
-        streamToSessions.computeIfPresent(
-                stream,
-                (key, sessions) -> {
-                    sessions.remove(sessionId);
-                    return sessions.isEmpty() ? null : sessions;
-                });
+        if (isPrivateStream(stream)) {
+            return;
+        }
+        removeSessionFromMap(streamToSessions, stream, sessionId);
     }
 
     private void removeSessionFromUser(String userId, String sessionId) {
-        userToSessions.computeIfPresent(
-                userId,
-                (key, sessions) -> {
+        removeSessionFromMap(userToSessions, userId, sessionId);
+    }
+
+    private static void removeSessionFromMap(
+            ConcurrentMap<String, Set<String>> map, String key, String sessionId) {
+        map.computeIfPresent(
+                key,
+                (k, sessions) -> {
                     sessions.remove(sessionId);
                     return sessions.isEmpty() ? null : sessions;
                 });
@@ -225,7 +247,7 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
         }
 
         for (String sessionId : sessionIds) {
-            sendPayloadToSession(sessionId, payload);
+            sendToSession(sessionId, payload);
         }
     }
 
@@ -245,7 +267,7 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
         for (String sessionId : sessions) {
             Set<String> subscriptions = sessionToStreams.get(sessionId);
             if (subscriptions != null && subscriptions.contains(normalizedStream)) {
-                sendPayloadToSession(sessionId, payload);
+                sendToSession(sessionId, payload);
             }
         }
     }
@@ -267,10 +289,11 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
         }
     }
 
-    private void sendPayloadToSession(String sessionId, String payload) {
+    @Override
+    public boolean sendToSession(String sessionId, String payload) {
         Sinks.Many<String> sink = sessionSinks.get(sessionId);
         if (sink == null) {
-            return;
+            return false;
         }
 
         synchronized (sink) {
@@ -279,9 +302,12 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
                 log.warn("Slow consumer detected on session {}. Buffer overflowed.", sessionId);
                 sink.tryEmitError(new IllegalStateException("Slow consumer buffer overflow"));
                 unregisterSession(sessionId);
+                return false;
             } else if (result.isFailure() && result != Sinks.EmitResult.FAIL_TERMINATED) {
                 log.warn("Failed to emit message to session {}: {}", sessionId, result);
+                return false;
             }
+            return result.isSuccess();
         }
     }
 
@@ -294,9 +320,29 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
         String previousUserId = sessionToUser.put(sessionId, userId);
         if (previousUserId != null && !previousUserId.equals(userId)) {
             removeSessionFromUser(previousUserId, sessionId);
+            purgePrivateStreams(sessionId);
         }
         userToSessions.computeIfAbsent(userId, k -> ConcurrentHashMap.newKeySet()).add(sessionId);
         log.debug("Authenticated session {} for user {}", sessionId, userId);
+    }
+
+    @Override
+    public void deauthenticateSession(String sessionId) {
+        String userId = sessionToUser.remove(sessionId);
+        if (userId != null) {
+            removeSessionFromUser(userId, sessionId);
+            purgePrivateStreams(sessionId);
+            log.debug("De-authenticated session {} and purged private streams", sessionId);
+        }
+    }
+
+    private void purgePrivateStreams(String sessionId) {
+        Set<String> streams = sessionToStreams.get(sessionId);
+        if (streams != null) {
+            synchronized (streams) {
+                streams.removeIf(DefaultWebSocketSubscriptionRegistry::isPrivateStream);
+            }
+        }
     }
 
     @Override

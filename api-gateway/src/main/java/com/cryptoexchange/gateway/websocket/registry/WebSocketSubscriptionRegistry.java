@@ -15,17 +15,21 @@ public interface WebSocketSubscriptionRegistry {
 
     void unregisterSession(String sessionId);
 
-    boolean subscribe(String sessionId, List<String> streams);
+    SubscriptionResult subscribe(String sessionId, List<String> streams);
 
-    void unsubscribe(String sessionId, List<String> streams);
+    UnsubscribeResult unsubscribe(String sessionId, List<String> streams);
 
     List<String> getSubscriptions(String sessionId);
+
+    boolean sendToSession(String sessionId, String message);
 
     <T> void broadcast(String stream, T data);
 
     <T> void broadcastUser(String userId, String stream, T data);
 
     void authenticateSession(String sessionId, String userId);
+
+    void deauthenticateSession(String sessionId);
 
     boolean isSessionAuthenticated(String sessionId);
 

@@ -28,11 +28,6 @@ public class GatewayRouteConfiguration {
                 routes, "wallet-service-route", "wallet", properties.walletServiceUrl());
         registerServiceRoute(
                 routes, "market-data-service-route", "market", properties.marketDataServiceUrl());
-
-        routes.route(
-                "market-data-ws-route",
-                r -> r.path("/ws", "/ws/**").uri(properties.marketDataWsUrl()));
-
         return routes.build();
     }
 
