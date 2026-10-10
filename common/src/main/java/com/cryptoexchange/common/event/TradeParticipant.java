@@ -10,6 +10,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
 import java.math.BigDecimal;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -42,6 +43,33 @@ public record TradeParticipant(
         @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal orderPrice,
         @PositiveOrZero @JsonFormat(shape = JsonFormat.Shape.STRING)
                 BigDecimal releasedQuoteAmount) {
+
+    /** Compact constructor enforcing non-null and arithmetic invariants. */
+    public TradeParticipant {
+        Objects.requireNonNull(orderId, "orderId must not be null");
+        Objects.requireNonNull(userId, "userId must not be null");
+        Objects.requireNonNull(side, "side must not be null");
+        Objects.requireNonNull(fee, "fee must not be null");
+        Objects.requireNonNull(feeAsset, "feeAsset must not be null");
+        Objects.requireNonNull(status, "status must not be null");
+        Objects.requireNonNull(
+                cumulativeFilledQuantity, "cumulativeFilledQuantity must not be null");
+
+        if (fee.signum() < 0) {
+            throw new IllegalArgumentException("fee must not be negative");
+        }
+        if (cumulativeFilledQuantity.signum() < 0) {
+            throw new IllegalArgumentException("cumulativeFilledQuantity must not be negative");
+        }
+        if (orderPrice != null && orderPrice.signum() <= 0) {
+            throw new IllegalArgumentException(
+                    "orderPrice must be strictly positive when specified");
+        }
+        if (releasedQuoteAmount != null && releasedQuoteAmount.signum() < 0) {
+            throw new IllegalArgumentException(
+                    "releasedQuoteAmount must not be negative when specified");
+        }
+    }
 
     /** Convenience constructor accepting feeAsset as String. */
     public TradeParticipant(

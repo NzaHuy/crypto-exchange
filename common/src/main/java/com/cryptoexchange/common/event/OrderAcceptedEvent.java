@@ -11,6 +11,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -47,6 +48,31 @@ public record OrderAcceptedEvent(
         @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal stopPrice,
         @NotNull OrderStatus status)
         implements DomainEvent, OrderSpecification {
+
+    /** Compact constructor enforcing event and order specification invariants. */
+    public OrderAcceptedEvent {
+        Objects.requireNonNull(eventId, "eventId must not be null");
+        Objects.requireNonNull(timestamp, "timestamp must not be null");
+        Objects.requireNonNull(orderId, "orderId must not be null");
+        Objects.requireNonNull(userId, "userId must not be null");
+        Objects.requireNonNull(symbol, "symbol must not be null");
+        Objects.requireNonNull(side, "side must not be null");
+        Objects.requireNonNull(type, "type must not be null");
+        Objects.requireNonNull(quantity, "quantity must not be null");
+        Objects.requireNonNull(timeInForce, "timeInForce must not be null");
+        Objects.requireNonNull(status, "status must not be null");
+
+        if (quantity.signum() <= 0) {
+            throw new IllegalArgumentException("quantity must be strictly positive");
+        }
+        if (price != null && price.signum() <= 0) {
+            throw new IllegalArgumentException("price must be strictly positive when specified");
+        }
+        if (stopPrice != null && stopPrice.signum() <= 0) {
+            throw new IllegalArgumentException(
+                    "stopPrice must be strictly positive when specified");
+        }
+    }
 
     /** Convenience constructor defaulting {@code status} to {@link OrderStatus#NEW}. */
     public OrderAcceptedEvent(

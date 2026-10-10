@@ -8,6 +8,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -41,6 +42,27 @@ public record OrderExpiredEvent(
                 BigDecimal remainingQuantity,
         @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal quoteAmount)
         implements DomainEvent, OrderTerminationEvent {
+
+    /** Compact constructor enforcing expiration invariants. */
+    public OrderExpiredEvent {
+        Objects.requireNonNull(eventId, "eventId must not be null");
+        Objects.requireNonNull(timestamp, "timestamp must not be null");
+        Objects.requireNonNull(orderId, "orderId must not be null");
+        Objects.requireNonNull(userId, "userId must not be null");
+        Objects.requireNonNull(symbol, "symbol must not be null");
+        Objects.requireNonNull(side, "side must not be null");
+        Objects.requireNonNull(remainingQuantity, "remainingQuantity must not be null");
+
+        if (remainingQuantity.signum() < 0) {
+            throw new IllegalArgumentException("remainingQuantity must not be negative");
+        }
+        if (price != null && price.signum() <= 0) {
+            throw new IllegalArgumentException("price must be strictly positive when specified");
+        }
+        if (quoteAmount != null && quoteAmount.signum() < 0) {
+            throw new IllegalArgumentException("quoteAmount must not be negative when specified");
+        }
+    }
 
     /** Convenience constructor accepting symbol as String. */
     public OrderExpiredEvent(

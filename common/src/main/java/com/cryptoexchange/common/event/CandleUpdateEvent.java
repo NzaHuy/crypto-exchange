@@ -9,6 +9,7 @@ import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -43,6 +44,31 @@ public record CandleUpdateEvent(
         @NotNull @PositiveOrZero @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal volume,
         boolean isClosed)
         implements DomainEvent {
+
+    /** Compact constructor enforcing candlestick invariants. */
+    public CandleUpdateEvent {
+        Objects.requireNonNull(eventId, "eventId must not be null");
+        Objects.requireNonNull(timestamp, "timestamp must not be null");
+        Objects.requireNonNull(symbol, "symbol must not be null");
+        Objects.requireNonNull(interval, "interval must not be null");
+        Objects.requireNonNull(openTime, "openTime must not be null");
+        Objects.requireNonNull(closeTime, "closeTime must not be null");
+        Objects.requireNonNull(open, "open must not be null");
+        Objects.requireNonNull(high, "high must not be null");
+        Objects.requireNonNull(low, "low must not be null");
+        Objects.requireNonNull(close, "close must not be null");
+        Objects.requireNonNull(volume, "volume must not be null");
+
+        if (open.signum() <= 0 || high.signum() <= 0 || low.signum() <= 0 || close.signum() <= 0) {
+            throw new IllegalArgumentException("Candlestick prices must be strictly positive");
+        }
+        if (volume.signum() < 0) {
+            throw new IllegalArgumentException("volume must not be negative");
+        }
+        if (!closeTime.isAfter(openTime)) {
+            throw new IllegalArgumentException("closeTime must be strictly after openTime");
+        }
+    }
 
     /** Convenience constructor accepting symbol as String. */
     public CandleUpdateEvent(
