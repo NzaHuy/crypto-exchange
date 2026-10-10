@@ -117,7 +117,11 @@ class RedisMarketDataCacheIT {
     @BeforeEach
     void cleanRedisKeys() {
         redisTemplate.delete(
-                List.of("ticker:BTC_USDT", "candle:BTC_USDT:1m:live", "depth:BTC_USDT"));
+                List.of(
+                        "ticker:BTC_USDT",
+                        "ticker:ETH_USDT",
+                        "candle:BTC_USDT:1m:live",
+                        "depth:BTC_USDT"));
     }
 
     @Test
@@ -339,5 +343,48 @@ class RedisMarketDataCacheIT {
         Optional<RedisTickerCacheDto> secondRead = cacheService.getTicker(btcUsdt);
         assertThat(secondRead).isPresent();
         assertThat(secondRead.get().lastPrice()).isEqualTo("28200.00");
+    }
+
+    @Test
+    @DisplayName("Simulate multiple WS ticker frames -> verify getTickers returns all via multiGet")
+    void shouldMultiGetTickersForMultipleSymbolsFromRedis() {
+        String btcFrame =
+                """
+                {
+                  "stream": "btcusdt@ticker",
+                  "data": {
+                    "e": "24hrTicker", "E": 1000, "s": "BTCUSDT",
+                    "p": "500.00", "P": "1.50", "h": "30000.00", "l": "28000.00",
+                    "c": "29500.00", "v": "1000.00", "q": "29500000.00",
+                    "b": "29499.00", "a": "29501.00"
+                  }
+                }
+                """;
+        String ethFrame =
+                """
+                {
+                  "stream": "ethusdt@ticker",
+                  "data": {
+                    "e": "24hrTicker", "E": 1000, "s": "ETHUSDT",
+                    "p": "50.00", "P": "2.50", "h": "2000.00", "l": "1900.00",
+                    "c": "1950.00", "v": "5000.00", "q": "9750000.00",
+                    "b": "1949.00", "a": "1951.00"
+                  }
+                }
+                """;
+
+        parser.parseAndDispatch(btcFrame, streamListener);
+        parser.parseAndDispatch(ethFrame, streamListener);
+
+        Symbol ethUsdt = Symbol.of("ETH_USDT");
+        Symbol solUsdt = Symbol.of("SOL_USDT");
+
+        List<RedisTickerCacheDto> results =
+                cacheService.getTickers(List.of(btcUsdt, ethUsdt, solUsdt));
+
+        assertThat(results).hasSize(2);
+        assertThat(results)
+                .extracting(RedisTickerCacheDto::symbol)
+                .containsExactlyInAnyOrder("BTC_USDT", "ETH_USDT");
     }
 }

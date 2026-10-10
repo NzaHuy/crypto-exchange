@@ -129,4 +129,99 @@ class TickerQueryServiceTest {
                 .isInstanceOf(RuntimeException.class)
                 .hasMessage("Redis connection error");
     }
+
+    @Test
+    @DisplayName("Should return all cached tickers when symbols are configured")
+    void getAllTickers_configuredSymbols_returnsAllCachedTickers() {
+        when(binanceProperties.getSymbols()).thenReturn(List.of("BTC_USDT", "ETH_USDT"));
+
+        RedisTickerCacheDto btcDto =
+                new RedisTickerCacheDto(
+                        "BTC_USDT",
+                        "65000.50",
+                        "1500.00",
+                        "2.36",
+                        "66000.00",
+                        "63200.00",
+                        "12345.67890000",
+                        "802469135.80",
+                        "65000.00",
+                        "65000.50",
+                        1789722243000L);
+        RedisTickerCacheDto ethDto =
+                new RedisTickerCacheDto(
+                        "ETH_USDT",
+                        "3500.00",
+                        "100.00",
+                        "2.94",
+                        "3600.00",
+                        "3400.00",
+                        "50000.00000000",
+                        "175000000.00",
+                        "3499.50",
+                        "3500.50",
+                        1789722243000L);
+
+        List<Symbol> expectedSymbols = List.of(Symbol.of("BTC_USDT"), Symbol.of("ETH_USDT"));
+        when(redisCacheService.getTickers(expectedSymbols)).thenReturn(List.of(btcDto, ethDto));
+
+        List<TickerResponse> responses = service.getAllTickers();
+
+        assertThat(responses).hasSize(2);
+        assertThat(responses.get(0).symbol()).isEqualTo("BTC_USDT");
+        assertThat(responses.get(0).lastPrice()).isEqualByComparingTo("65000.50");
+        assertThat(responses.get(1).symbol()).isEqualTo("ETH_USDT");
+        assertThat(responses.get(1).lastPrice()).isEqualByComparingTo("3500.00");
+    }
+
+    @Test
+    @DisplayName("Should return empty list when no symbols are configured")
+    void getAllTickers_emptyConfiguredSymbols_returnsEmptyList() {
+        when(binanceProperties.getSymbols()).thenReturn(List.of());
+
+        List<TickerResponse> responses = service.getAllTickers();
+
+        assertThat(responses).isEmpty();
+        verifyNoInteractions(redisCacheService);
+    }
+
+    @Test
+    @DisplayName("Should return only cached tickers when there is a partial cache hit")
+    void getAllTickers_partialCacheHit_returnsOnlyCachedTickers() {
+        when(binanceProperties.getSymbols()).thenReturn(List.of("BTC_USDT", "ETH_USDT"));
+
+        RedisTickerCacheDto btcDto =
+                new RedisTickerCacheDto(
+                        "BTC_USDT",
+                        "65000.50",
+                        "1500.00",
+                        "2.36",
+                        "66000.00",
+                        "63200.00",
+                        "12345.67890000",
+                        "802469135.80",
+                        "65000.00",
+                        "65000.50",
+                        1789722243000L);
+
+        List<Symbol> expectedSymbols = List.of(Symbol.of("BTC_USDT"), Symbol.of("ETH_USDT"));
+        when(redisCacheService.getTickers(expectedSymbols)).thenReturn(List.of(btcDto));
+
+        List<TickerResponse> responses = service.getAllTickers();
+
+        assertThat(responses).hasSize(1);
+        assertThat(responses.get(0).symbol()).isEqualTo("BTC_USDT");
+    }
+
+    @Test
+    @DisplayName("Should propagate exception when Redis multiGet fails during getAllTickers")
+    void getAllTickers_redisFailure_propagatesException() {
+        when(binanceProperties.getSymbols()).thenReturn(List.of("BTC_USDT"));
+        when(redisCacheService.getTickers(List.of(Symbol.of("BTC_USDT"))))
+                .thenThrow(new RuntimeException("Redis cluster unavailable"));
+
+        assertThatThrownBy(() -> service.getAllTickers())
+                .isInstanceOf(RuntimeException.class)
+                .hasMessage("Redis cluster unavailable");
+    }
 }

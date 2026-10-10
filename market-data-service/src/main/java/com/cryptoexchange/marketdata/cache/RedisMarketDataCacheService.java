@@ -14,6 +14,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
@@ -139,6 +140,47 @@ public class RedisMarketDataCacheService implements MarketDataStreamListener {
     /** Reads and deserializes the ticker snapshot for a symbol from Redis. */
     public Optional<RedisTickerCacheDto> getTicker(Symbol symbol) {
         return getRawTicker(symbol).flatMap(json -> deserialize(json, RedisTickerCacheDto.class));
+    }
+
+    /**
+     * Reads and deserializes ticker snapshots for multiple symbols in a single MGET network
+     * round-trip.
+     *
+     * <p>Filters out missing or uncached keys gracefully, returning only available snapshots.
+     *
+     * @param symbols list of canonical symbols to query
+     * @return list of present RedisTickerCacheDto snapshots
+     */
+    public List<RedisTickerCacheDto> getTickers(List<Symbol> symbols) {
+        if (symbols == null || symbols.isEmpty()) {
+            return List.of();
+        }
+        List<String> keys =
+                symbols.stream()
+                        .filter(Objects::nonNull)
+                        .map(RedisMarketDataCacheService::buildTickerKey)
+                        .toList();
+        if (keys.isEmpty()) {
+            return List.of();
+        }
+
+        List<String> rawJsons;
+        try {
+            rawJsons = redisTemplate.opsForValue().multiGet(keys);
+        } catch (RuntimeException e) {
+            handleError("getTickers", String.join(",", keys), e);
+            throw e;
+        }
+
+        if (rawJsons == null || rawJsons.isEmpty()) {
+            return List.of();
+        }
+
+        return rawJsons.stream()
+                .filter(Objects::nonNull)
+                .map(json -> deserialize(json, RedisTickerCacheDto.class))
+                .flatMap(Optional::stream)
+                .toList();
     }
 
     /** Reads the raw JSON snapshot for a live forming candle from Redis. */

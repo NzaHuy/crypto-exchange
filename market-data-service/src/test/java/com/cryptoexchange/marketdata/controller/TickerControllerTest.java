@@ -16,6 +16,7 @@ import com.cryptoexchange.marketdata.dto.response.TickerResponse;
 import com.cryptoexchange.marketdata.exception.MarketDataExceptionHandler;
 import com.cryptoexchange.marketdata.service.TickerQueryService;
 import java.math.BigDecimal;
+import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -148,6 +149,68 @@ class TickerControllerTest {
                                 .accept(MediaType.APPLICATION_JSON))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.traceId").value("trace-abc-12345"));
+    }
+
+    @Test
+    @DisplayName(
+            "GET /ticker returns 200 OK with list of all cached tickers in ApiResponse envelope")
+    void getAllTickers_cachedTickersPresent_returns200WithListInApiResponseEnvelope()
+            throws Exception {
+        TickerResponse btc = createSampleTickerResponse("BTC_USDT");
+        TickerResponse eth =
+                new TickerResponse(
+                        "ETH_USDT",
+                        new BigDecimal("3500.00"),
+                        new BigDecimal("100.00"),
+                        new BigDecimal("2.94"),
+                        new BigDecimal("3600.00"),
+                        new BigDecimal("3400.00"),
+                        new BigDecimal("50000.00000000"),
+                        new BigDecimal("175000000.00"),
+                        new BigDecimal("3499.50"),
+                        new BigDecimal("3500.50"),
+                        1789722243000L);
+        when(tickerQueryService.getAllTickers()).thenReturn(List.of(btc, eth));
+
+        mockMvc.perform(get("/ticker").accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").isArray())
+                .andExpect(jsonPath("$.data.length()").value(2))
+                .andExpect(jsonPath("$.data[0].symbol").value("BTC_USDT"))
+                .andExpect(jsonPath("$.data[0].lastPrice").value("65000.50"))
+                .andExpect(jsonPath("$.data[1].symbol").value("ETH_USDT"))
+                .andExpect(jsonPath("$.data[1].lastPrice").value("3500.00"));
+
+        verify(tickerQueryService).getAllTickers();
+    }
+
+    @Test
+    @DisplayName("GET /ticker returns 200 OK with empty array when no tickers are cached")
+    void getAllTickers_noTickersCached_returns200WithEmptyArrayInApiResponseEnvelope()
+            throws Exception {
+        when(tickerQueryService.getAllTickers()).thenReturn(List.of());
+
+        mockMvc.perform(get("/ticker").accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").isArray())
+                .andExpect(jsonPath("$.data").isEmpty());
+
+        verify(tickerQueryService).getAllTickers();
+    }
+
+    @Test
+    @DisplayName("GET /ticker returns 500 when unhandled exception occurs")
+    void getAllTickers_unhandledException_returns500InternalServerError() throws Exception {
+        when(tickerQueryService.getAllTickers())
+                .thenThrow(new RuntimeException("Simulated unexpected failure"));
+
+        mockMvc.perform(get("/ticker").accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.status").value(500))
+                .andExpect(jsonPath("$.code").value("INTERNAL_SERVER_ERROR"))
+                .andExpect(jsonPath("$.message").value("An internal server error occurred"))
+                .andExpect(jsonPath("$.path").value("/ticker"))
+                .andExpect(jsonPath("$.traceId").exists());
     }
 
     private static TickerResponse createSampleTickerResponse(String symbol) {

@@ -60,6 +60,34 @@ public class TickerQueryService {
                         });
     }
 
+    /**
+     * Retrieves 24h ticker statistics for all supported trading pairs from Redis cache.
+     *
+     * <p>Queries all configured symbols via multiGet and returns available snapshots.
+     *
+     * @return list of 24h rolling ticker statistics
+     */
+    public List<TickerResponse> getAllTickers() {
+        List<String> configured = binanceProperties.getSymbols();
+        if (configured == null || configured.isEmpty()) {
+            return List.of();
+        }
+
+        List<Symbol> symbols =
+                configured.stream()
+                        .filter(s -> s != null && !s.isBlank())
+                        .map(s -> Symbol.of(s.trim().toUpperCase().replace('-', '_')))
+                        .toList();
+
+        if (symbols.isEmpty()) {
+            return List.of();
+        }
+
+        return redisCacheService.getTickers(symbols).stream()
+                .map(TickerResponse::fromCache)
+                .toList();
+    }
+
     private boolean isSymbolSupported(Symbol symbol) {
         List<String> configured = binanceProperties.getSymbols();
         if (configured == null || configured.isEmpty()) {
