@@ -168,7 +168,7 @@ public class RedisMarketDataCacheService implements MarketDataStreamListener {
         try {
             rawJsons = redisTemplate.opsForValue().multiGet(keys);
         } catch (RuntimeException e) {
-            handleError("getTickers", String.join(",", keys), e);
+            handleError("getTickers", keys.size() + " keys", e);
             throw e;
         }
 

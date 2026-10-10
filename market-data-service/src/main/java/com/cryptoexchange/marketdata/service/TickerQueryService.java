@@ -8,6 +8,7 @@ import com.cryptoexchange.marketdata.client.binance.config.BinanceProperties;
 import com.cryptoexchange.marketdata.dto.response.TickerResponse;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -75,8 +76,9 @@ public class TickerQueryService {
 
         List<Symbol> symbols =
                 configured.stream()
-                        .filter(s -> s != null && !s.isBlank())
-                        .map(s -> Symbol.of(s.trim().toUpperCase().replace('-', '_')))
+                        .map(this::tryParseSymbol)
+                        .flatMap(Optional::stream)
+                        .distinct()
                         .toList();
 
         if (symbols.isEmpty()) {
@@ -93,11 +95,25 @@ public class TickerQueryService {
         if (configured == null || configured.isEmpty()) {
             return false;
         }
-        for (String s : configured) {
-            if (s != null && s.trim().equalsIgnoreCase(symbol.value())) {
+        for (String raw : configured) {
+            Optional<Symbol> parsed = tryParseSymbol(raw);
+            if (parsed.isPresent() && parsed.get().equals(symbol)) {
                 return true;
             }
         }
         return false;
+    }
+
+    private Optional<Symbol> tryParseSymbol(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return Optional.empty();
+        }
+        try {
+            String normalized = raw.trim().toUpperCase().replace('-', '_');
+            return Optional.of(Symbol.of(normalized));
+        } catch (IllegalArgumentException e) {
+            log.warn("Ignoring malformed configured symbol '{}': {}", raw, e.getMessage());
+            return Optional.empty();
+        }
     }
 }

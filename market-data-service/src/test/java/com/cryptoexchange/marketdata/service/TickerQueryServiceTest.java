@@ -224,4 +224,68 @@ class TickerQueryServiceTest {
                 .isInstanceOf(RuntimeException.class)
                 .hasMessage("Redis cluster unavailable");
     }
+
+    @Test
+    @DisplayName("Should deduplicate symbols and ignore malformed entries in getAllTickers")
+    void getAllTickers_duplicateAndMalformedSymbols_deduplicatesAndSkipsMalformed() {
+        when(binanceProperties.getSymbols())
+                .thenReturn(
+                        List.of(
+                                "BTC_USDT",
+                                "btc_usdt",
+                                "BTC-USDT",
+                                "INVALID_NO_UNDERSCORE",
+                                "   ",
+                                ""));
+
+        RedisTickerCacheDto btcDto =
+                new RedisTickerCacheDto(
+                        "BTC_USDT",
+                        "65000.50",
+                        "1500.00",
+                        "2.36",
+                        "66000.00",
+                        "63200.00",
+                        "12345.67890000",
+                        "802469135.80",
+                        "65000.00",
+                        "65000.50",
+                        1789722243000L);
+
+        List<Symbol> expectedSymbols = List.of(Symbol.of("BTC_USDT"));
+        when(redisCacheService.getTickers(expectedSymbols)).thenReturn(List.of(btcDto));
+
+        List<TickerResponse> responses = service.getAllTickers();
+
+        assertThat(responses).hasSize(1);
+        assertThat(responses.get(0).symbol()).isEqualTo("BTC_USDT");
+        verify(redisCacheService).getTickers(expectedSymbols);
+    }
+
+    @Test
+    @DisplayName("Should support symbol when configured with hyphen or lowercase")
+    void getTicker_hyphenOrLowercaseInConfig_recognizesAsSupported() {
+        Symbol symbol = Symbol.of("BTC_USDT");
+        when(binanceProperties.getSymbols()).thenReturn(List.of("btc-usdt"));
+
+        RedisTickerCacheDto btcDto =
+                new RedisTickerCacheDto(
+                        "BTC_USDT",
+                        "65000.50",
+                        "1500.00",
+                        "2.36",
+                        "66000.00",
+                        "63200.00",
+                        "12345.67890000",
+                        "802469135.80",
+                        "65000.00",
+                        "65000.50",
+                        1789722243000L);
+        when(redisCacheService.getTicker(symbol)).thenReturn(Optional.of(btcDto));
+
+        TickerResponse response = service.getTicker(symbol);
+
+        assertThat(response).isNotNull();
+        assertThat(response.symbol()).isEqualTo("BTC_USDT");
+    }
 }
