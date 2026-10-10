@@ -22,17 +22,29 @@ public class TickerQueryService {
     private static final Logger log = LoggerFactory.getLogger(TickerQueryService.class);
 
     private final RedisMarketDataCacheService redisCacheService;
-    private final BinanceProperties binanceProperties;
-    private volatile CachedSymbols cachedSymbols;
-
-    private record CachedSymbols(List<String> rawConfig, List<Symbol> list, Set<Symbol> set) {}
+    private final List<Symbol> supportedSymbols;
+    private final Set<Symbol> supportedSymbolsSet;
 
     public TickerQueryService(
             RedisMarketDataCacheService redisCacheService, BinanceProperties binanceProperties) {
         this.redisCacheService =
                 Objects.requireNonNull(redisCacheService, "redisCacheService must not be null");
-        this.binanceProperties =
-                Objects.requireNonNull(binanceProperties, "binanceProperties must not be null");
+        Objects.requireNonNull(binanceProperties, "binanceProperties must not be null");
+
+        List<String> raw = binanceProperties.getSymbols();
+        if (raw == null || raw.isEmpty()) {
+            this.supportedSymbols = List.of();
+            this.supportedSymbolsSet = Set.of();
+        } else {
+            List<Symbol> parsed =
+                    raw.stream()
+                            .map(TickerQueryService::tryParseSymbol)
+                            .flatMap(Optional::stream)
+                            .distinct()
+                            .toList();
+            this.supportedSymbols = parsed;
+            this.supportedSymbolsSet = Set.copyOf(parsed);
+        }
     }
 
     /**
@@ -87,51 +99,21 @@ public class TickerQueryService {
      * @return list of 24h rolling ticker statistics
      */
     public List<TickerResponse> getAllTickers() {
-        List<Symbol> symbols = resolveSymbols().list();
-        if (symbols.isEmpty()) {
+        if (supportedSymbols.isEmpty()) {
             return List.of();
         }
 
-        return redisCacheService.getTickers(symbols).stream()
+        return redisCacheService.getTickers(supportedSymbols).stream()
                 .map(this::tryMapToResponse)
                 .flatMap(Optional::stream)
                 .toList();
     }
 
     private boolean isSymbolSupported(Symbol symbol) {
-        return resolveSymbols().set().contains(symbol);
+        return supportedSymbolsSet.contains(symbol);
     }
 
-    private CachedSymbols resolveSymbols() {
-        List<String> currentRaw = binanceProperties.getSymbols();
-        CachedSymbols current = this.cachedSymbols;
-        if (current != null && Objects.equals(current.rawConfig(), currentRaw)) {
-            return current;
-        }
-
-        synchronized (this) {
-            current = this.cachedSymbols;
-            if (current != null && Objects.equals(current.rawConfig(), currentRaw)) {
-                return current;
-            }
-
-            if (currentRaw == null || currentRaw.isEmpty()) {
-                current = new CachedSymbols(currentRaw, List.of(), Set.of());
-            } else {
-                List<Symbol> parsed =
-                        currentRaw.stream()
-                                .map(this::tryParseSymbol)
-                                .flatMap(Optional::stream)
-                                .distinct()
-                                .toList();
-                current = new CachedSymbols(currentRaw, parsed, Set.copyOf(parsed));
-            }
-            this.cachedSymbols = current;
-            return current;
-        }
-    }
-
-    private Optional<Symbol> tryParseSymbol(String raw) {
+    private static Optional<Symbol> tryParseSymbol(String raw) {
         if (raw == null || raw.isBlank()) {
             return Optional.empty();
         }

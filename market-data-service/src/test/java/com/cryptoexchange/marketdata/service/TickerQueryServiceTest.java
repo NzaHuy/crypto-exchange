@@ -2,6 +2,7 @@ package com.cryptoexchange.marketdata.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -33,6 +34,7 @@ class TickerQueryServiceTest {
 
     @BeforeEach
     void setUp() {
+        lenient().when(binanceProperties.getSymbols()).thenReturn(List.of("BTC_USDT", "ETH_USDT"));
         service = new TickerQueryService(redisCacheService, binanceProperties);
     }
 
@@ -40,7 +42,6 @@ class TickerQueryServiceTest {
     @DisplayName("Should return TickerResponse when symbol is supported and cached")
     void getTicker_supportedSymbolWithCache_returnsTickerResponse() {
         Symbol symbol = Symbol.of("BTC_USDT");
-        when(binanceProperties.getSymbols()).thenReturn(List.of("BTC_USDT", "ETH_USDT"));
 
         RedisTickerCacheDto cachedDto =
                 new RedisTickerCacheDto(
@@ -74,7 +75,6 @@ class TickerQueryServiceTest {
             "Should throw ResourceNotFoundException with TRADING_PAIR_NOT_FOUND for unsupported symbol")
     void getTicker_unsupportedSymbol_throwsTradingPairNotFound() {
         Symbol symbol = Symbol.of("XYZ_USDT");
-        when(binanceProperties.getSymbols()).thenReturn(List.of("BTC_USDT", "ETH_USDT"));
 
         assertThatThrownBy(() -> service.getTicker(symbol))
                 .isInstanceOf(ResourceNotFoundException.class)
@@ -94,7 +94,6 @@ class TickerQueryServiceTest {
             "Should throw ResourceNotFoundException with RESOURCE_NOT_FOUND when ticker is not in cache")
     void getTicker_supportedSymbolCacheMiss_throwsResourceNotFound() {
         Symbol symbol = Symbol.of("BTC_USDT");
-        when(binanceProperties.getSymbols()).thenReturn(List.of("BTC_USDT", "ETH_USDT"));
         when(redisCacheService.getTicker(symbol)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.getTicker(symbol))
@@ -121,7 +120,6 @@ class TickerQueryServiceTest {
     @DisplayName("Should propagate exception when Redis cache service throws failure")
     void getTicker_redisFailure_propagatesException() {
         Symbol symbol = Symbol.of("BTC_USDT");
-        when(binanceProperties.getSymbols()).thenReturn(List.of("BTC_USDT", "ETH_USDT"));
         when(redisCacheService.getTicker(symbol))
                 .thenThrow(new RuntimeException("Redis connection error"));
 
@@ -133,7 +131,6 @@ class TickerQueryServiceTest {
     @Test
     @DisplayName("Should return all cached tickers when symbols are configured")
     void getAllTickers_configuredSymbols_returnsAllCachedTickers() {
-        when(binanceProperties.getSymbols()).thenReturn(List.of("BTC_USDT", "ETH_USDT"));
 
         RedisTickerCacheDto btcDto =
                 new RedisTickerCacheDto(
@@ -178,6 +175,7 @@ class TickerQueryServiceTest {
     @DisplayName("Should return empty list when no symbols are configured")
     void getAllTickers_emptyConfiguredSymbols_returnsEmptyList() {
         when(binanceProperties.getSymbols()).thenReturn(List.of());
+        service = new TickerQueryService(redisCacheService, binanceProperties);
 
         List<TickerResponse> responses = service.getAllTickers();
 
@@ -188,8 +186,6 @@ class TickerQueryServiceTest {
     @Test
     @DisplayName("Should return only cached tickers when there is a partial cache hit")
     void getAllTickers_partialCacheHit_returnsOnlyCachedTickers() {
-        when(binanceProperties.getSymbols()).thenReturn(List.of("BTC_USDT", "ETH_USDT"));
-
         RedisTickerCacheDto btcDto =
                 new RedisTickerCacheDto(
                         "BTC_USDT",
@@ -217,6 +213,7 @@ class TickerQueryServiceTest {
     @DisplayName("Should propagate exception when Redis multiGet fails during getAllTickers")
     void getAllTickers_redisFailure_propagatesException() {
         when(binanceProperties.getSymbols()).thenReturn(List.of("BTC_USDT"));
+        service = new TickerQueryService(redisCacheService, binanceProperties);
         when(redisCacheService.getTickers(List.of(Symbol.of("BTC_USDT"))))
                 .thenThrow(new RuntimeException("Redis cluster unavailable"));
 
@@ -237,6 +234,7 @@ class TickerQueryServiceTest {
                                 "INVALID_NO_UNDERSCORE",
                                 "   ",
                                 ""));
+        service = new TickerQueryService(redisCacheService, binanceProperties);
 
         RedisTickerCacheDto btcDto =
                 new RedisTickerCacheDto(
@@ -267,6 +265,7 @@ class TickerQueryServiceTest {
     void getTicker_hyphenOrLowercaseInConfig_recognizesAsSupported() {
         Symbol symbol = Symbol.of("BTC_USDT");
         when(binanceProperties.getSymbols()).thenReturn(List.of("btc-usdt"));
+        service = new TickerQueryService(redisCacheService, binanceProperties);
 
         RedisTickerCacheDto btcDto =
                 new RedisTickerCacheDto(
@@ -293,8 +292,6 @@ class TickerQueryServiceTest {
     @DisplayName(
             "Should gracefully drop corrupted ticker snapshot and return healthy tickers in getAllTickers")
     void getAllTickers_corruptedSnapshot_dropsCorruptedAndReturnsHealthy() {
-        when(binanceProperties.getSymbols()).thenReturn(List.of("BTC_USDT", "ETH_USDT"));
-
         RedisTickerCacheDto btcDto =
                 new RedisTickerCacheDto(
                         "BTC_USDT",
@@ -338,7 +335,6 @@ class TickerQueryServiceTest {
             "Should throw ResourceNotFoundException when cached ticker payload is corrupted in getTicker")
     void getTicker_corruptedSnapshot_throwsResourceNotFoundException() {
         Symbol symbol = Symbol.of("BTC_USDT");
-        when(binanceProperties.getSymbols()).thenReturn(List.of("BTC_USDT"));
 
         RedisTickerCacheDto corruptedDto =
                 new RedisTickerCacheDto(
