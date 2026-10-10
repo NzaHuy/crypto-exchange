@@ -48,15 +48,15 @@ class RedisMarketDataCacheIT {
             registry.add("spring.datasource.username", () -> "crypto_admin");
             registry.add("spring.datasource.password", () -> "crypto_secret");
         } else {
-            postgresContainer =
-                    new PostgreSQLContainer<>(TIMESCALE_IMAGE)
-                            .withDatabaseName("marketdata_db")
-                            .withUsername("crypto_admin")
-                            .withPassword("crypto_secret");
-            postgresContainer.start();
-            registry.add("spring.datasource.url", postgresContainer::getJdbcUrl);
-            registry.add("spring.datasource.username", postgresContainer::getUsername);
-            registry.add("spring.datasource.password", postgresContainer::getPassword);
+            PostgreSQLContainer<?> pg = new PostgreSQLContainer<>(TIMESCALE_IMAGE);
+            pg.withDatabaseName("marketdata_db");
+            pg.withUsername("crypto_admin");
+            pg.withPassword("crypto_secret");
+            pg.start();
+            postgresContainer = pg;
+            registry.add("spring.datasource.url", pg::getJdbcUrl);
+            registry.add("spring.datasource.username", pg::getUsername);
+            registry.add("spring.datasource.password", pg::getPassword);
         }
 
         // Redis
@@ -66,12 +66,13 @@ class RedisMarketDataCacheIT {
             registry.add("spring.data.redis.port", () -> localRedisPort);
             registry.add("spring.data.redis.timeout", () -> "2000ms");
         } else {
-            redisContainer =
-                    new GenericContainer<>(DockerImageName.parse("redis:7.2-alpine"))
-                            .withExposedPorts(6379);
-            redisContainer.start();
-            registry.add("spring.data.redis.host", redisContainer::getHost);
-            registry.add("spring.data.redis.port", redisContainer::getFirstMappedPort);
+            GenericContainer<?> redis =
+                    new GenericContainer<>(DockerImageName.parse("redis:7.2-alpine"));
+            redis.withExposedPorts(6379);
+            redis.start();
+            redisContainer = redis;
+            registry.add("spring.data.redis.host", redis::getHost);
+            registry.add("spring.data.redis.port", redis::getFirstMappedPort);
             registry.add("spring.data.redis.timeout", () -> "2000ms");
         }
     }
