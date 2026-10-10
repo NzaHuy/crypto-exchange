@@ -33,6 +33,31 @@ class SymbolTest {
     }
 
     @Test
+    @DisplayName("Symbol.parse and tryParse normalize whitespace, casing, and hyphens")
+    void shouldParseAndNormalizeTradingPairSymbols() {
+        Symbol parsedLowerHyphen = Symbol.parse("btc-usdt");
+        assertThat(parsedLowerHyphen.value()).isEqualTo("BTC_USDT");
+
+        Symbol parsedWhitespace = Symbol.parse("  ETH_USDT  ");
+        assertThat(parsedWhitespace.value()).isEqualTo("ETH_USDT");
+
+        assertThat(Symbol.tryParse("btc-usdt")).contains(Symbol.of("BTC_USDT"));
+        assertThat(Symbol.tryParse("invalid-no-delimiter")).isEmpty();
+        assertThat(Symbol.tryParse("BTC_BTC")).isEmpty();
+        assertThat(Symbol.tryParse("")).isEmpty();
+        assertThat(Symbol.tryParse(null)).isEmpty();
+        assertThat(Symbol.tryParse("   ")).isEmpty();
+
+        assertThatThrownBy(() -> Symbol.parse(null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Trading pair symbol must not be blank");
+
+        assertThatThrownBy(() -> Symbol.parse("   "))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Trading pair symbol must not be blank");
+    }
+
+    @Test
     @DisplayName("Symbol rejects invalid formats or identical base and quote")
     void shouldRejectInvalidTradingPairSymbols() {
         assertThatThrownBy(() -> new Symbol(null))

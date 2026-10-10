@@ -38,11 +38,7 @@ public class TickerController {
     @GetMapping("/ticker/{symbol}")
     public ResponseEntity<ApiResponse<TickerResponse>> getTickerBySymbol(
             @PathVariable("symbol") String rawSymbol) {
-        if (rawSymbol == null || rawSymbol.isBlank()) {
-            throw new IllegalArgumentException("Trading pair symbol must not be blank");
-        }
-        String normalized = rawSymbol.trim().toUpperCase().replace('-', '_');
-        Symbol symbol = Symbol.of(normalized);
+        Symbol symbol = Symbol.parse(rawSymbol);
         TickerResponse response = tickerQueryService.getTicker(symbol);
         return ResponseEntity.ok(ApiResponse.ok(response));
     }

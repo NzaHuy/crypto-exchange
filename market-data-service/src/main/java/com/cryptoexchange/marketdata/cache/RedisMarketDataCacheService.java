@@ -14,6 +14,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
+import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -168,7 +169,7 @@ public class RedisMarketDataCacheService implements MarketDataStreamListener {
         try {
             rawJsons = redisTemplate.opsForValue().multiGet(keys);
         } catch (RuntimeException e) {
-            handleError("getTickers", keys.size() + " keys", e);
+            handleError("getTickers", keys, e);
             throw e;
         }
 
@@ -245,6 +246,18 @@ public class RedisMarketDataCacheService implements MarketDataStreamListener {
                 "Redis market data cache failure during {} for key '{}': {}",
                 operation,
                 key,
+                e.getMessage());
+        if (redisErrorCounter != null) {
+            redisErrorCounter.increment();
+        }
+    }
+
+    private void handleError(String operation, Collection<String> keys, Exception e) {
+        log.warn(
+                "Redis market data cache failure during {} for {} keys {}: {}",
+                operation,
+                keys.size(),
+                keys,
                 e.getMessage());
         if (redisErrorCounter != null) {
             redisErrorCounter.increment();

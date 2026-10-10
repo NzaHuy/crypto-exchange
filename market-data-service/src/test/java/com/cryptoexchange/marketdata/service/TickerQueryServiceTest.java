@@ -288,4 +288,75 @@ class TickerQueryServiceTest {
         assertThat(response).isNotNull();
         assertThat(response.symbol()).isEqualTo("BTC_USDT");
     }
+
+    @Test
+    @DisplayName(
+            "Should gracefully drop corrupted ticker snapshot and return healthy tickers in getAllTickers")
+    void getAllTickers_corruptedSnapshot_dropsCorruptedAndReturnsHealthy() {
+        when(binanceProperties.getSymbols()).thenReturn(List.of("BTC_USDT", "ETH_USDT"));
+
+        RedisTickerCacheDto btcDto =
+                new RedisTickerCacheDto(
+                        "BTC_USDT",
+                        "65000.50",
+                        "1500.00",
+                        "2.36",
+                        "66000.00",
+                        "63200.00",
+                        "12345.67890000",
+                        "802469135.80",
+                        "65000.00",
+                        "65000.50",
+                        1789722243000L);
+        RedisTickerCacheDto corruptedEthDto =
+                new RedisTickerCacheDto(
+                        "ETH_USDT",
+                        "invalid_numeric_price",
+                        "100.00",
+                        "2.94",
+                        "3600.00",
+                        "3400.00",
+                        "50000.00000000",
+                        "175000000.00",
+                        "3499.50",
+                        "3500.50",
+                        1789722243000L);
+
+        List<Symbol> expectedSymbols = List.of(Symbol.of("BTC_USDT"), Symbol.of("ETH_USDT"));
+        when(redisCacheService.getTickers(expectedSymbols))
+                .thenReturn(List.of(btcDto, corruptedEthDto));
+
+        List<TickerResponse> responses = service.getAllTickers();
+
+        assertThat(responses).hasSize(1);
+        assertThat(responses.get(0).symbol()).isEqualTo("BTC_USDT");
+        assertThat(responses.get(0).lastPrice()).isEqualByComparingTo("65000.50");
+    }
+
+    @Test
+    @DisplayName(
+            "Should throw ResourceNotFoundException when cached ticker payload is corrupted in getTicker")
+    void getTicker_corruptedSnapshot_throwsResourceNotFoundException() {
+        Symbol symbol = Symbol.of("BTC_USDT");
+        when(binanceProperties.getSymbols()).thenReturn(List.of("BTC_USDT"));
+
+        RedisTickerCacheDto corruptedDto =
+                new RedisTickerCacheDto(
+                        "BTC_USDT",
+                        "corrupted_number",
+                        "1500.00",
+                        "2.36",
+                        "66000.00",
+                        "63200.00",
+                        "12345.67890000",
+                        "802469135.80",
+                        "65000.00",
+                        "65000.50",
+                        1789722243000L);
+        when(redisCacheService.getTicker(symbol)).thenReturn(Optional.of(corruptedDto));
+
+        assertThatThrownBy(() -> service.getTicker(symbol))
+                .isInstanceOf(ResourceNotFoundException.class)
+                .hasMessageContaining("Market data ticker data corrupted for symbol 'BTC_USDT'");
+    }
 }
