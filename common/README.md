@@ -175,7 +175,7 @@ All standard API endpoints wrap payloads in `ApiResponse<T>`:
 {
   "data": { ... },
   "pagination": {
-    "nextCursor": "ZXBvY2g6MTcyODU1NDQwMDAwMA==",
+    "nextCursor": "MTcyODU1NDQwMDAwMA",
     "hasMore": true
   }
 }

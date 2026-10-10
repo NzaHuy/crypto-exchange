@@ -90,4 +90,70 @@ class BalanceReservationDtoTest {
                 objectMapper.readValue(respJson, ReleaseBalanceResponse.class);
         assertThat(deserializedResp).isEqualTo(response);
     }
+
+    @Test
+    @DisplayName("ReserveBalanceRequest deserialization rejects malformed JSON strings")
+    void shouldRejectMalformedJson() {
+        String malformedJson = "{ \"amount\": ";
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> objectMapper.readValue(malformedJson, ReserveBalanceRequest.class))
+                .isInstanceOf(com.fasterxml.jackson.core.JsonParseException.class);
+
+        String invalidUuidJson =
+                "{ \"userId\": \"not-a-uuid\", \"orderId\": \""
+                        + UUID.randomUUID()
+                        + "\", \"asset\": \"USDT\", \"amount\": \"100\" }";
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> objectMapper.readValue(invalidUuidJson, ReserveBalanceRequest.class))
+                .isInstanceOf(com.fasterxml.jackson.databind.exc.InvalidFormatException.class);
+    }
+
+    @Test
+    @DisplayName("DTOs reject null fields and invalid amounts in compact constructors")
+    void shouldEnforceDtoConstructorInvariants() {
+        UUID userId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+
+        // ReserveBalanceRequest
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> new ReserveBalanceRequest(null, orderId, "USDT", BigDecimal.ONE))
+                .isInstanceOf(NullPointerException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () ->
+                                new ReserveBalanceRequest(
+                                        userId, orderId, "USDT", new BigDecimal("-1.0")))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        // ReleaseBalanceRequest
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> new ReleaseBalanceRequest(null, orderId, "USDT", BigDecimal.ONE))
+                .isInstanceOf(NullPointerException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () ->
+                                new ReleaseBalanceRequest(
+                                        userId, orderId, "USDT", new BigDecimal("-1.0")))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        // ReserveBalanceResponse
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () ->
+                                new ReserveBalanceResponse(
+                                        userId,
+                                        orderId,
+                                        "USDT",
+                                        new BigDecimal("-1.0"),
+                                        BigDecimal.ONE))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        // ReleaseBalanceResponse
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () ->
+                                new ReleaseBalanceResponse(
+                                        userId,
+                                        orderId,
+                                        "USDT",
+                                        BigDecimal.ONE,
+                                        new BigDecimal("-1.0")))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
 }

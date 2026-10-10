@@ -2,20 +2,26 @@ package com.cryptoexchange.common;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 class CommonModuleTest {
 
     @Test
-    @DisplayName("ObjectMapper registers JavaTimeModule successfully in common module")
-    void shouldRegisterJavaTimeModuleOnObjectMapper() {
-        ObjectMapper mapper = new ObjectMapper();
-        mapper.registerModule(new JavaTimeModule());
-
-        assertThat(mapper.getRegisteredModuleIds()).contains("jackson-datatype-jsr310");
+    @DisplayName("KafkaTopicConstants defines canonical topics and resolves DLT topic names")
+    void shouldResolveKafkaTopicConstantsAndDlt() {
+        assertThat(com.cryptoexchange.common.constant.KafkaTopicConstants.ORDER_COMMANDS)
+                .isEqualTo("trading.order-commands");
+        assertThat(com.cryptoexchange.common.constant.KafkaTopicConstants.ORDER_EVENTS)
+                .isEqualTo("trading.order-events");
+        assertThat(com.cryptoexchange.common.constant.KafkaTopicConstants.TRADES)
+                .isEqualTo("trading.trades");
+        assertThat(com.cryptoexchange.common.constant.KafkaTopicConstants.MARKET_DATA_TICKS)
+                .isEqualTo("marketdata.ticks");
+        assertThat(
+                        com.cryptoexchange.common.constant.KafkaTopicConstants.dltTopic(
+                                "trading.order-commands"))
+                .isEqualTo("trading.order-commands.DLT");
     }
 
     @Test

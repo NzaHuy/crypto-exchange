@@ -7,6 +7,7 @@ import com.fasterxml.jackson.annotation.JsonFormat;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.PositiveOrZero;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Objects;
@@ -40,9 +41,9 @@ public record OrderRejectedEvent(
         @NotNull @Valid Symbol symbol,
         @NotNull OrderSide side,
         @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal price,
-        @NotNull @Positive @JsonFormat(shape = JsonFormat.Shape.STRING)
+        @NotNull @PositiveOrZero @JsonFormat(shape = JsonFormat.Shape.STRING)
                 BigDecimal remainingQuantity,
-        @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal quoteAmount,
+        @PositiveOrZero @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal quoteAmount,
         @NotNull ErrorCode reasonCode,
         String reasonMessage)
         implements DomainEvent, OrderTerminationEvent {
