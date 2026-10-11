@@ -147,11 +147,22 @@ public class OrderBook {
      * @return the unlinked Order with status CANCELLED, or null if not found
      */
     public Order cancelOrder(long orderId) {
-        Order order = ordersById.remove(orderId);
+        Order order = ordersById.get(orderId);
         if (order == null) {
             return null;
         }
 
+        long currentSideVolume =
+                (order.getSide() == OrderSide.BUY) ? this.totalBidVolume : this.totalAskVolume;
+        long newTotalSideVolume =
+                Math.subtractExact(currentSideVolume, order.getRemainingQuantity());
+        if (newTotalSideVolume < 0) {
+            throw new IllegalStateException(
+                    (order.getSide() == OrderSide.BUY ? "totalBidVolume" : "totalAskVolume")
+                            + " cannot become negative");
+        }
+
+        ordersById.remove(orderId);
         PriceBucket bucket = order.parentBucket;
         if (bucket != null) {
             bucket.remove(order);
@@ -161,17 +172,9 @@ public class OrderBook {
         }
 
         if (order.getSide() == OrderSide.BUY) {
-            long newTotal = Math.subtractExact(this.totalBidVolume, order.getRemainingQuantity());
-            if (newTotal < 0) {
-                throw new IllegalStateException("totalBidVolume cannot become negative");
-            }
-            this.totalBidVolume = newTotal;
+            this.totalBidVolume = newTotalSideVolume;
         } else {
-            long newTotal = Math.subtractExact(this.totalAskVolume, order.getRemainingQuantity());
-            if (newTotal < 0) {
-                throw new IllegalStateException("totalAskVolume cannot become negative");
-            }
-            this.totalAskVolume = newTotal;
+            this.totalAskVolume = newTotalSideVolume;
         }
 
         order.setStatus(OrderStatus.CANCELLED);

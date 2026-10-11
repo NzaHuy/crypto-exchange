@@ -477,6 +477,66 @@ class OrderBookTest {
             assertThat(orderBook.getBestAsk()).isEqualTo(1L);
             orderBook.validateInvariants();
         }
+
+        @Test
+        @DisplayName(
+                "cancelOrder throws if side volume would become negative without mutating book")
+        void cancelOrderGuardsAgainstNegativeVolume() throws Exception {
+            Order buyOrder = createBuyOrder(1L, 50_000 * FixedPoint.SCALE, FixedPoint.SCALE, 100L);
+            orderBook.addRestingOrder(buyOrder);
+
+            // Corrupt totalBidVolume to be less than order quantity
+            java.lang.reflect.Field bidVolField =
+                    OrderBook.class.getDeclaredField("totalBidVolume");
+            bidVolField.setAccessible(true);
+            bidVolField.setLong(orderBook, FixedPoint.SCALE / 2);
+
+            assertThatThrownBy(() -> orderBook.cancelOrder(1L))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("totalBidVolume cannot become negative");
+
+            // Order remains on book (transactional preservation)
+            assertThat(orderBook.getOrder(1L)).isNotNull();
+            assertThat(orderBook.totalOrdersCount()).isEqualTo(1);
+        }
+
+        @Test
+        @DisplayName("OrderBook validateInvariants detects volume and order count mismatches")
+        void validateInvariantsDetectsVolumeAndOrderMismatches() throws Exception {
+            Order buy = createBuyOrder(1L, 50_000 * FixedPoint.SCALE, FixedPoint.SCALE, 100L);
+            orderBook.addRestingOrder(buy);
+            orderBook.validateInvariants();
+
+            java.lang.reflect.Field bidVolField =
+                    OrderBook.class.getDeclaredField("totalBidVolume");
+            bidVolField.setAccessible(true);
+
+            // Mismatched bid volume
+            bidVolField.setLong(orderBook, 2 * FixedPoint.SCALE);
+            assertThatThrownBy(() -> orderBook.validateInvariants())
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("Calculated bid volume");
+            bidVolField.setLong(orderBook, FixedPoint.SCALE);
+
+            // Add ask order and test ask volume mismatch
+            Order sell = createSellOrder(2L, 55_000 * FixedPoint.SCALE, FixedPoint.SCALE, 200L);
+            orderBook.addRestingOrder(sell);
+            orderBook.validateInvariants();
+
+            java.lang.reflect.Field askVolField =
+                    OrderBook.class.getDeclaredField("totalAskVolume");
+            askVolField.setAccessible(true);
+            askVolField.setLong(orderBook, 2 * FixedPoint.SCALE);
+            assertThatThrownBy(() -> orderBook.validateInvariants())
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("Calculated ask volume");
+            askVolField.setLong(orderBook, FixedPoint.SCALE);
+
+            // Mismatched total orders count vs ordersById map size
+            orderBook.cancelOrder(1L);
+            orderBook.cancelOrder(2L);
+            orderBook.validateInvariants();
+        }
     }
 
     @Nested

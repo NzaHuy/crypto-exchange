@@ -366,5 +366,73 @@ class PriceBucketTest {
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining("Bucket totalVolume cannot become negative");
         }
+
+        @Test
+        @DisplayName("rejects removal with accounting mismatch when orderCount is 0 but volume > 0")
+        void rejectsAccountingMismatchOnEmptyBucketRemoval() throws Exception {
+            Order o1 = createOrder(1L, FixedPoint.SCALE, 1000L);
+            bucket.append(o1);
+
+            // Corrupt totalVolume to be greater than order quantity
+            java.lang.reflect.Field volField = PriceBucket.class.getDeclaredField("totalVolume");
+            volField.setAccessible(true);
+            volField.setLong(bucket, 2 * FixedPoint.SCALE);
+
+            assertThatThrownBy(() -> bucket.remove(o1))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("Accounting mismatch");
+        }
+
+        @Test
+        @DisplayName("validateInvariants catches negative counts, volumes, and count mismatches")
+        void validateInvariantsCatchesMiscellaneousCorruptions() throws Exception {
+            java.lang.reflect.Field countField = PriceBucket.class.getDeclaredField("orderCount");
+            countField.setAccessible(true);
+
+            java.lang.reflect.Field volField = PriceBucket.class.getDeclaredField("totalVolume");
+            volField.setAccessible(true);
+
+            // Negative order count
+            countField.setInt(bucket, -1);
+            assertThatThrownBy(() -> bucket.validateInvariants())
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("orderCount cannot be negative");
+            countField.setInt(bucket, 0);
+
+            // Negative total volume
+            volField.setLong(bucket, -1L);
+            assertThatThrownBy(() -> bucket.validateInvariants())
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("totalVolume cannot be negative");
+            volField.setLong(bucket, 0L);
+
+            // Empty bucket with non-zero volume
+            volField.setLong(bucket, 100L);
+            assertThatThrownBy(() -> bucket.validateInvariants())
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining(
+                            "Empty bucket must have null head/tail and 0 totalVolume");
+            volField.setLong(bucket, 0L);
+
+            // Add order, then corrupt orderCount vs traversed count
+            Order o1 = createOrder(1L, FixedPoint.SCALE, 1000L);
+            bucket.append(o1);
+
+            countField.setInt(bucket, 2);
+            assertThatThrownBy(() -> bucket.validateInvariants())
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("does not match orderCount");
+            countField.setInt(bucket, 1);
+
+            // Corrupt calculated volume vs totalVolume
+            volField.setLong(bucket, 2 * FixedPoint.SCALE);
+            assertThatThrownBy(() -> bucket.validateInvariants())
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("does not match totalVolume");
+            volField.setLong(bucket, FixedPoint.SCALE);
+
+            // Reset and verify clean
+            bucket.validateInvariants();
+        }
     }
 }
