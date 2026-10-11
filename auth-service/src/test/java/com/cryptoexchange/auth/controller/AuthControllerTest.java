@@ -231,4 +231,36 @@ class AuthControllerTest {
                 .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
                 .andExpect(jsonPath("$.errors[0].field").value("email"));
     }
+
+    @Test
+    @DisplayName("POST /register with malformed unreadable body returns 400 Bad Request")
+    void register_withMalformedJson_returns400() throws Exception {
+        mockMvc.perform(
+                        post("/register")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{malformed-json-payload"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+                .andExpect(jsonPath("$.message").value("Malformed or unreadable request body"));
+    }
+
+    @Test
+    @DisplayName("Unhandled runtime exception returns 500 Internal Server Error")
+    void register_withUnhandledException_returns500() throws Exception {
+        RegisterRequest request =
+                new RegisterRequest("alice@crypto.local", "alice_01", "SecurePass123");
+
+        when(authService.register(any(RegisterRequest.class)))
+                .thenThrow(new RuntimeException("Unexpected database failure"));
+
+        mockMvc.perform(
+                        post("/register")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.status").value(500))
+                .andExpect(jsonPath("$.code").value("INTERNAL_SERVER_ERROR"))
+                .andExpect(jsonPath("$.message").value("An internal server error occurred"));
+    }
 }

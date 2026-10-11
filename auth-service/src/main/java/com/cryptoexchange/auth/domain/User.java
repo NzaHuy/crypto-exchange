@@ -21,6 +21,9 @@ import org.springframework.data.jpa.domain.support.AuditingEntityListener;
 @EntityListeners(AuditingEntityListener.class)
 public class User {
 
+    private static final int MAX_IP_LENGTH = 45;
+    private static final int MAX_NICKNAME_LENGTH = 100;
+
     @Id
     @Column(name = "id", nullable = false, updatable = false)
     private UUID id;
@@ -128,6 +131,55 @@ public class User {
         }
     }
 
+    // --- Rich Domain Methods ---
+
+    /**
+     * Updates authentication audit metadata upon successful authentication.
+     *
+     * @param clientIp client IP address resolved from ingress
+     */
+    public void recordLogin(String clientIp) {
+        this.lastLoginAt = Instant.now();
+        this.lastLoginIp = sanitizeString(clientIp, MAX_IP_LENGTH);
+    }
+
+    /** Deactivates the user account, preventing subsequent logins. */
+    public void deactivate() {
+        this.enabled = false;
+    }
+
+    /** Activates the user account. */
+    public void enable() {
+        this.enabled = true;
+    }
+
+    /** Soft-deletes the user account, recording termination timestamp and disabling access. */
+    public void softDelete() {
+        this.deletedAt = Instant.now();
+        this.enabled = false;
+    }
+
+    /** Marks the user's registered email address as verified. */
+    public void verifyEmail() {
+        this.emailVerified = true;
+    }
+
+    /**
+     * Updates the user's mutable nickname, trimming whitespace and enforcing max length.
+     *
+     * @param nickname desired display handle, or null to clear
+     */
+    public void updateNickname(String nickname) {
+        this.nickname = sanitizeString(nickname, MAX_NICKNAME_LENGTH);
+    }
+
+    /** Checks whether the account is active, enabled, and not soft-deleted. */
+    public boolean isActive() {
+        return this.enabled && this.deletedAt == null;
+    }
+
+    // --- Getters ---
+
     public UUID getId() {
         return id;
     }
@@ -136,95 +188,40 @@ public class User {
         return email;
     }
 
-    public void setEmail(String email) {
-        this.email = email;
-    }
-
     public String getUsername() {
         return username;
-    }
-
-    public void setUsername(String username) {
-        this.username = username;
     }
 
     public String getPasswordHash() {
         return passwordHash;
     }
 
-    public void setPasswordHash(String passwordHash) {
-        this.passwordHash = passwordHash;
-    }
-
     public UserRole getRole() {
         return role;
-    }
-
-    public void setRole(UserRole role) {
-        this.role = role;
     }
 
     public String getNickname() {
         return nickname;
     }
 
-    public void setNickname(String nickname) {
-        this.nickname = nickname;
-    }
-
     public boolean isEmailVerified() {
         return emailVerified;
-    }
-
-    public void setEmailVerified(boolean emailVerified) {
-        this.emailVerified = emailVerified;
     }
 
     public boolean isEnabled() {
         return enabled;
     }
 
-    public void setEnabled(boolean enabled) {
-        this.enabled = enabled;
-    }
-
     public Instant getLastLoginAt() {
         return lastLoginAt;
-    }
-
-    public void setLastLoginAt(Instant lastLoginAt) {
-        this.lastLoginAt = lastLoginAt;
     }
 
     public String getLastLoginIp() {
         return lastLoginIp;
     }
 
-    public void setLastLoginIp(String lastLoginIp) {
-        this.lastLoginIp = lastLoginIp;
-    }
-
-    /**
-     * Updates authentication audit metadata, sanitizing and truncating IP address to VARCHAR(45).
-     *
-     * @param clientIp client IP address resolved from ingress
-     */
-    public void recordLogin(String clientIp) {
-        this.lastLoginAt = Instant.now();
-        if (clientIp != null && !clientIp.isBlank()) {
-            String trimmedIp = clientIp.trim();
-            this.lastLoginIp = (trimmedIp.length() > 45) ? trimmedIp.substring(0, 45) : trimmedIp;
-        } else {
-            this.lastLoginIp = null;
-        }
-    }
-
     public Instant getDeletedAt() {
         return deletedAt;
-    }
-
-    public void setDeletedAt(Instant deletedAt) {
-        this.deletedAt = deletedAt;
     }
 
     public Instant getCreatedAt() {
@@ -233,6 +230,14 @@ public class User {
 
     public Instant getUpdatedAt() {
         return updatedAt;
+    }
+
+    private static String sanitizeString(String value, int maxLength) {
+        if (value != null && !value.isBlank()) {
+            String trimmed = value.trim();
+            return (trimmed.length() > maxLength) ? trimmed.substring(0, maxLength) : trimmed;
+        }
+        return null;
     }
 
     @Override
