@@ -2,71 +2,16 @@ package com.cryptoexchange.wallet;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.io.IOException;
-import java.net.InetSocketAddress;
-import java.net.Socket;
 import java.util.List;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.MigrationInfo;
-import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.utility.DockerImageName;
 
-@SpringBootTest
-class WalletFlywayMigrationIT {
-
-    private static final DockerImageName TIMESCALE_IMAGE =
-            DockerImageName.parse("timescale/timescaledb:2.16.1-pg16")
-                    .asCompatibleSubstituteFor("postgres");
-
-    private static PostgreSQLContainer<?> container;
-
-    @DynamicPropertySource
-    static void configureProperties(DynamicPropertyRegistry registry) {
-        if (isLocalPostgresReachable()) {
-            registry.add(
-                    "spring.datasource.url", () -> "jdbc:postgresql://localhost:5432/wallet_db");
-            registry.add("spring.datasource.username", () -> "crypto_admin");
-            registry.add("spring.datasource.password", () -> "crypto_secret");
-        } else {
-            PostgreSQLContainer<?> pg = new PostgreSQLContainer<>(TIMESCALE_IMAGE);
-            pg.withDatabaseName("wallet_db");
-            pg.withUsername("crypto_admin");
-            pg.withPassword("crypto_secret");
-            pg.start();
-            container = pg;
-            registry.add("spring.datasource.url", container::getJdbcUrl);
-            registry.add("spring.datasource.username", container::getUsername);
-            registry.add("spring.datasource.password", container::getPassword);
-        }
-    }
-
-    @AfterAll
-    static void tearDown() {
-        if (container != null) {
-            container.stop();
-        }
-    }
-
-    private static boolean isLocalPostgresReachable() {
-        try (Socket socket = new Socket()) {
-            socket.connect(new InetSocketAddress("localhost", 5432), 500);
-            return true;
-        } catch (IOException e) {
-            return false;
-        }
-    }
+class WalletFlywayMigrationIT extends AbstractWalletIT {
 
     @Autowired private Flyway flyway;
-
-    @Autowired private JdbcTemplate jdbcTemplate;
 
     @Test
     @DisplayName("Flyway applies V1 migration successfully on wallet_db")
@@ -78,8 +23,13 @@ class WalletFlywayMigrationIT {
         assertThat(applied[0].getState().isApplied()).isTrue();
     }
 
+    @Override
+    protected void cleanDatabase() {
+        // No-op: schema metadata verification does not require table truncation
+    }
+
     @Test
-    @DisplayName("wallet_db contains all required tables, constraints, and indexes")
+    @DisplayName("wallet_db contains all required tables, constraints, triggers, and indexes")
     void shouldContainAllWalletTablesAndConstraints() {
         List<String> tables =
                 jdbcTemplate.queryForList(
@@ -95,7 +45,7 @@ class WalletFlywayMigrationIT {
                         "processed_events",
                         "outbox_events");
 
-        // Verify ledger_entries has NO updated_at column (immutability check)
+        // Verify ledger_entries has NO updated_at column (immutability design)
         List<String> ledgerColumns =
                 jdbcTemplate.queryForList(
                         "SELECT column_name FROM information_schema.columns WHERE table_name ="
@@ -103,6 +53,47 @@ class WalletFlywayMigrationIT {
                         String.class);
         assertThat(ledgerColumns).doesNotContain("updated_at");
         assertThat(ledgerColumns).contains("created_at", "source_type", "source_id");
+
+        // Verify foreign key constraint linking ledger_entries to balances
+        List<String> foreignKeys =
+                jdbcTemplate.queryForList(
+                        "SELECT constraint_name FROM information_schema.table_constraints WHERE"
+                                + " table_name = 'ledger_entries' AND constraint_type ="
+                                + " 'FOREIGN KEY'",
+                        String.class);
+        assertThat(foreignKeys).contains("fk_ledger_entries_balance");
+
+        // Verify composite unique index on balances(user_id, asset)
+        List<String> balanceIndexes =
+                jdbcTemplate.queryForList(
+                        "SELECT indexname FROM pg_indexes WHERE tablename = 'balances'",
+                        String.class);
+        assertThat(balanceIndexes).contains("uq_balances_user_asset", "idx_balances_user");
+
+        // Verify composite index on ledger_entries(user_id, asset, created_at DESC)
+        List<String> ledgerIndexes =
+                jdbcTemplate.queryForList(
+                        "SELECT indexname FROM pg_indexes WHERE tablename = 'ledger_entries'",
+                        String.class);
+        assertThat(ledgerIndexes)
+                .contains("idx_ledger_entries_user_asset", "idx_ledger_entries_source");
+
+        // Verify append-only immutability triggers on ledger_entries
+        List<String> triggers =
+                jdbcTemplate.queryForList(
+                        "SELECT tgname FROM pg_trigger WHERE tgrelid = 'ledger_entries'::regclass"
+                                + " AND NOT tgisinternal",
+                        String.class);
+        assertThat(triggers)
+                .contains("trg_ledger_entries_immutable", "trg_ledger_entries_immutable_truncate");
+
+        // Verify immutability trigger function exists in pg_proc
+        Integer triggerFunctionCount =
+                jdbcTemplate.queryForObject(
+                        "SELECT count(*) FROM pg_proc WHERE proname ="
+                                + " 'prevent_ledger_entry_mutation'",
+                        Integer.class);
+        assertThat(triggerFunctionCount).isGreaterThanOrEqualTo(1);
 
         // Verify partial index on outbox events
         Integer outboxIndexCount =
