@@ -9,7 +9,9 @@ import io.jsonwebtoken.Jwts;
 import java.net.URI;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
+import java.security.PublicKey;
 import java.time.Instant;
+import java.util.Base64;
 import java.util.Date;
 import java.util.Map;
 import java.util.concurrent.BlockingQueue;
@@ -57,10 +59,9 @@ class GatewayWebSocketIT {
         registry.add("jwt.issuer", () -> "crypto-exchange");
     }
 
-    private static String toPem(java.security.PublicKey key) {
+    private static String toPem(PublicKey key) {
         return "-----BEGIN PUBLIC KEY-----\n"
-                + java.util.Base64.getMimeEncoder(64, new byte[] {'\n'})
-                        .encodeToString(key.getEncoded())
+                + Base64.getMimeEncoder(64, new byte[] {'\n'}).encodeToString(key.getEncoded())
                 + "\n-----END PUBLIC KEY-----";
     }
 

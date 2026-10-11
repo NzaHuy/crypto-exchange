@@ -57,6 +57,10 @@ gateway:
     trading-service-url: ${TRADING_SERVICE_URL:http://trading-service:8082}
     wallet-service-url: ${WALLET_SERVICE_URL:http://wallet-service:8083}
     market-data-service-url: ${MARKET_DATA_SERVICE_URL:http://market-data-service:8084}
+  websocket:
+    max-subscriptions-per-connection: ${WS_MAX_SUBSCRIPTIONS:50}
+    buffer-capacity: ${WS_BUFFER_CAPACITY:512}
+    max-control-messages-per-second: ${WS_MAX_CONTROL_MESSAGES_PER_SEC:5}
 
 jwt:
   public-key: ${AUTH_JWT_PUBLIC_KEY:}

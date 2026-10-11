@@ -64,6 +64,40 @@ class HeaderSanitizationFilterTest {
     }
 
     @Test
+    @DisplayName("Should strip reverse proxy override headers from incoming request")
+    void shouldStripReverseProxyOverrideHeaders() {
+        MockServerWebExchange exchange =
+                MockServerWebExchange.from(
+                        MockServerHttpRequest.get("/api/v1/market/ticker")
+                                .header(HeaderSanitizationFilter.X_ORIGINAL_URL, "/internal/secret")
+                                .header(HeaderSanitizationFilter.X_REWRITE_URL, "/internal/secret")
+                                .header(HeaderSanitizationFilter.X_FORWARDED_PREFIX, "/internal")
+                                .build());
+
+        filter.filter(exchange, chain).block();
+
+        ArgumentCaptor<ServerWebExchange> captor = ArgumentCaptor.forClass(ServerWebExchange.class);
+        verify(chain).filter(captor.capture());
+
+        ServerWebExchange captured = captor.getValue();
+        assertThat(
+                        captured.getRequest()
+                                .getHeaders()
+                                .containsKey(HeaderSanitizationFilter.X_ORIGINAL_URL))
+                .isFalse();
+        assertThat(
+                        captured.getRequest()
+                                .getHeaders()
+                                .containsKey(HeaderSanitizationFilter.X_REWRITE_URL))
+                .isFalse();
+        assertThat(
+                        captured.getRequest()
+                                .getHeaders()
+                                .containsKey(HeaderSanitizationFilter.X_FORWARDED_PREFIX))
+                .isFalse();
+    }
+
+    @Test
     @DisplayName("Should pass request without identity headers unchanged")
     void shouldPassCleanRequestUnchanged() {
         MockServerWebExchange exchange =

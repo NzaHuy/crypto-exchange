@@ -1,9 +1,12 @@
 package com.cryptoexchange.gateway.filter;
 
 import com.cryptoexchange.common.constant.HeaderConstants;
+import java.util.ArrayList;
+import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.Ordered;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ServerWebExchange;
@@ -21,27 +24,42 @@ public class HeaderSanitizationFilter implements WebFilter, Ordered {
 
     private static final Logger log = LoggerFactory.getLogger(HeaderSanitizationFilter.class);
 
+    public static final String X_ORIGINAL_URL = "X-Original-URL";
+    public static final String X_REWRITE_URL = "X-Rewrite-URL";
+    public static final String X_FORWARDED_PREFIX = "X-Forwarded-Prefix";
+
+    private static final List<String> SENSITIVE_HEADERS =
+            List.of(
+                    HeaderConstants.X_USER_ID,
+                    HeaderConstants.X_USER_ROLE,
+                    X_ORIGINAL_URL,
+                    X_REWRITE_URL,
+                    X_FORWARDED_PREFIX);
+
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
-        boolean hasSpoofedUserId =
-                exchange.getRequest().getHeaders().containsKey(HeaderConstants.X_USER_ID);
-        boolean hasSpoofedUserRole =
-                exchange.getRequest().getHeaders().containsKey(HeaderConstants.X_USER_ROLE);
+        HttpHeaders headers = exchange.getRequest().getHeaders();
+        List<String> foundHeaders = new ArrayList<>();
+        for (String headerName : SENSITIVE_HEADERS) {
+            if (headers.containsKey(headerName)) {
+                foundHeaders.add(headerName);
+            }
+        }
 
-        if (hasSpoofedUserId || hasSpoofedUserRole) {
+        if (!foundHeaders.isEmpty()) {
             log.warn(
-                    "Stripping spoofed identity headers from client {}: X-User-Id={}, X-User-Role={}",
+                    "Stripping sensitive/spoofed headers from client {}: {}",
                     exchange.getRequest().getRemoteAddress(),
-                    hasSpoofedUserId,
-                    hasSpoofedUserRole);
+                    foundHeaders);
 
             ServerHttpRequest sanitizedRequest =
                     exchange.getRequest()
                             .mutate()
                             .headers(
                                     httpHeaders -> {
-                                        httpHeaders.remove(HeaderConstants.X_USER_ID);
-                                        httpHeaders.remove(HeaderConstants.X_USER_ROLE);
+                                        for (String headerName : foundHeaders) {
+                                            httpHeaders.remove(headerName);
+                                        }
                                     })
                             .build();
 

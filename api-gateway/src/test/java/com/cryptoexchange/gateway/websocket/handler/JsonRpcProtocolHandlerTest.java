@@ -16,6 +16,7 @@ import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.PublicKey;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Date;
 import java.util.List;
@@ -216,7 +217,7 @@ class JsonRpcProtocolHandlerTest {
     @Test
     @DisplayName("Should return INVALID_PARAMS (-32602) when max subscriptions limit is exceeded")
     void shouldReturnInvalidParamsWhenLimitExceeded() throws Exception {
-        List<String> streams = new java.util.ArrayList<>();
+        List<String> streams = new ArrayList<>();
         for (int i = 0; i < GatewayWebSocketProperties.DEFAULT_MAX_SUBSCRIPTIONS; i++) {
             streams.add("sym" + i + "@trade");
         }

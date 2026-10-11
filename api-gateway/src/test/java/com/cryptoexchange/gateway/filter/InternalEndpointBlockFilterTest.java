@@ -63,11 +63,22 @@ class InternalEndpointBlockFilterTest {
             strings = {
                 "/internal/v1/wallets/reserve",
                 "/api/v1/wallet/internal",
+                "/api/v1/wallet/internal/",
                 "/Internal/v1/wallets/reserve",
                 "/internal;jsessionid=123/v1/wallets/reserve",
-                "/api/v1/wallet/internal;matrix=val"
+                "/api/v1/wallet/internal;matrix=val",
+                "/api/v1/wallet/%69%6e%74%65%72%6e%61%6c/reserve",
+                "/api/v1/wallet%2finternal%2freserve",
+                "/api/v1/wallet%252finternal%252freserve",
+                "/api/v1/wallet/../internal/test",
+                "/api/v1/wallet/./internal",
+                "//internal",
+                "///internal/v1/wallets/reserve",
+                "/api/v1/wallet//internal//reserve",
+                "/api/v1/wallet\\internal\\reserve",
+                "/api/v1/wallet%00internal"
             })
-    @DisplayName("Should block internal paths with 403 Forbidden")
+    @DisplayName("Should block internal paths and bypass attempts with 403 Forbidden")
     void shouldBlockInternalPaths(String path) {
         MockServerWebExchange exchange =
                 MockServerWebExchange.from(MockServerHttpRequest.get(path).build());
