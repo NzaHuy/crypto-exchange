@@ -193,6 +193,162 @@ class PriceBucketTest {
             assertThat(bucket.getHead()).isNull();
             assertThat(bucket.getTail()).isNull();
             assertThat(bucket.isEmpty()).isTrue();
+            bucket.validateInvariants();
+        }
+
+        @Test
+        @DisplayName("ignores remove of null or order belonging to another bucket")
+        void ignoresInvalidRemove() {
+            Order o1 = createOrder(1L, FixedPoint.SCALE, 1000L);
+            bucket.append(o1);
+
+            // Null order
+            bucket.remove(null);
+            assertThat(bucket.getOrderCount()).isEqualTo(1);
+
+            // Order from different bucket
+            PriceBucket otherBucket = new PriceBucket(PRICE);
+            Order o2 = createOrder(2L, FixedPoint.SCALE, 2000L);
+            otherBucket.append(o2);
+
+            bucket.remove(o2);
+            assertThat(bucket.getOrderCount()).isEqualTo(1);
+            assertThat(otherBucket.getOrderCount()).isEqualTo(1);
+            bucket.validateInvariants();
+            otherBucket.validateInvariants();
+        }
+    }
+
+    @Nested
+    @DisplayName("arithmetic overflow & boundary invariants")
+    class InvariantAndBoundaryTests {
+
+        @Test
+        @DisplayName("rejects non-positive price for bucket constructor")
+        void rejectsNonPositivePrice() {
+            assertThatThrownBy(() -> new PriceBucket(0L))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("price must be positive");
+
+            assertThatThrownBy(() -> new PriceBucket(-100L))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("price must be positive");
+        }
+
+        @Test
+        @DisplayName("validates invariants on empty bucket")
+        void validatesEmptyBucketInvariants() {
+            assertThat(bucket.isEmpty()).isTrue();
+            bucket.validateInvariants();
+        }
+
+        @Test
+        @DisplayName(
+                "pre-mutation overflow check throws ArithmeticException without corrupting bucket")
+        void preMutationOverflowCheckPreventsCorruption() {
+            Order hugeOrder = createOrder(1L, Long.MAX_VALUE - 50, 1000L);
+            bucket.append(hugeOrder);
+            bucket.validateInvariants();
+
+            Order overflowingOrder = createOrder(2L, 51L, 2000L);
+
+            assertThatThrownBy(() -> bucket.append(overflowingOrder))
+                    .isInstanceOf(ArithmeticException.class);
+
+            // Pre-mutation verification: overflowingOrder must NOT be attached
+            assertThat(overflowingOrder.getParentBucket()).isNull();
+            assertThat(overflowingOrder.prev).isNull();
+            assertThat(overflowingOrder.next).isNull();
+
+            // Bucket state remains untarnished
+            assertThat(bucket.getOrderCount()).isEqualTo(1);
+            assertThat(bucket.getTotalVolume()).isEqualTo(Long.MAX_VALUE - 50);
+            assertThat(bucket.getHead()).isSameAs(hugeOrder);
+            assertThat(bucket.getTail()).isSameAs(hugeOrder);
+            bucket.validateInvariants();
+        }
+
+        @Test
+        @DisplayName("supports 1 satoshi minimum quantity correctly")
+        void supportsMinimumSatoshiQuantity() {
+            Order minOrder = createOrder(1L, 1L, 1000L);
+            bucket.append(minOrder);
+
+            assertThat(bucket.getTotalVolume()).isEqualTo(1L);
+            assertThat(bucket.toPriceLevelView().totalVolume()).isEqualTo(1L);
+            bucket.validateInvariants();
+
+            bucket.remove(minOrder);
+            assertThat(bucket.getTotalVolume()).isEqualTo(0L);
+            bucket.validateInvariants();
+        }
+
+        @Test
+        @DisplayName("validateInvariants detects corrupted pointers and links")
+        void validateInvariantsDetectsCorruptedPointers() {
+            Order o1 = createOrder(1L, FixedPoint.SCALE, 1000L);
+            Order o2 = createOrder(2L, FixedPoint.SCALE, 2000L);
+            bucket.append(o1);
+            bucket.append(o2);
+            bucket.validateInvariants();
+
+            // Corrupt head.prev
+            o1.prev = o2;
+            assertThatThrownBy(() -> bucket.validateInvariants())
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("Head order must have null prev");
+            o1.prev = null;
+
+            // Corrupt tail.next
+            o2.next = o1;
+            assertThatThrownBy(() -> bucket.validateInvariants())
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("Tail order must have null next");
+            o2.next = null;
+
+            // Corrupt prev link between o1 and o2
+            o2.prev = null;
+            assertThatThrownBy(() -> bucket.validateInvariants())
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("Corrupted prev pointer");
+            o2.prev = o1;
+
+            // Corrupt parentBucket pointer
+            o2.parentBucket = new PriceBucket(PRICE);
+            assertThatThrownBy(() -> bucket.validateInvariants())
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("invalid parentBucket pointer");
+            o2.parentBucket = bucket;
+
+            // Corrupt order price
+            Order wrongPriceOrder =
+                    new Order(
+                            3L,
+                            UUID.randomUUID(),
+                            UUID.randomUUID(),
+                            SYMBOL,
+                            OrderSide.BUY,
+                            50_000 * FixedPoint.SCALE,
+                            FixedPoint.SCALE,
+                            3000L);
+            wrongPriceOrder.parentBucket = bucket;
+            wrongPriceOrder.prev = o2;
+            o2.next = wrongPriceOrder;
+            bucket.tail = wrongPriceOrder;
+            assertThatThrownBy(() -> bucket.validateInvariants())
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("does not match bucket price");
+            o2.next = null;
+            bucket.tail = o2;
+
+            // Corrupt tail pointer to an unlinked order with null next
+            Order unlinkedTail = createOrder(4L, FixedPoint.SCALE, 4000L);
+            bucket.tail = unlinkedTail;
+            assertThatThrownBy(() -> bucket.validateInvariants())
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("Traversed list tail does not match bucket tail");
+            bucket.tail = o2;
+            bucket.validateInvariants();
         }
     }
 }

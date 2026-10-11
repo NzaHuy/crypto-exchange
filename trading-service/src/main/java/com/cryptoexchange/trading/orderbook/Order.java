@@ -77,7 +77,8 @@ public final class Order {
             throw new IllegalArgumentException("quantity must be positive");
         }
         this.orderId = orderId;
-        this.externalOrderId = externalOrderId;
+        this.externalOrderId =
+                Objects.requireNonNull(externalOrderId, "externalOrderId must not be null");
         this.userId = Objects.requireNonNull(userId, "userId must not be null");
         this.symbol = Objects.requireNonNull(symbol, "symbol must not be null");
         this.side = Objects.requireNonNull(side, "side must not be null");
