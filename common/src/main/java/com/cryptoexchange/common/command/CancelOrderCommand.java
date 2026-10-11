@@ -4,6 +4,7 @@ import com.cryptoexchange.common.model.Symbol;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import java.time.Instant;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -27,11 +28,11 @@ public record CancelOrderCommand(
 
     /** Compact constructor enforcing non-null invariants. */
     public CancelOrderCommand {
-        java.util.Objects.requireNonNull(commandId, "commandId must not be null");
-        java.util.Objects.requireNonNull(timestamp, "timestamp must not be null");
-        java.util.Objects.requireNonNull(orderId, "orderId must not be null");
-        java.util.Objects.requireNonNull(userId, "userId must not be null");
-        java.util.Objects.requireNonNull(symbol, "symbol must not be null");
+        Objects.requireNonNull(commandId, "commandId must not be null");
+        Objects.requireNonNull(timestamp, "timestamp must not be null");
+        Objects.requireNonNull(orderId, "orderId must not be null");
+        Objects.requireNonNull(userId, "userId must not be null");
+        Objects.requireNonNull(symbol, "symbol must not be null");
     }
 
     /** Convenience constructor accepting symbol as String. */

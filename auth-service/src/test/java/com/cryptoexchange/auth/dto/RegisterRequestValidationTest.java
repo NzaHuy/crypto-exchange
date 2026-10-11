@@ -6,6 +6,7 @@ import jakarta.validation.ConstraintViolation;
 import jakarta.validation.Validation;
 import jakarta.validation.Validator;
 import jakarta.validation.ValidatorFactory;
+import java.nio.charset.StandardCharsets;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
@@ -117,8 +118,7 @@ class RegisterRequestValidationTest {
         // Total chars = 38 <= 72, total UTF-8 bytes = 108 > 72.
         String multiBytePassword = "Aa1" + "ộ".repeat(35);
         assertThat(multiBytePassword.length()).isLessThanOrEqualTo(72);
-        assertThat(multiBytePassword.getBytes(java.nio.charset.StandardCharsets.UTF_8).length)
-                .isGreaterThan(72);
+        assertThat(multiBytePassword.getBytes(StandardCharsets.UTF_8).length).isGreaterThan(72);
 
         RegisterRequest request =
                 new RegisterRequest("trader@crypto.local", "trader_01", multiBytePassword);

@@ -5,6 +5,7 @@ import com.cryptoexchange.common.model.Symbol;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.UUID;
 
 /**
@@ -36,7 +37,7 @@ public sealed interface OrderTerminationEvent
      *
      * @return creation instant
      */
-    java.time.Instant timestamp();
+    Instant timestamp();
 
     /**
      * Distributed tracing identifier for correlation across services.

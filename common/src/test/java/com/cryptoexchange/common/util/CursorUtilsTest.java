@@ -3,7 +3,9 @@ package com.cryptoexchange.common.util;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.Base64;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -26,11 +28,10 @@ class CursorUtilsTest {
             "decodeTimestamp should throw IllegalArgumentException for non-numeric timestamp cursor")
     void shouldThrowForNonNumericTimestampCursor() {
         String nonNumericCursor =
-                java.util.Base64.getUrlEncoder()
+                Base64.getUrlEncoder()
                         .withoutPadding()
                         .encodeToString(
-                                "2026-09-22T10:15:30.123Z"
-                                        .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                                "2026-09-22T10:15:30.123Z".getBytes(StandardCharsets.UTF_8));
 
         assertThatThrownBy(() -> CursorUtils.decodeTimestamp(nonNumericCursor))
                 .isInstanceOf(IllegalArgumentException.class)

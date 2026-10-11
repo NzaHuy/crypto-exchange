@@ -1,6 +1,7 @@
 package com.cryptoexchange.common.enums;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -63,9 +64,9 @@ class DomainEnumTest {
         assertThat(CandleInterval.fromCode("1m")).isEqualTo(CandleInterval.ONE_MINUTE);
         assertThat(CandleInterval.fromCode("1h")).isEqualTo(CandleInterval.ONE_HOUR);
 
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> CandleInterval.fromCode("invalid"))
+        assertThatThrownBy(() -> CandleInterval.fromCode("invalid"))
                 .isInstanceOf(IllegalArgumentException.class);
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> CandleInterval.fromCode(null))
+        assertThatThrownBy(() -> CandleInterval.fromCode(null))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("Interval code must not be null");
     }

@@ -8,6 +8,10 @@ import com.cryptoexchange.common.enums.OrderType;
 import com.cryptoexchange.common.enums.TimeInForce;
 import com.cryptoexchange.common.event.OrderSpecification;
 import com.cryptoexchange.common.model.Symbol;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
@@ -281,11 +285,9 @@ class PlaceOrderCommandTest {
     @Test
     @DisplayName("PlaceOrderCommand serializes and deserializes as polymorphic OrderCommand JSON")
     void shouldSerializeAndDeserializeJson() throws Exception {
-        com.fasterxml.jackson.databind.ObjectMapper mapper =
-                new com.fasterxml.jackson.databind.ObjectMapper();
-        mapper.registerModule(new com.fasterxml.jackson.datatype.jsr310.JavaTimeModule());
-        mapper.disable(
-                com.fasterxml.jackson.databind.SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+        ObjectMapper mapper = new ObjectMapper();
+        mapper.registerModule(new JavaTimeModule());
+        mapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 
         PlaceOrderCommand cmd =
                 new PlaceOrderCommand(
@@ -304,7 +306,7 @@ class PlaceOrderCommandTest {
                         null);
 
         String json = mapper.writeValueAsString(cmd);
-        com.fasterxml.jackson.databind.JsonNode node = mapper.readTree(json);
+        JsonNode node = mapper.readTree(json);
         assertThat(node.get("commandType").asText()).isEqualTo("PLACE_ORDER");
         assertThat(node.get("symbol").asText()).isEqualTo("BTC_USDT");
         assertThat(node.get("price").asText()).isEqualTo("65000.50");
