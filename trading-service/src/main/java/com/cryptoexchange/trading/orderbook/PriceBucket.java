@@ -71,6 +71,11 @@ final class PriceBucket {
         if (newTotalVolume < 0) {
             throw new IllegalStateException("Bucket totalVolume cannot become negative");
         }
+        if (this.orderCount == 1 && newTotalVolume != 0L) {
+            throw new IllegalStateException(
+                    "Accounting mismatch: orderCount is 0 but remaining volume is "
+                            + newTotalVolume);
+        }
 
         if (order.prev != null) {
             order.prev.next = order.next;
@@ -86,11 +91,6 @@ final class PriceBucket {
 
         this.orderCount--;
         if (this.orderCount == 0) {
-            if (newTotalVolume != 0L) {
-                throw new IllegalStateException(
-                        "Accounting mismatch: orderCount is 0 but remaining volume is "
-                                + newTotalVolume);
-            }
             this.totalVolume = 0L;
             this.head = null;
             this.tail = null;

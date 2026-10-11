@@ -162,7 +162,6 @@ public class OrderBook {
                             + " cannot become negative");
         }
 
-        ordersById.remove(orderId);
         PriceBucket bucket = order.parentBucket;
         if (bucket != null) {
             bucket.remove(order);
@@ -170,6 +169,7 @@ public class OrderBook {
                 bookSide(order.getSide()).remove(bucket.getPrice());
             }
         }
+        ordersById.remove(orderId);
 
         if (order.getSide() == OrderSide.BUY) {
             this.totalBidVolume = newTotalSideVolume;
