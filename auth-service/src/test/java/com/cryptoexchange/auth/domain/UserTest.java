@@ -62,31 +62,44 @@ class UserTest {
     }
 
     @Test
-    @DisplayName("setters modify entity state as expected")
-    void setters_modifyStateCorrectly() {
-        User user = new User();
-        user.setEmail("test@crypto.local");
-        user.setUsername("test_user");
-        user.setPasswordHash("new_hash");
-        user.setRole(UserRole.ROLE_ADMIN);
-        user.setNickname("Tester");
-        user.setEmailVerified(true);
-        user.setEnabled(false);
-        Instant now = Instant.now();
-        user.setLastLoginAt(now);
-        user.setLastLoginIp("10.0.0.1");
-        user.setDeletedAt(now);
+    @DisplayName("rich domain methods modify entity state correctly")
+    void richDomainMethods_modifyStateCorrectly() {
+        User user = User.register("test@crypto.local", "test_user", "new_hash");
 
-        assertThat(user.getEmail()).isEqualTo("test@crypto.local");
-        assertThat(user.getUsername()).isEqualTo("test_user");
-        assertThat(user.getPasswordHash()).isEqualTo("new_hash");
-        assertThat(user.getRole()).isEqualTo(UserRole.ROLE_ADMIN);
+        assertThat(user.isActive()).isTrue();
+
+        user.updateNickname("  Tester  ");
         assertThat(user.getNickname()).isEqualTo("Tester");
+
+        user.updateNickname("   ");
+        assertThat(user.getNickname()).isNull();
+
+        String longNickname = "a".repeat(150);
+        user.updateNickname(longNickname);
+        assertThat(user.getNickname()).hasSize(100);
+
+        user.verifyEmail();
         assertThat(user.isEmailVerified()).isTrue();
+
+        user.deactivate();
         assertThat(user.isEnabled()).isFalse();
-        assertThat(user.getLastLoginAt()).isEqualTo(now);
-        assertThat(user.getLastLoginIp()).isEqualTo("10.0.0.1");
-        assertThat(user.getDeletedAt()).isEqualTo(now);
+        assertThat(user.isActive()).isFalse();
+
+        user.enable();
+        assertThat(user.isEnabled()).isTrue();
+        assertThat(user.isActive()).isTrue();
+
+        user.softDelete();
+        assertThat(user.getDeletedAt()).isNotNull();
+        assertThat(user.isEnabled()).isFalse();
+        assertThat(user.isActive()).isFalse();
+
+        user.recordLogin("  192.168.1.1  ");
+        assertThat(user.getLastLoginAt()).isNotNull();
+        assertThat(user.getLastLoginIp()).isEqualTo("192.168.1.1");
+
+        user.recordLogin("   ");
+        assertThat(user.getLastLoginIp()).isNull();
     }
 
     @Test

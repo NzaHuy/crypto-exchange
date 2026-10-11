@@ -44,6 +44,17 @@ public class GlobalExceptionHandler {
         this.tracerProvider = tracerProvider;
     }
 
+    private static boolean isSensitiveField(String fieldName) {
+        if (fieldName == null) {
+            return false;
+        }
+        String lower = fieldName.toLowerCase(Locale.ROOT);
+        return lower.contains("password")
+                || lower.contains("secret")
+                || lower.contains("token")
+                || lower.contains("totp");
+    }
+
     /** Translates bean validation failures into HTTP 400 with masked sensitive credentials. */
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ApiErrorResponse> handleValidationException(
@@ -51,7 +62,7 @@ public class GlobalExceptionHandler {
         List<ValidationError> errors = new ArrayList<>();
         for (FieldError fieldError : ex.getBindingResult().getFieldErrors()) {
             Object rejectedValue = fieldError.getRejectedValue();
-            if (fieldError.getField().equalsIgnoreCase("password")) {
+            if (isSensitiveField(fieldError.getField())) {
                 rejectedValue = SENSITIVE_MASK;
             }
             errors.add(

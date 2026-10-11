@@ -227,7 +227,7 @@ class LoginEndpointIT {
                 .andExpect(status().isCreated());
 
         User user = userRepository.findByEmail("disabled@crypto.local").orElseThrow();
-        user.setEnabled(false);
+        user.deactivate();
         userRepository.save(user);
 
         LoginRequest loginReq = new LoginRequest("disabled@crypto.local", "SecurePass123");

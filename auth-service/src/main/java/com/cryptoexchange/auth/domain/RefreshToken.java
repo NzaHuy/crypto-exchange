@@ -96,8 +96,19 @@ public class RefreshToken {
         return revoked;
     }
 
-    public void setRevoked(boolean revoked) {
-        this.revoked = revoked;
+    /** Revokes this refresh token, invalidating any subsequent renewal attempts. */
+    public void revoke() {
+        this.revoked = true;
+    }
+
+    /** Checks whether this refresh token is expired relative to current clock. */
+    public boolean isExpired() {
+        return expiresAt != null && Instant.now().isAfter(expiresAt);
+    }
+
+    /** Checks whether this refresh token is active (not revoked and not expired). */
+    public boolean isActive() {
+        return !revoked && !isExpired();
     }
 
     public Instant getCreatedAt() {
