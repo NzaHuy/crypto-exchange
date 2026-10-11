@@ -10,7 +10,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.cryptoexchange.common.constant.HeaderConstants;
 import com.cryptoexchange.common.response.ApiErrorResponse;
-import com.cryptoexchange.gateway.filter.HeaderSanitizationFilter;
 import com.cryptoexchange.gateway.websocket.TestJwtUtils;
 import com.cryptoexchange.gateway.websocket.TestWebSocketClientSession;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -155,9 +154,9 @@ class GatewaySecurityIT {
                 .uri("/api/v1/wallet/balances")
                 .header(HeaderConstants.X_USER_ID, "attacker-user-id")
                 .header(HeaderConstants.X_USER_ROLE, "ADMIN")
-                .header(HeaderSanitizationFilter.X_ORIGINAL_URL, "/internal/v1/wallets/reserve")
-                .header(HeaderSanitizationFilter.X_REWRITE_URL, "/internal/v1/wallets/reserve")
-                .header(HeaderSanitizationFilter.X_FORWARDED_PREFIX, "/internal")
+                .header(HeaderConstants.X_ORIGINAL_URL, "/internal/v1/wallets/reserve")
+                .header(HeaderConstants.X_REWRITE_URL, "/internal/v1/wallets/reserve")
+                .header(HeaderConstants.X_FORWARDED_PREFIX, "/internal")
                 .header("X-Legit-Tracking", "valid-app-header")
                 .exchange()
                 .expectStatus()
@@ -167,11 +166,9 @@ class GatewaySecurityIT {
                 getRequestedFor(urlEqualTo("/balances"))
                         .withoutHeader(HeaderConstants.X_USER_ID)
                         .withoutHeader(HeaderConstants.X_USER_ROLE)
-                        .withoutHeader(HeaderSanitizationFilter.X_ORIGINAL_URL)
-                        .withoutHeader(HeaderSanitizationFilter.X_REWRITE_URL)
-                        .withHeader(
-                                HeaderSanitizationFilter.X_FORWARDED_PREFIX,
-                                equalTo("/api/v1/wallet"))
+                        .withoutHeader(HeaderConstants.X_ORIGINAL_URL)
+                        .withoutHeader(HeaderConstants.X_REWRITE_URL)
+                        .withHeader(HeaderConstants.X_FORWARDED_PREFIX, equalTo("/api/v1/wallet"))
                         .withHeader("X-Legit-Tracking", equalTo("valid-app-header")));
     }
 

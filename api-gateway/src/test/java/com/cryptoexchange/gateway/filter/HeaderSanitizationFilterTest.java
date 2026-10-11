@@ -69,9 +69,9 @@ class HeaderSanitizationFilterTest {
         MockServerWebExchange exchange =
                 MockServerWebExchange.from(
                         MockServerHttpRequest.get("/api/v1/market/ticker")
-                                .header(HeaderSanitizationFilter.X_ORIGINAL_URL, "/internal/secret")
-                                .header(HeaderSanitizationFilter.X_REWRITE_URL, "/internal/secret")
-                                .header(HeaderSanitizationFilter.X_FORWARDED_PREFIX, "/internal")
+                                .header(HeaderConstants.X_ORIGINAL_URL, "/internal/secret")
+                                .header(HeaderConstants.X_REWRITE_URL, "/internal/secret")
+                                .header(HeaderConstants.X_FORWARDED_PREFIX, "/internal")
                                 .build());
 
         filter.filter(exchange, chain).block();
@@ -80,20 +80,14 @@ class HeaderSanitizationFilterTest {
         verify(chain).filter(captor.capture());
 
         ServerWebExchange captured = captor.getValue();
-        assertThat(
-                        captured.getRequest()
-                                .getHeaders()
-                                .containsKey(HeaderSanitizationFilter.X_ORIGINAL_URL))
+        assertThat(captured.getRequest().getHeaders().containsKey(HeaderConstants.X_ORIGINAL_URL))
+                .isFalse();
+        assertThat(captured.getRequest().getHeaders().containsKey(HeaderConstants.X_REWRITE_URL))
                 .isFalse();
         assertThat(
                         captured.getRequest()
                                 .getHeaders()
-                                .containsKey(HeaderSanitizationFilter.X_REWRITE_URL))
-                .isFalse();
-        assertThat(
-                        captured.getRequest()
-                                .getHeaders()
-                                .containsKey(HeaderSanitizationFilter.X_FORWARDED_PREFIX))
+                                .containsKey(HeaderConstants.X_FORWARDED_PREFIX))
                 .isFalse();
     }
 

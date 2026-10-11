@@ -212,7 +212,7 @@ All HTTP errors and gateway exceptions are captured by `GlobalErrorWebExceptionH
 | `404 Not Found` | `RESOURCE_NOT_FOUND` | Unknown route or non-existent path |
 | `405 Method Not Allowed` | `METHOD_NOT_ALLOWED` | Unsupported HTTP method |
 | `429 Too Many Requests` | `RATE_LIMIT_EXCEEDED` | Request rate limit exceeded |
-| `502 Bad Gateway` / `ConnectException` | `SERVICE_UNAVAILABLE` | Downstream microservice down or connection refused |
+| `503 Service Unavailable` / `ConnectException` | `SERVICE_UNAVAILABLE` | Downstream microservice down or connection refused |
 | `504 Gateway Timeout` / `TimeoutException`| `SERVICE_UNAVAILABLE` | Downstream service response timed out |
 | Other `500` / Unhandled | `INTERNAL_SERVER_ERROR` | Unexpected internal gateway error |
 

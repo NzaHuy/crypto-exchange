@@ -2,6 +2,7 @@ package com.cryptoexchange.gateway.filter;
 
 import com.cryptoexchange.common.enums.ErrorCode;
 import com.cryptoexchange.gateway.error.ErrorResponseRenderer;
+import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -42,11 +43,12 @@ public class InternalEndpointBlockFilter implements WebFilter, Ordered {
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
+        URI uri = exchange.getRequest().getURI();
         String normalizedPath = exchange.getRequest().getPath().value();
-        String rawPath = exchange.getRequest().getURI().getRawPath();
-        String uriPath = exchange.getRequest().getURI().getPath();
-        String host = exchange.getRequest().getURI().getHost();
-        String authority = exchange.getRequest().getURI().getAuthority();
+        String rawPath = uri.getRawPath();
+        String uriPath = uri.getPath();
+        String host = uri.getHost();
+        String authority = uri.getAuthority();
         boolean isInternalAuthority =
                 (host != null && INTERNAL_KEYWORD.equalsIgnoreCase(host))
                         || (authority != null
@@ -55,10 +57,18 @@ public class InternalEndpointBlockFilter implements WebFilter, Ordered {
                                                 .toLowerCase(Locale.ROOT)
                                                 .startsWith("internal:")));
 
-        if (isInternalPath(normalizedPath)
-                || isInternalPath(rawPath)
-                || isInternalPath(uriPath)
-                || isInternalAuthority) {
+        boolean isBlocked =
+                isInternalAuthority
+                        || isInternalPath(normalizedPath)
+                        || (rawPath != null
+                                && !rawPath.equals(normalizedPath)
+                                && isInternalPath(rawPath))
+                        || (uriPath != null
+                                && !uriPath.equals(normalizedPath)
+                                && !uriPath.equals(rawPath)
+                                && isInternalPath(uriPath));
+
+        if (isBlocked) {
             log.warn(
                     "Blocked request to internal endpoint. Path: {}, RawPath: {}, Authority: {},"
                             + " Client: {}",
