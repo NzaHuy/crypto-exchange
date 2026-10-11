@@ -39,6 +39,8 @@ public class BinanceStreamSession implements WebSocket.Listener {
     private final Consumer<WebSocket> onCutoverCallback;
     private final DisconnectionHandler disconnectionHandler;
 
+    public static final int MAX_FRAME_SIZE = 2 * 1024 * 1024; // 2MB frame buffer ceiling
+
     /**
      * Buffer assembling fragmented WebSocket text frames. Thread-safe because each
      * BinanceStreamSession is bound to a single WebSocket connection, and the java.net.http spec
@@ -104,6 +106,17 @@ public class BinanceStreamSession implements WebSocket.Listener {
 
         if (isActive || isCandidate) {
             recordActivity();
+
+            if (textBuffer.length() + data.length() > MAX_FRAME_SIZE) {
+                log.warn(
+                        "WebSocket text frame exceeded maximum allowed size of {} bytes. "
+                                + "Aborting socket to prevent memory exhaustion.",
+                        MAX_FRAME_SIZE);
+                textBuffer.setLength(0);
+                webSocket.abort();
+                return null;
+            }
+
             textBuffer.append(data);
 
             if (last) {

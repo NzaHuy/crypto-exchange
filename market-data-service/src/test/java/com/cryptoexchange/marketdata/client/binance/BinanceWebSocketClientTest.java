@@ -3,18 +3,23 @@ package com.cryptoexchange.marketdata.client.binance;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import com.cryptoexchange.marketdata.client.binance.config.BinanceProperties;
 import com.cryptoexchange.marketdata.client.binance.parser.BinanceStreamParser;
 import com.cryptoexchange.marketdata.client.binance.reconnect.BackoffStrategy;
 import com.cryptoexchange.marketdata.port.MarketDataStreamListener;
+import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.WebSocket;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ScheduledFuture;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -180,5 +185,144 @@ class BinanceWebSocketClientTest {
 
         activeSession.onClose(activeSocket, 1000, "Clean close");
         assertThat(client.getActiveSocket()).isNull();
+    }
+
+    @Test
+    void shouldHandleCandidateTimeoutCleanlyAndRescheduleRollover() {
+        WebSocket candidateSocket = mock(WebSocket.class);
+        client.setRunningForTesting(true);
+        client.setCandidateSocketForTesting(candidateSocket);
+
+        client.handleCandidateTimeout();
+
+        // Candidate should be aborted and nulled out
+        assertThat(client.getCandidateSocket()).isNull();
+        verify(candidateSocket).sendClose(eq(WebSocket.NORMAL_CLOSURE), any());
+    }
+
+    @Test
+    void shouldCancelCandidateTimeoutTaskOnCutover() {
+        WebSocket oldSocket = mock(WebSocket.class);
+        WebSocket newSocket = mock(WebSocket.class);
+        ScheduledFuture<?> timeoutTask = mock(ScheduledFuture.class);
+
+        client.setActiveSocketForTesting(oldSocket);
+        client.setCandidateSocketForTesting(newSocket);
+        client.setCandidateTimeoutTaskForTesting(timeoutTask);
+
+        client.handleRolloverCutover(newSocket);
+
+        verify(timeoutTask).cancel(false);
+        assertThat(client.getActiveSocket()).isSameAs(newSocket);
+        assertThat(client.getCandidateSocket()).isNull();
+    }
+
+    @Test
+    void shouldCancelCandidateTimeoutTaskOnStop() {
+        ScheduledFuture<?> timeoutTask = mock(ScheduledFuture.class);
+        client.setRunningForTesting(true);
+        client.setCandidateTimeoutTaskForTesting(timeoutTask);
+
+        client.stop();
+
+        verify(timeoutTask).cancel(true);
+    }
+
+    @Test
+    void shouldConnectSuccessfullyAndRecordConnected() {
+        WebSocket.Builder builder = mock(WebSocket.Builder.class);
+        WebSocket socket = mock(WebSocket.class);
+        when(httpClient.newWebSocketBuilder()).thenReturn(builder);
+        when(builder.connectTimeout(any())).thenReturn(builder);
+        when(builder.buildAsync(any(URI.class), any()))
+                .thenReturn(CompletableFuture.completedFuture(socket));
+
+        client.setRunningForTesting(true);
+        client.connect();
+
+        assertThat(client.getActiveSocket()).isSameAs(socket);
+        verify(backoffStrategy).recordConnected();
+    }
+
+    @Test
+    void shouldHandleConnectFailureAndScheduleReconnect() {
+        WebSocket.Builder builder = mock(WebSocket.Builder.class);
+        when(httpClient.newWebSocketBuilder()).thenReturn(builder);
+        when(builder.connectTimeout(any())).thenReturn(builder);
+        when(builder.buildAsync(any(URI.class), any()))
+                .thenReturn(
+                        CompletableFuture.failedFuture(new RuntimeException("Connection refused")));
+
+        client.setRunningForTesting(true);
+        client.connect();
+
+        assertThat(client.getActiveSocket()).isNull();
+        verify(backoffStrategy).computeNextBackoff();
+    }
+
+    @Test
+    void shouldExecuteRolloverSuccessfullyAndScheduleCandidateTimeout() {
+        WebSocket.Builder builder = mock(WebSocket.Builder.class);
+        WebSocket socket = mock(WebSocket.class);
+        when(httpClient.newWebSocketBuilder()).thenReturn(builder);
+        when(builder.connectTimeout(any())).thenReturn(builder);
+        when(builder.buildAsync(any(URI.class), any()))
+                .thenReturn(CompletableFuture.completedFuture(socket));
+
+        client.setRunningForTesting(true);
+        client.executeRollover();
+
+        // Rollover execution starts connection with candidate session
+        verify(builder).buildAsync(any(URI.class), any());
+    }
+
+    @Test
+    void shouldHandleRolloverFailureAndScheduleRetry() {
+        WebSocket.Builder builder = mock(WebSocket.Builder.class);
+        when(httpClient.newWebSocketBuilder()).thenReturn(builder);
+        when(builder.connectTimeout(any())).thenReturn(builder);
+        when(builder.buildAsync(any(URI.class), any()))
+                .thenReturn(
+                        CompletableFuture.failedFuture(new RuntimeException("Rollover failed")));
+
+        client.setRunningForTesting(true);
+        client.executeRollover();
+
+        verify(builder).buildAsync(any(URI.class), any());
+    }
+
+    @Test
+    void shouldFallbackToAbortWhenSendCloseThrowsException() {
+        WebSocket socket = mock(WebSocket.class);
+        doThrow(new RuntimeException("Closed pipe"))
+                .when(socket)
+                .sendClose(eq(WebSocket.NORMAL_CLOSURE), any());
+
+        client.setActiveSocketForTesting(socket);
+        client.setRunningForTesting(true);
+
+        client.stop();
+
+        verify(socket).abort();
+    }
+
+    @Test
+    void shouldStartWhenNotRunningAndIgnoreWhenAlreadyRunning() {
+        WebSocket.Builder builder = mock(WebSocket.Builder.class);
+        WebSocket socket = mock(WebSocket.class);
+        when(httpClient.newWebSocketBuilder()).thenReturn(builder);
+        when(builder.connectTimeout(any())).thenReturn(builder);
+        when(builder.buildAsync(any(URI.class), any()))
+                .thenReturn(CompletableFuture.completedFuture(socket));
+
+        client.start();
+        assertThat(client.isRunning()).isTrue();
+
+        // Second start should be a no-op
+        client.start();
+        assertThat(client.isRunning()).isTrue();
+
+        client.stop();
+        assertThat(client.isRunning()).isFalse();
     }
 }

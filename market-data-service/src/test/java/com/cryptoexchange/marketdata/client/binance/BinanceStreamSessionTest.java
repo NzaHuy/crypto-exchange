@@ -250,4 +250,43 @@ class BinanceStreamSessionTest {
 
         verify(disconnectionHandler).handle(mockSocket, "error", error);
     }
+
+    @Test
+    void shouldAbortSocketWhenFrameExceedsMaxFrameSize() {
+        WebSocket mockSocket = mock(WebSocket.class);
+        BinanceStreamSession session =
+                new BinanceStreamSession(
+                        parser,
+                        listener,
+                        () -> mockSocket,
+                        false,
+                        cutoverCallback,
+                        disconnectionHandler);
+
+        String hugeChunk = "x".repeat(BinanceStreamSession.MAX_FRAME_SIZE + 10);
+        session.onText(mockSocket, hugeChunk, false);
+
+        verify(mockSocket).abort();
+        verify(parser, never()).parseAndDispatch(any(), any());
+    }
+
+    @Test
+    void shouldAssembleFragmentedTextFramesAcrossMultipleChunks() {
+        WebSocket mockSocket = mock(WebSocket.class);
+        BinanceStreamSession session =
+                new BinanceStreamSession(
+                        parser,
+                        listener,
+                        () -> mockSocket,
+                        false,
+                        cutoverCallback,
+                        disconnectionHandler);
+
+        session.onText(mockSocket, "{\"stream\":\"", false);
+        session.onText(mockSocket, "btcusdt@trade\",", false);
+        session.onText(mockSocket, "\"data\":{}}", true);
+
+        verify(parser).parseAndDispatch("{\"stream\":\"btcusdt@trade\",\"data\":{}}", listener);
+        verify(mockSocket, atLeastOnce()).request(1);
+    }
 }

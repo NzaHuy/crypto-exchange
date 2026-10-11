@@ -290,15 +290,14 @@ class TickerEndpointIT {
 
     @Test
     @DisplayName(
-            "GET /ticker/{symbol} returns 404 with RESOURCE_NOT_FOUND when ticker is not yet cached")
-    void getTickerBySymbol_supportedButNotCached_returns404() throws Exception {
+            "GET /ticker/{symbol} returns 503 with SERVICE_UNAVAILABLE when ticker is not yet cached")
+    void getTickerBySymbol_supportedButNotCached_returns503() throws Exception {
         mockMvc.perform(get("/ticker/BTC_USDT").accept(MediaType.APPLICATION_JSON))
-                .andExpect(status().isNotFound())
-                .andExpect(jsonPath("$.status").value(404))
-                .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.status").value(503))
+                .andExpect(jsonPath("$.code").value("SERVICE_UNAVAILABLE"))
                 .andExpect(
                         jsonPath("$.message")
-                                .value(
-                                        "Market data ticker not yet available for symbol 'BTC_USDT'"));
+                                .value("Market data ticker is initializing for symbol 'BTC_USDT'"));
     }
 }

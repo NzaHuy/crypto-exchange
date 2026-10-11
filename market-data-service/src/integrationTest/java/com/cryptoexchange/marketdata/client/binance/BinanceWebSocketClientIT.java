@@ -481,6 +481,74 @@ class BinanceWebSocketClientIT {
                         });
     }
 
+    @Test
+    void shouldDropMalformedOrInvalidPayloadWithoutDisconnectingActiveSocket() throws Exception {
+        CountDownLatch tradeLatch = new CountDownLatch(1);
+        listener.setTradeLatch(tradeLatch);
+
+        String invalidTradeJson =
+                """
+                {
+                  "stream": "btcusdt@trade",
+                  "data": {
+                    "e": "trade",
+                    "E": 1672515782136,
+                    "s": "BTCUSDT",
+                    "t": 11111111,
+                    "p": "-500.00",
+                    "q": "0.10000",
+                    "T": 1672515782130,
+                    "m": true,
+                    "M": true
+                  }
+                }
+                """;
+
+        String validTradeJson =
+                """
+                {
+                  "stream": "btcusdt@trade",
+                  "data": {
+                    "e": "trade",
+                    "E": 1672515782136,
+                    "s": "BTCUSDT",
+                    "t": 22222222,
+                    "p": "65000.50",
+                    "q": "0.25000",
+                    "T": 1672515782130,
+                    "m": true,
+                    "M": true
+                  }
+                }
+                """;
+
+        mockWebServer.enqueue(
+                new MockResponse()
+                        .withWebSocketUpgrade(
+                                new WebSocketListener() {
+                                    @Override
+                                    public void onOpen(WebSocket webSocket, Response response) {
+                                        // Send invalid frame first, then valid frame
+                                        webSocket.send(invalidTradeJson);
+                                        webSocket.send(validTradeJson);
+                                    }
+
+                                    @Override
+                                    public void onClosing(
+                                            WebSocket webSocket, int code, String reason) {
+                                        webSocket.close(code, reason);
+                                    }
+                                }));
+
+        client.start();
+
+        assertThat(tradeLatch.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(listener.receivedTrades).hasSize(1);
+        assertThat(listener.receivedTrades.get(0).externalTradeId()).isEqualTo("22222222");
+        assertThat(client.isRunning()).isTrue();
+        assertThat(client.getActiveSocket()).isNotNull();
+    }
+
     private static class TestMarketDataStreamListener implements MarketDataStreamListener {
         final List<ReferenceTrade> receivedTrades = new CopyOnWriteArrayList<>();
         final List<ReferenceCandle> receivedCandles = new CopyOnWriteArrayList<>();

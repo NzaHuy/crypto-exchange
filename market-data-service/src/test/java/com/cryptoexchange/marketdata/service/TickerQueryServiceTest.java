@@ -14,6 +14,7 @@ import com.cryptoexchange.marketdata.cache.RedisMarketDataCacheService;
 import com.cryptoexchange.marketdata.cache.dto.RedisTickerCacheDto;
 import com.cryptoexchange.marketdata.client.binance.config.BinanceProperties;
 import com.cryptoexchange.marketdata.dto.response.TickerResponse;
+import com.cryptoexchange.marketdata.exception.ServiceUnavailableException;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -91,18 +92,18 @@ class TickerQueryServiceTest {
 
     @Test
     @DisplayName(
-            "Should throw ResourceNotFoundException with RESOURCE_NOT_FOUND when ticker is not in cache")
-    void getTicker_supportedSymbolCacheMiss_throwsResourceNotFound() {
+            "Should throw ServiceUnavailableException with SERVICE_UNAVAILABLE when ticker is not in cache (cold start)")
+    void getTicker_supportedSymbolCacheMiss_throwsServiceUnavailable() {
         Symbol symbol = Symbol.of("BTC_USDT");
         when(redisCacheService.getTicker(symbol)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.getTicker(symbol))
-                .isInstanceOf(ResourceNotFoundException.class)
-                .hasMessageContaining("Market data ticker not yet available for symbol 'BTC_USDT'")
+                .isInstanceOf(ServiceUnavailableException.class)
+                .hasMessageContaining("Market data ticker is initializing for symbol 'BTC_USDT'")
                 .satisfies(
                         ex -> {
-                            ResourceNotFoundException rne = (ResourceNotFoundException) ex;
-                            assertThat(rne.getErrorCode()).isEqualTo(ErrorCode.RESOURCE_NOT_FOUND);
+                            ServiceUnavailableException sue = (ServiceUnavailableException) ex;
+                            assertThat(sue.getErrorCode()).isEqualTo(ErrorCode.SERVICE_UNAVAILABLE);
                         });
 
         verify(redisCacheService).getTicker(symbol);

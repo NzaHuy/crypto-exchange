@@ -391,4 +391,162 @@ class BinanceStreamParserTest {
         boolean result = parser.parseAndDispatch(payload, listener);
         assertThat(result).isFalse();
     }
+
+    @Test
+    void shouldDropTradeWithNegativeOrZeroPrice() {
+        String payload =
+                """
+                {
+                  "stream": "btcusdt@trade",
+                  "data": {
+                    "e": "trade",
+                    "E": 1672515782136,
+                    "s": "BTCUSDT",
+                    "t": 12345678,
+                    "p": "-100.00",
+                    "q": "0.01500",
+                    "T": 1672515782130,
+                    "m": true,
+                    "M": true
+                  }
+                }
+                """;
+
+        boolean result = parser.parseAndDispatch(payload, listener);
+        assertThat(result).isFalse();
+        verify(listener, never()).onTrade(any());
+        assertThat(meterRegistry.get("marketdata.binance.parse.errors").counter().count())
+                .isEqualTo(1.0);
+    }
+
+    @Test
+    void shouldDropTradeWithFarFutureTimestamp() {
+        long farFuture = System.currentTimeMillis() + 600_000L; // +10 minutes
+        String payload =
+                """
+                {
+                  "stream": "btcusdt@trade",
+                  "data": {
+                    "e": "trade",
+                    "E": TIMESTAMP_PLACEHOLDER,
+                    "s": "BTCUSDT",
+                    "t": 12345678,
+                    "p": "65000.00",
+                    "q": "0.01500",
+                    "T": TIMESTAMP_PLACEHOLDER,
+                    "m": true,
+                    "M": true
+                  }
+                }
+                """
+                        .replace("TIMESTAMP_PLACEHOLDER", String.valueOf(farFuture));
+
+        boolean result = parser.parseAndDispatch(payload, listener);
+        assertThat(result).isFalse();
+        verify(listener, never()).onTrade(any());
+    }
+
+    @Test
+    void shouldDropKlineWithNegativePriceOrInvalidTimestamps() {
+        String payload =
+                """
+                {
+                  "stream": "btcusdt@kline_1m",
+                  "data": {
+                    "e": "kline",
+                    "E": 1672515782136,
+                    "s": "BTCUSDT",
+                    "k": {
+                      "t": 1672515839999,
+                      "T": 1672515780000,
+                      "s": "BTCUSDT",
+                      "i": "1m",
+                      "o": "-28500.00",
+                      "c": "28510.50",
+                      "h": "28520.00",
+                      "l": "28490.00",
+                      "v": "10.5000",
+                      "x": true
+                    }
+                  }
+                }
+                """;
+
+        boolean result = parser.parseAndDispatch(payload, listener);
+        assertThat(result).isFalse();
+        verify(listener, never()).onCandle(any());
+    }
+
+    @Test
+    void shouldDropTickerWithNegativePriceOrInvalidHighLow() {
+        String payload =
+                """
+                {
+                  "stream": "btcusdt@ticker",
+                  "data": {
+                    "e": "24hrTicker",
+                    "E": 1672515782136,
+                    "s": "BTCUSDT",
+                    "p": "500.00",
+                    "P": "1.75",
+                    "h": "28000.00",
+                    "l": "29000.00",
+                    "c": "-28500.00",
+                    "v": "1500.00",
+                    "q": "42750000.00",
+                    "b": "28499.50",
+                    "a": "28500.50"
+                  }
+                }
+                """;
+
+        boolean result = parser.parseAndDispatch(payload, listener);
+        assertThat(result).isFalse();
+        verify(listener, never()).onTicker(any());
+    }
+
+    @Test
+    void shouldDropDepthWithNonPositiveLastUpdateId() {
+        String payload =
+                """
+                {
+                  "stream": "btcusdt@depth20@100ms",
+                  "data": {
+                    "lastUpdateId": 0,
+                    "bids": [["28000.00", "1.0"]],
+                    "asks": [["28010.00", "1.0"]]
+                  }
+                }
+                """;
+
+        boolean result = parser.parseAndDispatch(payload, listener);
+        assertThat(result).isFalse();
+        verify(listener, never()).onOrderBook(any());
+    }
+
+    @Test
+    void shouldSkipInvalidPriceLevelsInDepth() {
+        String payload =
+                """
+                {
+                  "stream": "btcusdt@depth20@100ms",
+                  "data": {
+                    "lastUpdateId": 99999,
+                    "bids": [["-28000.00", "1.0"], ["invalid", "1.0"], ["28000.00", "2.0"]],
+                    "asks": [["28010.00", "1.0"]]
+                  }
+                }
+                """;
+
+        boolean result = parser.parseAndDispatch(payload, listener);
+        assertThat(result).isTrue();
+
+        ArgumentCaptor<ReferenceOrderBook> captor =
+                ArgumentCaptor.forClass(ReferenceOrderBook.class);
+        verify(listener).onOrderBook(captor.capture());
+        ReferenceOrderBook book = captor.getValue();
+        // Negative and unparseable levels are filtered out, leaving only the 1 valid bid
+        assertThat(book.bids()).hasSize(1);
+        assertThat(book.bids().get(0).price()).isEqualByComparingTo("28000.00");
+    }
 }

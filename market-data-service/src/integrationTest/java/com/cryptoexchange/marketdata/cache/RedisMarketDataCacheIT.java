@@ -122,7 +122,8 @@ class RedisMarketDataCacheIT {
                         "ticker:BTC_USDT",
                         "ticker:ETH_USDT",
                         "candle:BTC_USDT:1m:live",
-                        "depth:BTC_USDT"));
+                        "depth:BTC_USDT",
+                        "depth:BTC_USDT:seq"));
     }
 
     @Test
@@ -387,5 +388,58 @@ class RedisMarketDataCacheIT {
         assertThat(results)
                 .extracting(RedisTickerCacheDto::symbol)
                 .containsExactlyInAnyOrder("BTC_USDT", "ETH_USDT");
+    }
+
+    @Test
+    @DisplayName(
+            "Verify atomic monotonic sequence guard enforces order and creates :seq key in Redis")
+    void shouldEnforceMonotonicSequenceGuardOnRealRedis() {
+        String depth1 =
+                """
+                {
+                  "stream": "btcusdt@depth20@100ms",
+                  "data": {
+                    "lastUpdateId": 100,
+                    "bids": [["28000.00", "1.0"]],
+                    "asks": [["28010.00", "1.0"]]
+                  }
+                }
+                """;
+        String depthOlder =
+                """
+                {
+                  "stream": "btcusdt@depth20@100ms",
+                  "data": {
+                    "lastUpdateId": 90,
+                    "bids": [["27990.00", "1.0"]],
+                    "asks": [["28020.00", "1.0"]]
+                  }
+                }
+                """;
+        String depthNewer =
+                """
+                {
+                  "stream": "btcusdt@depth20@100ms",
+                  "data": {
+                    "lastUpdateId": 110,
+                    "bids": [["28005.00", "2.0"]],
+                    "asks": [["28015.00", "2.0"]]
+                  }
+                }
+                """;
+
+        parser.parseAndDispatch(depth1, streamListener);
+        assertThat(redisTemplate.opsForValue().get("depth:BTC_USDT:seq")).isEqualTo("100");
+        assertThat(cacheService.getDepth(btcUsdt).orElseThrow().lastUpdateId()).isEqualTo(100L);
+
+        // Older frame must be rejected and not overwrite Redis
+        parser.parseAndDispatch(depthOlder, streamListener);
+        assertThat(redisTemplate.opsForValue().get("depth:BTC_USDT:seq")).isEqualTo("100");
+        assertThat(cacheService.getDepth(btcUsdt).orElseThrow().lastUpdateId()).isEqualTo(100L);
+
+        // Newer frame must be accepted and overwrite Redis
+        parser.parseAndDispatch(depthNewer, streamListener);
+        assertThat(redisTemplate.opsForValue().get("depth:BTC_USDT:seq")).isEqualTo("110");
+        assertThat(cacheService.getDepth(btcUsdt).orElseThrow().lastUpdateId()).isEqualTo(110L);
     }
 }

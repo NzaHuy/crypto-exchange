@@ -50,6 +50,7 @@ public class BinanceWebSocketClient implements SmartLifecycle {
     private ScheduledExecutorService scheduler;
     private ScheduledFuture<?> watchdogTask;
     private ScheduledFuture<?> rolloverTask;
+    private ScheduledFuture<?> candidateTimeoutTask;
     private volatile Instant lastMessageTime = Instant.now();
 
     @Autowired
@@ -126,6 +127,9 @@ public class BinanceWebSocketClient implements SmartLifecycle {
         }
         if (rolloverTask != null) {
             rolloverTask.cancel(true);
+        }
+        if (candidateTimeoutTask != null) {
+            candidateTimeoutTask.cancel(true);
         }
 
         closeSocket(activeSocket.getAndSet(null), "Application shutting down");
@@ -230,6 +234,9 @@ public class BinanceWebSocketClient implements SmartLifecycle {
     }
 
     void handleRolloverCutover(WebSocket newSocket) {
+        if (candidateTimeoutTask != null && !candidateTimeoutTask.isDone()) {
+            candidateTimeoutTask.cancel(false);
+        }
         WebSocket oldSocket = activeSocket.getAndSet(newSocket);
         candidateSocket.compareAndSet(newSocket, null);
         log.info(
@@ -324,8 +331,37 @@ public class BinanceWebSocketClient implements SmartLifecycle {
                             } else {
                                 log.info(
                                         "New rollover connection established. Waiting for first complete data frame to cut over.");
+                                scheduleCandidateTimeout(Duration.ofSeconds(30));
                             }
                         });
+    }
+
+    synchronized void scheduleCandidateTimeout(Duration timeout) {
+        if (!running.get() || scheduler == null || scheduler.isShutdown()) {
+            return;
+        }
+        if (candidateTimeoutTask != null && !candidateTimeoutTask.isDone()) {
+            candidateTimeoutTask.cancel(false);
+        }
+        candidateTimeoutTask =
+                scheduler.schedule(
+                        () -> Thread.startVirtualThread(this::handleCandidateTimeout),
+                        timeout.toMillis(),
+                        TimeUnit.MILLISECONDS);
+    }
+
+    void handleCandidateTimeout() {
+        if (!running.get()) {
+            return;
+        }
+        WebSocket candidate = candidateSocket.getAndSet(null);
+        if (candidate != null) {
+            log.warn(
+                    "Rollover candidate socket timed out after 30s without receiving valid frame. "
+                            + "Aborting candidate socket and retrying rollover in 1 minute.");
+            closeSocket(candidate, "Candidate probe timeout");
+            scheduleRollover(Duration.ofMinutes(1));
+        }
     }
 
     private void handleDisconnection(WebSocket webSocket, String reason, Throwable error) {
@@ -338,6 +374,9 @@ public class BinanceWebSocketClient implements SmartLifecycle {
         if (webSocket == candidateSocket.get()) {
             log.warn(
                     "Rollover candidate socket disconnected before cutover, retrying rollover in 1 minute");
+            if (candidateTimeoutTask != null && !candidateTimeoutTask.isDone()) {
+                candidateTimeoutTask.cancel(false);
+            }
             candidateSocket.compareAndSet(webSocket, null);
             scheduleRollover(Duration.ofMinutes(1));
             return;
@@ -373,6 +412,20 @@ public class BinanceWebSocketClient implements SmartLifecycle {
     /** Package-private hook used by unit tests to inject last message timestamp. */
     void setLastMessageTimeForTesting(Instant time) {
         this.lastMessageTime = time;
+    }
+
+    /** Package-private hook used by unit tests to inject candidate socket state. */
+    void setCandidateSocketForTesting(WebSocket socket) {
+        this.candidateSocket.set(socket);
+    }
+
+    /** Package-private hook used by unit tests to inject candidate timeout task. */
+    void setCandidateTimeoutTaskForTesting(ScheduledFuture<?> task) {
+        this.candidateTimeoutTask = task;
+    }
+
+    ScheduledFuture<?> getCandidateTimeoutTask() {
+        return candidateTimeoutTask;
     }
 
     /** Package-private hook used by unit tests to inject running state. */
