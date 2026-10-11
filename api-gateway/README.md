@@ -10,18 +10,18 @@ flowchart TD
     TraceFilter --> SanitizeFilter["2. HeaderSanitizationFilter (HIGHEST + 1)"]
     SanitizeFilter --> BlockFilter["3. InternalEndpointBlockFilter (HIGHEST + 2)"]
 
-    BlockFilter -.->|Blocked: /internal/** or bypass attempt| ErrorRenderer["ErrorResponseRenderer (403 Forbidden)"]
+    BlockFilter -.->|"Blocked: /internal/** or bypass attempt"| ErrorRenderer["ErrorResponseRenderer (403 Forbidden)"]
     ErrorRenderer -.-> Client
 
     BlockFilter --> WsCheck{"Path is /ws ?"}
     
-    WsCheck -->|Yes: SimpleUrlHandlerMapping (Order -1)| WsHandler["GatewayWebSocketHandler"]
+    WsCheck -->|"Yes: SimpleUrlHandlerMapping - Order -1"| WsHandler["GatewayWebSocketHandler"]
     WsHandler --> JsonRpc["JsonRpcProtocolHandler"]
     JsonRpc --> WsAuth["WebSocketTokenValidator (RS256 JWT)"]
     JsonRpc --> WsRate["WebSocketRateLimiter (Sliding Window 5 msg/s)"]
     JsonRpc --> WsRegistry["WebSocketSubscriptionRegistry"]
 
-    WsCheck -->|No: RouteLocator (Java DSL)| Router["Spring Cloud Gateway Router"]
+    WsCheck -->|"No: RouteLocator - Java DSL"| Router["Spring Cloud Gateway Router"]
 
     subgraph Downstream ["Internal Microservice Network"]
         Auth["auth-service (:8081)"]
@@ -30,12 +30,12 @@ flowchart TD
         Market["market-data-service (:8084)"]
     end
 
-    Router -->|/api/v1/auth/**| Auth
-    Router -->|/api/v1/trading/**| Trading
-    Router -->|/api/v1/wallet/**| Wallet
-    Router -->|/api/v1/market/**| Market
+    Router -->|"/api/v1/auth/**"| Auth
+    Router -->|"/api/v1/trading/**"| Trading
+    Router -->|"/api/v1/wallet/**"| Wallet
+    Router -->|"/api/v1/market/**"| Market
 
-    Router -.->|4xx / 5xx Error| GlobalHandler["GlobalErrorWebExceptionHandler (Order -2)"]
+    Router -.->|"4xx / 5xx Error"| GlobalHandler["GlobalErrorWebExceptionHandler (Order -2)"]
     GlobalHandler -.-> ErrorRenderer
 ```
 
