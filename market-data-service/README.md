@@ -200,8 +200,8 @@ else
     return 0
 end
 ```
-- **Atomicity**: Executed atomically on Redis; older snapshots (`new_update_id <= current_seq`) are rejected (`return 0`).
-- **RAM Fast Path**: Filtered first through an in-memory `ConcurrentHashMap<Symbol, Long>` in Java to reduce unnecessary network round-trips.
+- **Atomicity**: Executed atomically on Redis; older snapshots (`new_update_id <= current_seq`) are rejected (`return 0`), ensuring distributed monotonic ordering across multi-pod replicas without state desynchronization.
+- **Fail-Open Resilience**: If Redis connectivity fails, the error is logged and incremented on Micrometer metric `marketdata.redis.errors` without crashing the ingest pipeline.
 
 ### Cold Start Handling (HTTP 503 vs HTTP 404)
 To avoid Cache Stampede to the database during service startup:

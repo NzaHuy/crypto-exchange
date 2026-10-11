@@ -39,6 +39,7 @@ import org.springframework.stereotype.Component;
 public class BinanceStreamParser {
 
     private static final Logger log = LoggerFactory.getLogger(BinanceStreamParser.class);
+    private static final long MAX_FUTURE_TIMESTAMP_SKEW_MS = 300_000L; // 5 minutes tolerance
 
     private final ObjectMapper objectMapper;
 
@@ -307,7 +308,7 @@ public class BinanceStreamParser {
             return false;
         }
         long now = System.currentTimeMillis();
-        return raw.tradeTime() > 0 && raw.tradeTime() <= now + 300_000L;
+        return isValidTimestamp(raw.tradeTime(), now);
     }
 
     private boolean isValidKline(BinanceRawKlineDetail klineDetail) {
@@ -326,14 +327,14 @@ public class BinanceStreamParser {
                 || klineDetail.volume().compareTo(BigDecimal.ZERO) < 0) {
             return false;
         }
-        if (klineDetail.high().compareTo(klineDetail.low()) < 0) {
+        if (!isValidHighLow(klineDetail.high(), klineDetail.low())) {
             return false;
         }
         long now = System.currentTimeMillis();
         return klineDetail.openTime() > 0
                 && klineDetail.closeTime() > 0
                 && klineDetail.openTime() <= klineDetail.closeTime()
-                && klineDetail.openTime() <= now + 300_000L;
+                && isValidTimestamp(klineDetail.openTime(), now);
     }
 
     private boolean isValidTicker(BinanceRawTicker raw) {
@@ -350,11 +351,19 @@ public class BinanceStreamParser {
                 || raw.volume().compareTo(BigDecimal.ZERO) < 0) {
             return false;
         }
-        if (raw.highPrice().compareTo(raw.lowPrice()) < 0) {
+        if (!isValidHighLow(raw.highPrice(), raw.lowPrice())) {
             return false;
         }
         long now = System.currentTimeMillis();
-        return raw.eventTime() > 0 && raw.eventTime() <= now + 300_000L;
+        return isValidTimestamp(raw.eventTime(), now);
+    }
+
+    private static boolean isValidTimestamp(long timestamp, long now) {
+        return timestamp > 0 && timestamp <= now + MAX_FUTURE_TIMESTAMP_SKEW_MS;
+    }
+
+    private static boolean isValidHighLow(BigDecimal high, BigDecimal low) {
+        return high.compareTo(low) >= 0;
     }
 
     private List<PriceLevel> mapPriceLevels(List<List<String>> levels) {

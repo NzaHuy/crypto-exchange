@@ -73,7 +73,6 @@ public class TickerQueryService {
                                 () -> {
                                     log.debug("Cache miss for supported symbol '{}'", symbol);
                                     return new ServiceUnavailableException(
-                                            ErrorCode.SERVICE_UNAVAILABLE,
                                             "Market data ticker is initializing for symbol '%s'"
                                                     .formatted(symbol.value()));
                                 });

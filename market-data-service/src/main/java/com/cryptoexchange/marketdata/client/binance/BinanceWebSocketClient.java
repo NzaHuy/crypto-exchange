@@ -50,7 +50,8 @@ public class BinanceWebSocketClient implements SmartLifecycle {
     private ScheduledExecutorService scheduler;
     private ScheduledFuture<?> watchdogTask;
     private ScheduledFuture<?> rolloverTask;
-    private ScheduledFuture<?> candidateTimeoutTask;
+    private final AtomicReference<ScheduledFuture<?>> candidateTimeoutTask =
+            new AtomicReference<>();
     private volatile Instant lastMessageTime = Instant.now();
 
     @Autowired
@@ -128,8 +129,9 @@ public class BinanceWebSocketClient implements SmartLifecycle {
         if (rolloverTask != null) {
             rolloverTask.cancel(true);
         }
-        if (candidateTimeoutTask != null) {
-            candidateTimeoutTask.cancel(true);
+        ScheduledFuture<?> timeoutTask = candidateTimeoutTask.getAndSet(null);
+        if (timeoutTask != null) {
+            timeoutTask.cancel(true);
         }
 
         closeSocket(activeSocket.getAndSet(null), "Application shutting down");
@@ -234,9 +236,7 @@ public class BinanceWebSocketClient implements SmartLifecycle {
     }
 
     void handleRolloverCutover(WebSocket newSocket) {
-        if (candidateTimeoutTask != null && !candidateTimeoutTask.isDone()) {
-            candidateTimeoutTask.cancel(false);
-        }
+        cancelCandidateTimeoutTask();
         WebSocket oldSocket = activeSocket.getAndSet(newSocket);
         candidateSocket.compareAndSet(newSocket, null);
         log.info(
@@ -340,14 +340,19 @@ public class BinanceWebSocketClient implements SmartLifecycle {
         if (!running.get() || scheduler == null || scheduler.isShutdown()) {
             return;
         }
-        if (candidateTimeoutTask != null && !candidateTimeoutTask.isDone()) {
-            candidateTimeoutTask.cancel(false);
-        }
-        candidateTimeoutTask =
+        cancelCandidateTimeoutTask();
+        candidateTimeoutTask.set(
                 scheduler.schedule(
                         () -> Thread.startVirtualThread(this::handleCandidateTimeout),
                         timeout.toMillis(),
-                        TimeUnit.MILLISECONDS);
+                        TimeUnit.MILLISECONDS));
+    }
+
+    private void cancelCandidateTimeoutTask() {
+        ScheduledFuture<?> task = candidateTimeoutTask.getAndSet(null);
+        if (task != null && !task.isDone()) {
+            task.cancel(false);
+        }
     }
 
     void handleCandidateTimeout() {
@@ -374,9 +379,7 @@ public class BinanceWebSocketClient implements SmartLifecycle {
         if (webSocket == candidateSocket.get()) {
             log.warn(
                     "Rollover candidate socket disconnected before cutover, retrying rollover in 1 minute");
-            if (candidateTimeoutTask != null && !candidateTimeoutTask.isDone()) {
-                candidateTimeoutTask.cancel(false);
-            }
+            cancelCandidateTimeoutTask();
             candidateSocket.compareAndSet(webSocket, null);
             scheduleRollover(Duration.ofMinutes(1));
             return;
@@ -421,11 +424,11 @@ public class BinanceWebSocketClient implements SmartLifecycle {
 
     /** Package-private hook used by unit tests to inject candidate timeout task. */
     void setCandidateTimeoutTaskForTesting(ScheduledFuture<?> task) {
-        this.candidateTimeoutTask = task;
+        this.candidateTimeoutTask.set(task);
     }
 
     ScheduledFuture<?> getCandidateTimeoutTask() {
-        return candidateTimeoutTask;
+        return candidateTimeoutTask.get();
     }
 
     /** Package-private hook used by unit tests to inject running state. */
