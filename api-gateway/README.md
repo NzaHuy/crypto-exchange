@@ -168,11 +168,11 @@ flowchart LR
     subgraph Ingress ["API Gateway Perimeter"]
         direction TB
         WS["WebSocket Ingress (/ws)"] --> WsLimit["In-Memory Sliding Window<br/>(5 control msgs/sec per session)"]
-        REST["REST Ingress (/api/v1/**)"] --> RestLimit["Upcoming Distributed Limiters<br/>(Redis + Lua Token Bucket)"]
+        REST["REST Ingress (/api/v1/**)"] --> RestLimit["Distributed Token Bucket<br/>(Redis + Lua Scripts)"]
     end
     
-    RestLimit -.-> Issue49["Issue #49: IP-based REST limiter"]
-    RestLimit -.-> Issue50["Issue #50: User-based REST limiter"]
+    RestLimit --> IpLimit["IP-based Rate Limiter<br/>(DDoS & Public Route Protection)"]
+    RestLimit --> UserLimit["User-based Tiered Limiter<br/>(Authenticated Financial Operations)"]
 ```
 
 1. **WebSocket Control Frame Limiting**:
@@ -180,9 +180,9 @@ flowchart LR
    - Throttles control requests exceeding 5 messages per second per session (configurable via `gateway.websocket.max-control-messages-per-second`).
    - Responds with JSON-RPC error code `-32000` (`Rate limit exceeded`).
 2. **REST Ingress Rate Limiting**:
-   - Perimeter REST protection is delegated to dedicated upcoming issues:
-     - **#49**: IP-based rate limiting defending against DDoS and unauthenticated brute force attacks.
-     - **#50**: User-based tiered rate limiting for authenticated financial endpoints (e.g. order placement vs reading market tickers).
+   - Distributed Token Bucket rate limiting via Redis and atomic Lua scripts:
+     - **IP-based Limiter**: Protects public endpoints and authentication routes against DDoS, credential stuffing, and unauthenticated brute-force attacks.
+     - **User-based Tiered Limiter**: Enforces tiered throughput quotas for authenticated financial operations (e.g. order placement vs. reading market tickers).
 
 ---
 
@@ -286,18 +286,9 @@ Spring Boot Actuator endpoints are exposed for platform health and metrics monit
 # Execute integration tests (WireMock & WebTestClient)
 ./gradlew :api-gateway:integrationTest
 
-# Generate JaCoCo coverage report (Enforces >= 90% coverage)
+# Generate JaCoCo coverage report
 ./gradlew :api-gateway:jacocoTestReport
 
 # Run static analysis and formatting checks
 ./gradlew :api-gateway:checkstyleMain :api-gateway:checkstyleTest :api-gateway:checkstyleIntegrationTest :api-gateway:spotbugsMain :api-gateway:spotlessCheck
 ```
-
----
-
-## References
-
-- [Root Architecture Overview](../README.md)
-- [Ubiquitous Language & Domain Context](../CONTEXT.md)
-- [ADR 0013: Zero-Lombok & Idiomatic Java 21](../docs/adr/0013-zero-lombok-and-idiomatic-java-21-conventions.md)
-- [ADR 0014: Gateway CORS Configuration](../docs/adr/0014-gateway-cors-configuration.md)
