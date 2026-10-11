@@ -24,17 +24,17 @@ public class HeaderSanitizationFilter implements WebFilter, Ordered {
 
     private static final Logger log = LoggerFactory.getLogger(HeaderSanitizationFilter.class);
 
-    public static final String X_ORIGINAL_URL = "X-Original-URL";
-    public static final String X_REWRITE_URL = "X-Rewrite-URL";
-    public static final String X_FORWARDED_PREFIX = "X-Forwarded-Prefix";
+    public static final String X_ORIGINAL_URL = HeaderConstants.X_ORIGINAL_URL;
+    public static final String X_REWRITE_URL = HeaderConstants.X_REWRITE_URL;
+    public static final String X_FORWARDED_PREFIX = HeaderConstants.X_FORWARDED_PREFIX;
 
     private static final List<String> SENSITIVE_HEADERS =
             List.of(
                     HeaderConstants.X_USER_ID,
                     HeaderConstants.X_USER_ROLE,
-                    X_ORIGINAL_URL,
-                    X_REWRITE_URL,
-                    X_FORWARDED_PREFIX);
+                    HeaderConstants.X_ORIGINAL_URL,
+                    HeaderConstants.X_REWRITE_URL,
+                    HeaderConstants.X_FORWARDED_PREFIX);
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {

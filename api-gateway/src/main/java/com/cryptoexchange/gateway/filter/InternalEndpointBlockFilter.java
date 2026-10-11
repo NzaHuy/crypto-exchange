@@ -32,8 +32,6 @@ public class InternalEndpointBlockFilter implements WebFilter, Ordered {
     private static final String INTERNAL_PATH_SEGMENT = "/internal/";
     private static final Pattern MATRIX_PARAM_PATTERN = Pattern.compile(";[^/]*");
     private static final Pattern MULTIPLE_SLASHES_PATTERN = Pattern.compile("/+");
-    private static final Pattern SERVICE_INTERNAL_ROOT_PATTERN =
-            Pattern.compile("^/api/v[0-9]+/[^/]+/internal$");
     private static final int MAX_DECODE_PASSES = 3;
 
     private final ErrorResponseRenderer errorResponseRenderer;
@@ -103,7 +101,7 @@ public class InternalEndpointBlockFilter implements WebFilter, Ordered {
 
         return path.equals(INTERNAL_PATH_PREFIX)
                 || path.contains(INTERNAL_PATH_SEGMENT)
-                || SERVICE_INTERNAL_ROOT_PATTERN.matcher(path).matches();
+                || path.endsWith(INTERNAL_PATH_PREFIX);
     }
 
     private String canonicalizePath(String path) {

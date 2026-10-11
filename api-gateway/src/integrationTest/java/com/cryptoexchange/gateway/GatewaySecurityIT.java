@@ -11,6 +11,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.cryptoexchange.common.constant.HeaderConstants;
 import com.cryptoexchange.common.response.ApiErrorResponse;
 import com.cryptoexchange.gateway.filter.HeaderSanitizationFilter;
+import com.cryptoexchange.gateway.websocket.TestJwtUtils;
+import com.cryptoexchange.gateway.websocket.TestWebSocketClientSession;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.tomakehurst.wiremock.WireMockServer;
@@ -18,13 +20,8 @@ import io.jsonwebtoken.Jwts;
 import java.net.URI;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
-import java.security.PublicKey;
 import java.time.Instant;
-import java.util.Base64;
 import java.util.Date;
-import java.util.concurrent.BlockingQueue;
-import java.util.concurrent.LinkedBlockingQueue;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -38,11 +35,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.reactive.server.WebTestClient;
-import org.springframework.web.reactive.socket.WebSocketMessage;
 import org.springframework.web.reactive.socket.client.ReactorNettyWebSocketClient;
-import reactor.core.Disposable;
-import reactor.core.publisher.Mono;
-import reactor.core.publisher.Sinks;
 
 /**
  * Comprehensive security integration tests for API Gateway perimeter defense, OWASP bypass
@@ -85,14 +78,8 @@ class GatewaySecurityIT {
         registry.add("gateway.routes.trading-service-url", () -> wireMockServer.baseUrl());
         registry.add("gateway.routes.wallet-service-url", () -> wireMockServer.baseUrl());
         registry.add("gateway.routes.market-data-service-url", () -> wireMockServer.baseUrl());
-        registry.add("jwt.public-key", () -> toPem(testKeyPair.getPublic()));
+        registry.add("jwt.public-key", () -> TestJwtUtils.toPem(testKeyPair.getPublic()));
         registry.add("jwt.issuer", () -> "crypto-exchange");
-    }
-
-    private static String toPem(PublicKey key) {
-        return "-----BEGIN PUBLIC KEY-----\n"
-                + Base64.getMimeEncoder(64, new byte[] {'\n'}).encodeToString(key.getEncoded())
-                + "\n-----END PUBLIC KEY-----";
     }
 
     @BeforeEach
@@ -124,6 +111,7 @@ class GatewaySecurityIT {
                 "/api/v1/wallet///internal/reserve",
                 "/api/v1/wallet//internal//reserve",
                 "/api/v1/wallet;matrix=test/internal",
+                "/api/v1/wallet/transfers/internal",
                 "/api/v1/wallet/internal?asset=BTC",
                 "/API/V1/WALLET/INTERNAL/RESERVE",
                 "/api/v1/wallet%00internal"
@@ -190,7 +178,7 @@ class GatewaySecurityIT {
     @Test
     @DisplayName("Should saturate and throttle WebSocket control message flood (>5 msg/s)")
     void shouldThrottleWebSocketRateLimitSaturation() throws Exception {
-        try (WsSession ws = new WsSession(wsClient, wsUri)) {
+        try (TestWebSocketClientSession ws = new TestWebSocketClientSession(wsClient, wsUri)) {
             String pingMessage = "{\"method\":\"PING\",\"id\":1}";
             for (int i = 0; i < 5; i++) {
                 ws.send(pingMessage);
@@ -215,7 +203,7 @@ class GatewaySecurityIT {
     @Test
     @DisplayName("Should reject tampered, expired, and non-ACCESS tokens on WebSocket AUTH")
     void shouldRejectTamperedAndExpiredTokensOnWsAuth() throws Exception {
-        try (WsSession ws = new WsSession(wsClient, wsUri)) {
+        try (TestWebSocketClientSession ws = new TestWebSocketClientSession(wsClient, wsUri)) {
             // 1. Forged signature
             KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
             kpg.initialize(2048);
@@ -271,46 +259,6 @@ class GatewaySecurityIT {
             assertThat(refreshResp).isNotNull();
             JsonNode refreshNode = objectMapper.readTree(refreshResp);
             assertThat(refreshNode.get("error").get("code").asInt()).isEqualTo(-32001);
-        }
-    }
-
-    private static class WsSession implements AutoCloseable {
-        final BlockingQueue<String> incomingMessages = new LinkedBlockingQueue<>();
-        final Sinks.Many<String> outgoingSink = Sinks.many().unicast().onBackpressureBuffer();
-        final Disposable subscription;
-
-        WsSession(ReactorNettyWebSocketClient client, URI uri) {
-            this.subscription =
-                    client.execute(
-                                    uri,
-                                    session -> {
-                                        Mono<Void> send =
-                                                session.send(
-                                                        outgoingSink
-                                                                .asFlux()
-                                                                .map(session::textMessage));
-                                        Mono<Void> receive =
-                                                session.receive()
-                                                        .map(WebSocketMessage::getPayloadAsText)
-                                                        .doOnNext(incomingMessages::offer)
-                                                        .then();
-                                        return Mono.when(send, receive);
-                                    })
-                            .subscribe();
-        }
-
-        void send(String message) {
-            outgoingSink.tryEmitNext(message);
-        }
-
-        String receive(long timeoutSeconds) throws InterruptedException {
-            return incomingMessages.poll(timeoutSeconds, TimeUnit.SECONDS);
-        }
-
-        @Override
-        public void close() {
-            outgoingSink.tryEmitComplete();
-            subscription.dispose();
         }
     }
 }

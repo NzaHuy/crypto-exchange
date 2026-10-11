@@ -27,6 +27,15 @@ public final class HeaderConstants {
     /** Standard W3C distributed tracing context propagation header. */
     public static final String TRACEPARENT = "traceparent";
 
+    /** Reverse proxy original URL override header stripped at API Gateway. */
+    public static final String X_ORIGINAL_URL = "X-Original-URL";
+
+    /** Reverse proxy rewrite URL override header stripped at API Gateway. */
+    public static final String X_REWRITE_URL = "X-Rewrite-URL";
+
+    /** Reverse proxy forwarded prefix header stripped at API Gateway. */
+    public static final String X_FORWARDED_PREFIX = "X-Forwarded-Prefix";
+
     private HeaderConstants() {
         // Prevent instantiation of constant utility class
     }

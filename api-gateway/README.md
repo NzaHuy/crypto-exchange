@@ -194,7 +194,7 @@ All HTTP errors and gateway exceptions are captured by `GlobalErrorWebExceptionH
 {
   "status": 403,
   "code": "FORBIDDEN",
-  "message": "Access to internal endpoints is forbidden",
+  "message": "Access to internal endpoints is blocked at API Gateway",
   "timestamp": 1727254500000,
   "path": "/api/v1/wallet/internal/reserve",
   "traceId": "c8a14b9812345678abcdef0123456789",

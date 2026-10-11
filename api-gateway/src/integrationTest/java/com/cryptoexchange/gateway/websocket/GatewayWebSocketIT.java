@@ -9,14 +9,9 @@ import io.jsonwebtoken.Jwts;
 import java.net.URI;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
-import java.security.PublicKey;
 import java.time.Instant;
-import java.util.Base64;
 import java.util.Date;
 import java.util.Map;
-import java.util.concurrent.BlockingQueue;
-import java.util.concurrent.LinkedBlockingQueue;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -27,11 +22,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.web.reactive.socket.WebSocketMessage;
 import org.springframework.web.reactive.socket.client.ReactorNettyWebSocketClient;
-import reactor.core.Disposable;
-import reactor.core.publisher.Mono;
-import reactor.core.publisher.Sinks;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class GatewayWebSocketIT {
@@ -55,14 +46,8 @@ class GatewayWebSocketIT {
 
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) {
-        registry.add("jwt.public-key", () -> toPem(testKeyPair.getPublic()));
+        registry.add("jwt.public-key", () -> TestJwtUtils.toPem(testKeyPair.getPublic()));
         registry.add("jwt.issuer", () -> "crypto-exchange");
-    }
-
-    private static String toPem(PublicKey key) {
-        return "-----BEGIN PUBLIC KEY-----\n"
-                + Base64.getMimeEncoder(64, new byte[] {'\n'}).encodeToString(key.getEncoded())
-                + "\n-----END PUBLIC KEY-----";
     }
 
     @BeforeEach
@@ -77,50 +62,10 @@ class GatewayWebSocketIT {
         // Allow in-flight connections to terminate and clean up
     }
 
-    private static class WsClientSession implements AutoCloseable {
-        final BlockingQueue<String> incomingMessages = new LinkedBlockingQueue<>();
-        final Sinks.Many<String> outgoingSink = Sinks.many().unicast().onBackpressureBuffer();
-        final Disposable subscription;
-
-        WsClientSession(ReactorNettyWebSocketClient client, URI uri) {
-            this.subscription =
-                    client.execute(
-                                    uri,
-                                    session -> {
-                                        Mono<Void> send =
-                                                session.send(
-                                                        outgoingSink
-                                                                .asFlux()
-                                                                .map(session::textMessage));
-                                        Mono<Void> receive =
-                                                session.receive()
-                                                        .map(WebSocketMessage::getPayloadAsText)
-                                                        .doOnNext(incomingMessages::offer)
-                                                        .then();
-                                        return Mono.when(send, receive);
-                                    })
-                            .subscribe();
-        }
-
-        void send(String message) {
-            outgoingSink.tryEmitNext(message);
-        }
-
-        String receive(long timeoutSeconds) throws InterruptedException {
-            return incomingMessages.poll(timeoutSeconds, TimeUnit.SECONDS);
-        }
-
-        @Override
-        public void close() {
-            outgoingSink.tryEmitComplete();
-            subscription.dispose();
-        }
-    }
-
     @Test
     @DisplayName("Should connect to /ws, send PING, and receive PONG with jsonrpc 2.0")
     void connectAndPing_shouldReturnPong() throws Exception {
-        try (WsClientSession ws = new WsClientSession(client, wsUri)) {
+        try (TestWebSocketClientSession ws = new TestWebSocketClientSession(client, wsUri)) {
             ws.send("{\"method\":\"PING\",\"id\":1}");
 
             String response = ws.receive(5);
@@ -146,7 +91,7 @@ class GatewayWebSocketIT {
     @Test
     @DisplayName("Should handle full subscription lifecycle: subscribe -> list -> unsubscribe")
     void subscriptionLifecycle_shouldTrackAndModifyActiveStreams() throws Exception {
-        try (WsClientSession ws = new WsClientSession(client, wsUri)) {
+        try (TestWebSocketClientSession ws = new TestWebSocketClientSession(client, wsUri)) {
             // 1. Subscribe
             ws.send(
                     "{\"method\":\"SUBSCRIBE\",\"params\":[\"btcusdt@trade\",\"ethusdt@ticker\"],\"id\":2}");
@@ -205,8 +150,9 @@ class GatewayWebSocketIT {
     @DisplayName(
             "Should broadcast stream messages in {stream, data} wrapper only to subscribed clients")
     void broadcast_shouldDeliverMessageInWrapperFormatOnlyToSubscribedClients() throws Exception {
-        try (WsClientSession client1 = new WsClientSession(client, wsUri);
-                WsClientSession client2 = new WsClientSession(client, wsUri)) {
+        try (TestWebSocketClientSession client1 = new TestWebSocketClientSession(client, wsUri);
+                TestWebSocketClientSession client2 =
+                        new TestWebSocketClientSession(client, wsUri)) {
 
             // Client 1 subscribes to btcusdt@trade
             client1.send("{\"method\":\"SUBSCRIBE\",\"params\":[\"btcusdt@trade\"],\"id\":10}");
@@ -240,7 +186,7 @@ class GatewayWebSocketIT {
     @Test
     @DisplayName("Should return standard JSON-RPC 2.0 error for malformed JSON")
     void malformedJson_shouldReturnParseError() throws Exception {
-        try (WsClientSession ws = new WsClientSession(client, wsUri)) {
+        try (TestWebSocketClientSession ws = new TestWebSocketClientSession(client, wsUri)) {
             ws.send("not-valid-json");
 
             String response = ws.receive(5);
@@ -257,7 +203,7 @@ class GatewayWebSocketIT {
     @Test
     @DisplayName("Should return INVALID_PARAMS error when stream syntax does not match pattern")
     void invalidStreamPattern_shouldReturnInvalidParamsError() throws Exception {
-        try (WsClientSession ws = new WsClientSession(client, wsUri)) {
+        try (TestWebSocketClientSession ws = new TestWebSocketClientSession(client, wsUri)) {
             ws.send("{\"method\":\"SUBSCRIBE\",\"params\":[\"INVALID_STREAM\"],\"id\":99}");
 
             String response = ws.receive(5);
@@ -274,7 +220,7 @@ class GatewayWebSocketIT {
     @DisplayName(
             "Should enforce RS256 signature verification for AUTH, and deliver private broadcast")
     void authAndPrivateStream_shouldEnforceAuthAndDeliverPrivateBroadcast() throws Exception {
-        try (WsClientSession ws = new WsClientSession(client, wsUri)) {
+        try (TestWebSocketClientSession ws = new TestWebSocketClientSession(client, wsUri)) {
             // 1. Try to subscribe to private stream before AUTH -> should return UNAUTHORIZED
             // (-32001)
             ws.send("{\"method\":\"SUBSCRIBE\",\"params\":[\"account@order\"],\"id\":40}");
@@ -367,7 +313,7 @@ class GatewayWebSocketIT {
     @Test
     @DisplayName("Should enforce rate limiting of 5 messages per second over WebSocket")
     void rateLimiting_shouldThrottleExcessiveMessages() throws Exception {
-        try (WsClientSession ws = new WsClientSession(client, wsUri)) {
+        try (TestWebSocketClientSession ws = new TestWebSocketClientSession(client, wsUri)) {
             String ping = "{\"method\":\"PING\",\"id\":1}";
             for (int i = 0; i < 5; i++) {
                 ws.send(ping);

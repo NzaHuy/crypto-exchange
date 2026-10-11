@@ -40,13 +40,7 @@ class InternalEndpointBlockFilterTest {
     }
 
     @ParameterizedTest
-    @ValueSource(
-            strings = {
-                "/api/v1/auth/login",
-                "/api/v1/wallet/transfers/internal",
-                "/api/v1/market/stats/internal",
-                "/api/v1/trading/orders/internal-audit"
-            })
+    @ValueSource(strings = {"/api/v1/auth/login", "/api/v1/trading/orders/internal-audit"})
     @DisplayName("Should pass non-internal requests downstream")
     void shouldPassNonInternalRequests(String path) {
         MockServerWebExchange exchange =
@@ -64,6 +58,8 @@ class InternalEndpointBlockFilterTest {
                 "/internal/v1/wallets/reserve",
                 "/api/v1/wallet/internal",
                 "/api/v1/wallet/internal/",
+                "/api/v1/wallet/transfers/internal",
+                "/api/v1/market/stats/internal",
                 "/Internal/v1/wallets/reserve",
                 "/internal;jsessionid=123/v1/wallets/reserve",
                 "/api/v1/wallet/internal;matrix=val",
