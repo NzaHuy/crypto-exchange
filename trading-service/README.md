@@ -33,7 +33,7 @@ flowchart TD
         KafkaMsg["OrderPlacementCommand\n(Partitioned by Symbol)"]
     end
 
-    subgraph TradingService ["trading-service (:8083)"]
+    subgraph TradingService ["trading-service (:8082)"]
         subgraph EventLoop ["Single-Threaded Trading Actor per Symbol"]
             Dispatcher["Single-Threaded Event Loop\n(Lock-Free, Synchronized-Free)"]
             OrderBook["OrderBook (BTC_USDT)\n- FastUtil RBTreeMap (Bids & Asks)\n- Intrusive PriceBucket (FIFO)\n- FastUtil OpenHashMap (O(1) lookup)"]

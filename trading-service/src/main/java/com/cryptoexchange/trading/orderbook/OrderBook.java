@@ -161,11 +161,17 @@ public class OrderBook {
         }
 
         if (order.getSide() == OrderSide.BUY) {
-            this.totalBidVolume =
-                    Math.subtractExact(this.totalBidVolume, order.getRemainingQuantity());
+            long newTotal = Math.subtractExact(this.totalBidVolume, order.getRemainingQuantity());
+            if (newTotal < 0) {
+                throw new IllegalStateException("totalBidVolume cannot become negative");
+            }
+            this.totalBidVolume = newTotal;
         } else {
-            this.totalAskVolume =
-                    Math.subtractExact(this.totalAskVolume, order.getRemainingQuantity());
+            long newTotal = Math.subtractExact(this.totalAskVolume, order.getRemainingQuantity());
+            if (newTotal < 0) {
+                throw new IllegalStateException("totalAskVolume cannot become negative");
+            }
+            this.totalAskVolume = newTotal;
         }
 
         order.setStatus(OrderStatus.CANCELLED);
@@ -179,15 +185,17 @@ public class OrderBook {
     void validateInvariants() {
         long calculatedBidVolume = 0L;
         int calculatedBidOrders = 0;
-        long lastBidPrice = Long.MAX_VALUE;
+        long lastBidPrice = -1L;
+        boolean firstBid = true;
 
         for (Long2ObjectMap.Entry<PriceBucket> entry : bids.long2ObjectEntrySet()) {
             long price = entry.getLongKey();
             PriceBucket bucket = entry.getValue();
-            if (price >= lastBidPrice) {
+            if (!firstBid && price >= lastBidPrice) {
                 throw new IllegalStateException("Bids must be strictly descending by price");
             }
             lastBidPrice = price;
+            firstBid = false;
             bucket.validateInvariants();
             calculatedBidVolume = Math.addExact(calculatedBidVolume, bucket.getTotalVolume());
             calculatedBidOrders += bucket.getOrderCount();
@@ -195,15 +203,17 @@ public class OrderBook {
 
         long calculatedAskVolume = 0L;
         int calculatedAskOrders = 0;
-        long lastAskPrice = 0L;
+        long lastAskPrice = -1L;
+        boolean firstAsk = true;
 
         for (Long2ObjectMap.Entry<PriceBucket> entry : asks.long2ObjectEntrySet()) {
             long price = entry.getLongKey();
             PriceBucket bucket = entry.getValue();
-            if (price <= lastAskPrice) {
+            if (!firstAsk && price <= lastAskPrice) {
                 throw new IllegalStateException("Asks must be strictly ascending by price");
             }
             lastAskPrice = price;
+            firstAsk = false;
             bucket.validateInvariants();
             calculatedAskVolume = Math.addExact(calculatedAskVolume, bucket.getTotalVolume());
             calculatedAskOrders += bucket.getOrderCount();

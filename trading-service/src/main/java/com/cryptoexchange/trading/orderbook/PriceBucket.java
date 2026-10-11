@@ -68,6 +68,9 @@ final class PriceBucket {
         }
 
         long newTotalVolume = Math.subtractExact(this.totalVolume, order.getRemainingQuantity());
+        if (newTotalVolume < 0) {
+            throw new IllegalStateException("Bucket totalVolume cannot become negative");
+        }
 
         if (order.prev != null) {
             order.prev.next = order.next;

@@ -452,6 +452,31 @@ class OrderBookTest {
             assertThat(orderBook.getTotalBidVolume()).isEqualTo(Long.MAX_VALUE - 10);
             orderBook.validateInvariants();
         }
+
+        @Test
+        @DisplayName(
+                "supports extreme boundary prices including Long.MAX_VALUE and 1 satoshi price")
+        void boundaryPricesInvariants() {
+            Order maxPriceBid = createBuyOrder(1L, Long.MAX_VALUE, FixedPoint.SCALE, 100L);
+            orderBook.addRestingOrder(maxPriceBid);
+            assertThat(orderBook.getBestBid()).isEqualTo(Long.MAX_VALUE);
+            orderBook.validateInvariants();
+
+            Order lowerBid = createBuyOrder(2L, Long.MAX_VALUE - 1, FixedPoint.SCALE, 200L);
+            orderBook.addRestingOrder(lowerBid);
+            orderBook.validateInvariants();
+
+            // Clear book
+            orderBook.cancelOrder(1L);
+            orderBook.cancelOrder(2L);
+            orderBook.validateInvariants();
+
+            // Add ask at minimum positive price (1 satoshi)
+            Order minPriceAsk = createSellOrder(3L, 1L, FixedPoint.SCALE, 300L);
+            orderBook.addRestingOrder(minPriceAsk);
+            assertThat(orderBook.getBestAsk()).isEqualTo(1L);
+            orderBook.validateInvariants();
+        }
     }
 
     @Nested

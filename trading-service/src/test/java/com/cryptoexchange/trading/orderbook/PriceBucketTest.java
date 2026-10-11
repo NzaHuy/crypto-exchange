@@ -350,5 +350,21 @@ class PriceBucketTest {
             bucket.tail = o2;
             bucket.validateInvariants();
         }
+
+        @Test
+        @DisplayName("rejects removal resulting in negative volume")
+        void rejectsNegativeVolumeOnRemoval() throws Exception {
+            Order o1 = createOrder(1L, FixedPoint.SCALE, 1000L);
+            bucket.append(o1);
+
+            // Artificially corrupt totalVolume to be less than order quantity
+            java.lang.reflect.Field field = PriceBucket.class.getDeclaredField("totalVolume");
+            field.setAccessible(true);
+            field.setLong(bucket, FixedPoint.SCALE / 2);
+
+            assertThatThrownBy(() -> bucket.remove(o1))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("Bucket totalVolume cannot become negative");
+        }
     }
 }
