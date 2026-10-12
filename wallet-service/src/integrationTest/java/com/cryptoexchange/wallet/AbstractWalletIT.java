@@ -5,7 +5,6 @@ import java.math.BigDecimal;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.util.UUID;
-import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -44,24 +43,19 @@ public abstract class AbstractWalletIT {
             registry.add("spring.datasource.password", () -> "crypto_secret");
         } else {
             log.info("Local PostgreSQL not reachable on port 5432. Starting Testcontainer...");
-            if (container == null) {
-                PostgreSQLContainer<?> pg = new PostgreSQLContainer<>(TIMESCALE_IMAGE);
-                pg.withDatabaseName("wallet_db");
-                pg.withUsername("crypto_admin");
-                pg.withPassword("crypto_secret");
-                pg.start();
-                container = pg;
+            synchronized (AbstractWalletIT.class) {
+                if (container == null || !container.isRunning()) {
+                    PostgreSQLContainer<?> pg = new PostgreSQLContainer<>(TIMESCALE_IMAGE);
+                    pg.withDatabaseName("wallet_db");
+                    pg.withUsername("crypto_admin");
+                    pg.withPassword("crypto_secret");
+                    pg.start();
+                    container = pg;
+                }
             }
             registry.add("spring.datasource.url", container::getJdbcUrl);
             registry.add("spring.datasource.username", container::getUsername);
             registry.add("spring.datasource.password", container::getPassword);
-        }
-    }
-
-    @AfterAll
-    static void tearDownBase() {
-        if (container != null) {
-            container.stop();
         }
     }
 
