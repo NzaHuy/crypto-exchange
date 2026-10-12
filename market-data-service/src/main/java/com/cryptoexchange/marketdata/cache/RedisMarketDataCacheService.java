@@ -18,11 +18,11 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Service;
 
 /**
@@ -49,10 +49,22 @@ public class RedisMarketDataCacheService implements MarketDataStreamListener {
     private static final String CANDLE_KEY_PREFIX = "candle:";
     private static final String DEPTH_KEY_PREFIX = "depth:";
 
+    private static final String DEPTH_ATOMIC_WRITE_LUA =
+            """
+            local current_seq = redis.call('GET', KEYS[2])
+            if not current_seq or tonumber(ARGV[2]) > tonumber(current_seq) then
+                redis.call('SET', KEYS[1], ARGV[1])
+                redis.call('SET', KEYS[2], ARGV[2])
+                return 1
+            else
+                return 0
+            end
+            """;
+
     private final StringRedisTemplate redisTemplate;
     private final ObjectMapper objectMapper;
     private final Counter redisErrorCounter;
-    private final ConcurrentMap<Symbol, Long> lastDepthUpdateIds = new ConcurrentHashMap<>();
+    private final RedisScript<Long> depthAtomicWriteScript;
 
     public RedisMarketDataCacheService(
             StringRedisTemplate redisTemplate,
@@ -61,6 +73,10 @@ public class RedisMarketDataCacheService implements MarketDataStreamListener {
         this.redisTemplate =
                 Objects.requireNonNull(redisTemplate, "redisTemplate must not be null");
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper must not be null");
+        DefaultRedisScript<Long> script = new DefaultRedisScript<>();
+        script.setScriptText(DEPTH_ATOMIC_WRITE_LUA);
+        script.setResultType(Long.class);
+        this.depthAtomicWriteScript = script;
         this.redisErrorCounter =
                 Objects.requireNonNull(meterRegistry, "meterRegistry must not be null")
                         .map(
@@ -105,21 +121,37 @@ public class RedisMarketDataCacheService implements MarketDataStreamListener {
     @Override
     public void onOrderBook(ReferenceOrderBook orderBook) {
         Objects.requireNonNull(orderBook, "orderBook must not be null");
-        long updateId = orderBook.lastUpdateId();
-        Long prevId = lastDepthUpdateIds.get(orderBook.symbol());
-        if (prevId != null && updateId < prevId) {
-            log.warn(
-                    "Dropping out-of-order depth snapshot for {}: incoming lastUpdateId={} < current={}",
-                    orderBook.symbol(),
-                    updateId,
-                    prevId);
-            return;
-        }
-        lastDepthUpdateIds.put(orderBook.symbol(), updateId);
-        writeSnapshot(
-                "depth",
-                buildDepthKey(orderBook.symbol()),
+        writeDepthSnapshot(
+                orderBook.symbol(),
+                orderBook.lastUpdateId(),
                 RedisOrderBookCacheDto.fromDomain(orderBook));
+    }
+
+    private void writeDepthSnapshot(Symbol symbol, long updateId, RedisOrderBookCacheDto dto) {
+        String key = buildDepthKey(symbol);
+        String seqKey = buildDepthSeqKey(symbol);
+        try {
+            String json = objectMapper.writeValueAsString(dto);
+            Long result =
+                    redisTemplate.execute(
+                            depthAtomicWriteScript,
+                            List.of(key, seqKey),
+                            json,
+                            String.valueOf(updateId));
+            if (result != null && result == 1L) {
+                log.trace(
+                        "Updated Redis depth cache for key '{}' with lastUpdateId {}",
+                        key,
+                        updateId);
+            } else {
+                log.warn(
+                        "Redis rejected out-of-order depth snapshot for {}: incoming updateId={} <= existing sequence",
+                        symbol,
+                        updateId);
+            }
+        } catch (JsonProcessingException | RuntimeException e) {
+            handleError("depth", key, e);
+        }
     }
 
     private void writeSnapshot(String operation, String key, Object dto) {
@@ -218,6 +250,10 @@ public class RedisMarketDataCacheService implements MarketDataStreamListener {
 
     public static String buildDepthKey(Symbol symbol) {
         return DEPTH_KEY_PREFIX + symbol.value();
+    }
+
+    public static String buildDepthSeqKey(Symbol symbol) {
+        return DEPTH_KEY_PREFIX + symbol.value() + ":seq";
     }
 
     private Optional<String> getRaw(String key) {

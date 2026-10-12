@@ -7,6 +7,7 @@ import com.cryptoexchange.marketdata.cache.RedisMarketDataCacheService;
 import com.cryptoexchange.marketdata.cache.dto.RedisTickerCacheDto;
 import com.cryptoexchange.marketdata.client.binance.config.BinanceProperties;
 import com.cryptoexchange.marketdata.dto.response.TickerResponse;
+import com.cryptoexchange.marketdata.exception.ServiceUnavailableException;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -71,9 +72,8 @@ public class TickerQueryService {
                         .orElseThrow(
                                 () -> {
                                     log.debug("Cache miss for supported symbol '{}'", symbol);
-                                    return new ResourceNotFoundException(
-                                            ErrorCode.RESOURCE_NOT_FOUND,
-                                            "Market data ticker not yet available for symbol '%s'"
+                                    return new ServiceUnavailableException(
+                                            "Market data ticker is initializing for symbol '%s'"
                                                     .formatted(symbol.value()));
                                 });
 

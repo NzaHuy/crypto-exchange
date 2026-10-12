@@ -3,6 +3,7 @@ package com.cryptoexchange.marketdata.cache;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -41,6 +42,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.QueryTimeoutException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.data.redis.core.script.RedisScript;
 
 @ExtendWith(MockitoExtension.class)
 class RedisMarketDataCacheServiceTest {
@@ -193,10 +195,22 @@ class RedisMarketDataCacheServiceTest {
                                 new PriceLevel(new BigDecimal("28520.00"), new BigDecimal("1.2"))),
                         timestamp);
 
+        when(redisTemplate.execute(
+                        any(RedisScript.class),
+                        eq(List.of("depth:BTC_USDT", "depth:BTC_USDT:seq")),
+                        anyString(),
+                        eq("12345678")))
+                .thenReturn(1L);
+
         cacheService.onOrderBook(orderBook);
 
         ArgumentCaptor<String> jsonCaptor = ArgumentCaptor.forClass(String.class);
-        verify(valueOperations).set(eq("depth:BTC_USDT"), jsonCaptor.capture());
+        verify(redisTemplate)
+                .execute(
+                        any(RedisScript.class),
+                        eq(List.of("depth:BTC_USDT", "depth:BTC_USDT:seq")),
+                        jsonCaptor.capture(),
+                        eq("12345678"));
 
         RedisOrderBookCacheDto cached =
                 objectMapper.readValue(jsonCaptor.getValue(), RedisOrderBookCacheDto.class);
@@ -419,16 +433,78 @@ class RedisMarketDataCacheServiceTest {
                         List.of(new PriceLevel(new BigDecimal("28515.00"), BigDecimal.ONE)),
                         Instant.now());
 
+        // First update accepted by Redis Lua
+        when(redisTemplate.execute(
+                        any(RedisScript.class),
+                        eq(List.of("depth:BTC_USDT", "depth:BTC_USDT:seq")),
+                        anyString(),
+                        eq("200")))
+                .thenReturn(1L);
+
+        // Older out-of-order update rejected by Redis Lua
+        when(redisTemplate.execute(
+                        any(RedisScript.class),
+                        eq(List.of("depth:BTC_USDT", "depth:BTC_USDT:seq")),
+                        anyString(),
+                        eq("150")))
+                .thenReturn(0L);
+
+        // Even newer update accepted by Redis Lua
+        when(redisTemplate.execute(
+                        any(RedisScript.class),
+                        eq(List.of("depth:BTC_USDT", "depth:BTC_USDT:seq")),
+                        anyString(),
+                        eq("250")))
+                .thenReturn(1L);
+
         cacheService.onOrderBook(newer);
-        verify(valueOperations, times(1)).set(eq("depth:BTC_USDT"), anyString());
+        verify(redisTemplate, times(1))
+                .execute(any(RedisScript.class), anyList(), anyString(), eq("200"));
 
-        // Out-of-order snapshot must be dropped
         cacheService.onOrderBook(older);
-        verify(valueOperations, times(1)).set(eq("depth:BTC_USDT"), anyString());
+        verify(redisTemplate, times(1))
+                .execute(any(RedisScript.class), anyList(), anyString(), eq("150"));
 
-        // Monotonically newer snapshot must be accepted
         cacheService.onOrderBook(evenNewer);
-        verify(valueOperations, times(2)).set(eq("depth:BTC_USDT"), anyString());
+        verify(redisTemplate, times(1))
+                .execute(any(RedisScript.class), anyList(), anyString(), eq("250"));
+    }
+
+    @Test
+    void shouldHandleRedisLuaRejectingOutOfOrderDepthGracefully() {
+        ReferenceOrderBook book =
+                new ReferenceOrderBook(
+                        btcUsdt,
+                        300L,
+                        List.of(new PriceLevel(new BigDecimal("28500.00"), BigDecimal.ONE)),
+                        List.of(new PriceLevel(new BigDecimal("28510.00"), BigDecimal.ONE)),
+                        Instant.now());
+
+        // Redis Lua returns 0 (e.g. another instance already wrote a higher sequence)
+        when(redisTemplate.execute(any(RedisScript.class), anyList(), anyString(), anyString()))
+                .thenReturn(0L);
+
+        assertThatCode(() -> cacheService.onOrderBook(book)).doesNotThrowAnyException();
+    }
+
+    @Test
+    void shouldFailOpenWhenRedisThrowsExceptionOnDepthWrite() {
+        ReferenceOrderBook book =
+                new ReferenceOrderBook(
+                        btcUsdt,
+                        400L,
+                        List.of(new PriceLevel(new BigDecimal("28500.00"), BigDecimal.ONE)),
+                        List.of(new PriceLevel(new BigDecimal("28510.00"), BigDecimal.ONE)),
+                        Instant.now());
+
+        doThrow(new QueryTimeoutException("Redis connection timed out"))
+                .when(redisTemplate)
+                .execute(any(RedisScript.class), anyList(), anyString(), anyString());
+
+        assertThatCode(() -> cacheService.onOrderBook(book)).doesNotThrowAnyException();
+
+        double errorCount = meterRegistry.get("marketdata.redis.errors").counter().count();
+        assertThat(errorCount).isEqualTo(1.0);
     }
 
     @Test

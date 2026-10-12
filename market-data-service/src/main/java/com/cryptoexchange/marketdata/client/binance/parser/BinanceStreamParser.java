@@ -39,6 +39,7 @@ import org.springframework.stereotype.Component;
 public class BinanceStreamParser {
 
     private static final Logger log = LoggerFactory.getLogger(BinanceStreamParser.class);
+    private static final long MAX_FUTURE_TIMESTAMP_SKEW_MS = 300_000L; // 5 minutes tolerance
 
     private final ObjectMapper objectMapper;
 
@@ -126,16 +127,13 @@ public class BinanceStreamParser {
             String streamType = stream.substring(separatorIdx + 1);
 
             if (streamType.equals("trade")) {
-                parseTrade(dataNode, symbol, listener);
-                return true;
+                return parseTrade(dataNode, symbol, listener);
             } else if (streamType.startsWith("kline")) {
                 return parseKline(dataNode, symbol, listener);
             } else if (streamType.equals("ticker")) {
-                parseTicker(dataNode, symbol, listener);
-                return true;
+                return parseTicker(dataNode, symbol, listener);
             } else if (streamType.startsWith("depth")) {
-                parseDepth(dataNode, symbol, listener);
-                return true;
+                return parseDepth(dataNode, symbol, listener);
             } else {
                 log.debug("Unhandled stream type '{}' for symbol '{}'", streamType, symbol);
                 return false;
@@ -194,9 +192,14 @@ public class BinanceStreamParser {
         }
     }
 
-    private void parseTrade(JsonNode dataNode, Symbol symbol, MarketDataStreamListener listener)
+    private boolean parseTrade(JsonNode dataNode, Symbol symbol, MarketDataStreamListener listener)
             throws Exception {
         BinanceRawTrade raw = objectMapper.treeToValue(dataNode, BinanceRawTrade.class);
+        if (!isValidTrade(raw)) {
+            log.warn("Dropping invalid Binance trade frame for symbol '{}': {}", symbol, raw);
+            incrementErrorMetric();
+            return false;
+        }
         OrderSide takerSide = raw.isBuyerMaker() ? OrderSide.SELL : OrderSide.BUY;
         ReferenceTrade trade =
                 new ReferenceTrade(
@@ -207,6 +210,7 @@ public class BinanceStreamParser {
                         takerSide,
                         String.valueOf(raw.tradeId()));
         listener.onTrade(trade);
+        return true;
     }
 
     private boolean parseKline(JsonNode dataNode, Symbol symbol, MarketDataStreamListener listener)
@@ -228,6 +232,15 @@ public class BinanceStreamParser {
             return false;
         }
 
+        if (!isValidKline(klineDetail)) {
+            log.warn(
+                    "Dropping invalid Binance kline frame for symbol '{}': {}",
+                    symbol,
+                    klineDetail);
+            incrementErrorMetric();
+            return false;
+        }
+
         ReferenceCandle candle =
                 new ReferenceCandle(
                         symbol,
@@ -244,9 +257,14 @@ public class BinanceStreamParser {
         return true;
     }
 
-    private void parseTicker(JsonNode dataNode, Symbol symbol, MarketDataStreamListener listener)
+    private boolean parseTicker(JsonNode dataNode, Symbol symbol, MarketDataStreamListener listener)
             throws Exception {
         BinanceRawTicker raw = objectMapper.treeToValue(dataNode, BinanceRawTicker.class);
+        if (!isValidTicker(raw)) {
+            log.warn("Dropping invalid Binance ticker frame for symbol '{}': {}", symbol, raw);
+            incrementErrorMetric();
+            return false;
+        }
         ReferenceTicker ticker =
                 new ReferenceTicker(
                         symbol,
@@ -261,17 +279,91 @@ public class BinanceStreamParser {
                         raw.bestAsk(),
                         Instant.ofEpochMilli(raw.eventTime()));
         listener.onTicker(ticker);
+        return true;
     }
 
-    private void parseDepth(JsonNode dataNode, Symbol symbol, MarketDataStreamListener listener)
+    private boolean parseDepth(JsonNode dataNode, Symbol symbol, MarketDataStreamListener listener)
             throws Exception {
         BinanceRawDepth raw = objectMapper.treeToValue(dataNode, BinanceRawDepth.class);
+        if (raw == null || raw.lastUpdateId() <= 0) {
+            log.warn("Dropping invalid Binance depth frame for symbol '{}'", symbol);
+            incrementErrorMetric();
+            return false;
+        }
         List<PriceLevel> bids = mapPriceLevels(raw.bids());
         List<PriceLevel> asks = mapPriceLevels(raw.asks());
 
         ReferenceOrderBook orderBook =
                 new ReferenceOrderBook(symbol, raw.lastUpdateId(), bids, asks, Instant.now());
         listener.onOrderBook(orderBook);
+        return true;
+    }
+
+    private boolean isValidTrade(BinanceRawTrade raw) {
+        if (raw == null || raw.price() == null || raw.quantity() == null) {
+            return false;
+        }
+        if (raw.price().compareTo(BigDecimal.ZERO) <= 0
+                || raw.quantity().compareTo(BigDecimal.ZERO) <= 0) {
+            return false;
+        }
+        long now = System.currentTimeMillis();
+        return isValidTimestamp(raw.tradeTime(), now);
+    }
+
+    private boolean isValidKline(BinanceRawKlineDetail klineDetail) {
+        if (klineDetail == null
+                || klineDetail.open() == null
+                || klineDetail.high() == null
+                || klineDetail.low() == null
+                || klineDetail.close() == null
+                || klineDetail.volume() == null) {
+            return false;
+        }
+        if (klineDetail.open().compareTo(BigDecimal.ZERO) <= 0
+                || klineDetail.high().compareTo(BigDecimal.ZERO) <= 0
+                || klineDetail.low().compareTo(BigDecimal.ZERO) <= 0
+                || klineDetail.close().compareTo(BigDecimal.ZERO) <= 0
+                || klineDetail.volume().compareTo(BigDecimal.ZERO) < 0) {
+            return false;
+        }
+        if (!isValidHighLow(klineDetail.high(), klineDetail.low())) {
+            return false;
+        }
+        long now = System.currentTimeMillis();
+        return klineDetail.openTime() > 0
+                && klineDetail.closeTime() > 0
+                && klineDetail.openTime() <= klineDetail.closeTime()
+                && isValidTimestamp(klineDetail.openTime(), now);
+    }
+
+    private boolean isValidTicker(BinanceRawTicker raw) {
+        if (raw == null
+                || raw.lastPrice() == null
+                || raw.highPrice() == null
+                || raw.lowPrice() == null
+                || raw.volume() == null) {
+            return false;
+        }
+        if (raw.lastPrice().compareTo(BigDecimal.ZERO) <= 0
+                || raw.highPrice().compareTo(BigDecimal.ZERO) < 0
+                || raw.lowPrice().compareTo(BigDecimal.ZERO) < 0
+                || raw.volume().compareTo(BigDecimal.ZERO) < 0) {
+            return false;
+        }
+        if (!isValidHighLow(raw.highPrice(), raw.lowPrice())) {
+            return false;
+        }
+        long now = System.currentTimeMillis();
+        return isValidTimestamp(raw.eventTime(), now);
+    }
+
+    private static boolean isValidTimestamp(long timestamp, long now) {
+        return timestamp > 0 && timestamp <= now + MAX_FUTURE_TIMESTAMP_SKEW_MS;
+    }
+
+    private static boolean isValidHighLow(BigDecimal high, BigDecimal low) {
+        return high.compareTo(low) >= 0;
     }
 
     private List<PriceLevel> mapPriceLevels(List<List<String>> levels) {
@@ -281,8 +373,19 @@ public class BinanceStreamParser {
         List<PriceLevel> result = new ArrayList<>(levels.size());
         for (List<String> entry : levels) {
             if (entry != null && entry.size() >= 2) {
-                result.add(
-                        new PriceLevel(new BigDecimal(entry.get(0)), new BigDecimal(entry.get(1))));
+                try {
+                    BigDecimal price = new BigDecimal(entry.get(0));
+                    BigDecimal quantity = new BigDecimal(entry.get(1));
+                    if (price.compareTo(BigDecimal.ZERO) > 0
+                            && quantity.compareTo(BigDecimal.ZERO) >= 0) {
+                        result.add(new PriceLevel(price, quantity));
+                    } else {
+                        log.trace(
+                                "Skipping invalid price/quantity level [{}, {}]", price, quantity);
+                    }
+                } catch (NumberFormatException e) {
+                    log.warn("Skipping unparseable price level entry: {}", entry);
+                }
             }
         }
         return result;

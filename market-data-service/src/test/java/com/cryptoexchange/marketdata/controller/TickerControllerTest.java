@@ -14,6 +14,7 @@ import com.cryptoexchange.common.exception.ResourceNotFoundException;
 import com.cryptoexchange.common.model.Symbol;
 import com.cryptoexchange.marketdata.dto.response.TickerResponse;
 import com.cryptoexchange.marketdata.exception.MarketDataExceptionHandler;
+import com.cryptoexchange.marketdata.exception.ServiceUnavailableException;
 import com.cryptoexchange.marketdata.service.TickerQueryService;
 import java.math.BigDecimal;
 import java.util.List;
@@ -105,23 +106,23 @@ class TickerControllerTest {
     }
 
     @Test
-    @DisplayName("GET /ticker/{symbol} returns 404 when ticker is not yet available in cache")
-    void getTickerBySymbol_cacheMiss_returns404ResourceNotFound() throws Exception {
+    @DisplayName(
+            "GET /ticker/{symbol} returns 503 when ticker is not yet available in cache (cold start)")
+    void getTickerBySymbol_cacheMiss_returns503ServiceUnavailable() throws Exception {
         Symbol symbol = Symbol.of("BTC_USDT");
         when(tickerQueryService.getTicker(eq(symbol)))
                 .thenThrow(
-                        new ResourceNotFoundException(
-                                ErrorCode.RESOURCE_NOT_FOUND,
-                                "Market data ticker not yet available for symbol 'BTC_USDT'"));
+                        new ServiceUnavailableException(
+                                ErrorCode.SERVICE_UNAVAILABLE,
+                                "Market data ticker is initializing for symbol 'BTC_USDT'"));
 
         mockMvc.perform(get("/ticker/BTC_USDT").accept(MediaType.APPLICATION_JSON))
-                .andExpect(status().isNotFound())
-                .andExpect(jsonPath("$.status").value(404))
-                .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.status").value(503))
+                .andExpect(jsonPath("$.code").value("SERVICE_UNAVAILABLE"))
                 .andExpect(
                         jsonPath("$.message")
-                                .value(
-                                        "Market data ticker not yet available for symbol 'BTC_USDT'"))
+                                .value("Market data ticker is initializing for symbol 'BTC_USDT'"))
                 .andExpect(jsonPath("$.path").value("/ticker/BTC_USDT"));
     }
 
