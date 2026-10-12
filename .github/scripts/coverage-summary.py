@@ -148,7 +148,7 @@ for module_name in MODULES:
         if line_result is not None:
             line_pct, covered_lines, total_lines = line_result
             line_str = f"**{line_pct:.1f}%** ({covered_lines}/{total_lines})"
-            status = "Good" if line_pct >= 80 else ("Acceptable" if line_pct >= 50 else "Low")
+            status = "Good" if line_pct >= 90 else ("Acceptable" if line_pct >= 50 else "Low")
         else:
             line_str = "N/A (No classes)"
             status = "Baseline"
