@@ -26,6 +26,12 @@ class WalletMigrationScriptTest {
                     .contains("NUMERIC(32,8)")
                     .contains("CHECK (available >= 0)")
                     .contains("CHECK (locked >= 0)")
+                    .contains("CONSTRAINT fk_ledger_entries_balance FOREIGN KEY")
+                    .contains("CREATE OR REPLACE FUNCTION prevent_ledger_entry_mutation()")
+                    .contains("CREATE TRIGGER trg_ledger_entries_immutable")
+                    .contains("BEFORE UPDATE OR DELETE ON ledger_entries")
+                    .contains("CREATE TRIGGER trg_ledger_entries_immutable_truncate")
+                    .contains("BEFORE TRUNCATE ON ledger_entries")
                     .contains("WHERE status = 'PENDING'");
         }
     }

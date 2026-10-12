@@ -34,11 +34,30 @@ CREATE TABLE ledger_entries (
     source_type VARCHAR(50) NOT NULL,
     source_id VARCHAR(100) NOT NULL,
     description TEXT,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_ledger_entries_balance FOREIGN KEY (user_id, asset) REFERENCES balances(user_id, asset)
 );
 
 CREATE INDEX idx_ledger_entries_user_asset ON ledger_entries(user_id, asset, created_at DESC);
 CREATE INDEX idx_ledger_entries_source ON ledger_entries(source_type, source_id);
+
+-- Enforce append-only immutability for financial ledger journal
+CREATE OR REPLACE FUNCTION prevent_ledger_entry_mutation()
+RETURNS TRIGGER AS $$
+BEGIN
+    RAISE EXCEPTION 'ledger_entries is append-only: modifications and deletions are strictly forbidden';
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_ledger_entries_immutable
+BEFORE UPDATE OR DELETE ON ledger_entries
+FOR EACH ROW
+EXECUTE FUNCTION prevent_ledger_entry_mutation();
+
+CREATE TRIGGER trg_ledger_entries_immutable_truncate
+BEFORE TRUNCATE ON ledger_entries
+FOR EACH STATEMENT
+EXECUTE FUNCTION prevent_ledger_entry_mutation();
 
 -- Transactions table (user-facing deposit/withdrawal history)
 CREATE TABLE transactions (
