@@ -3,6 +3,7 @@ package com.cryptoexchange.marketdata.cache;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -349,7 +350,7 @@ class RedisMarketDataCacheServiceTest {
                 """;
 
         List<String> keys = List.of("ticker:BTC_USDT", "ticker:ETH_USDT");
-        List<String> valuesWithNull = new java.util.ArrayList<>();
+        List<String> valuesWithNull = new ArrayList<>();
         valuesWithNull.add(btcJson);
         valuesWithNull.add(null);
         when(valueOperations.multiGet(keys)).thenReturn(valuesWithNull);
@@ -364,11 +365,11 @@ class RedisMarketDataCacheServiceTest {
     void shouldReturnEmptyListWhenSymbolsEmptyOrAllMiss() {
         assertThat(cacheService.getTickers(null)).isEmpty();
         assertThat(cacheService.getTickers(List.of())).isEmpty();
-        verify(valueOperations, never()).multiGet(org.mockito.ArgumentMatchers.anyList());
+        verify(valueOperations, never()).multiGet(anyList());
 
         Symbol ethUsdt = Symbol.of("ETH_USDT");
         List<String> keys = List.of("ticker:BTC_USDT", "ticker:ETH_USDT");
-        List<String> allNulls = new java.util.ArrayList<>();
+        List<String> allNulls = new ArrayList<>();
         allNulls.add(null);
         allNulls.add(null);
         when(valueOperations.multiGet(keys)).thenReturn(allNulls);

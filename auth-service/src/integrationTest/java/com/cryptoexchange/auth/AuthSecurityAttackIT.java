@@ -18,14 +18,17 @@ import io.jsonwebtoken.ExpiredJwtException;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.MalformedJwtException;
 import io.jsonwebtoken.UnsupportedJwtException;
+import io.jsonwebtoken.security.Keys;
 import io.jsonwebtoken.security.SignatureException;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Date;
 import java.util.UUID;
+import javax.crypto.SecretKey;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -195,9 +198,8 @@ class AuthSecurityAttackIT {
             "Attack 3b: Symmetric HS256 algorithm confusion attack using public key is rejected")
     void attack03b_symmetricAlgorithmConfusionHs256_isRejected() {
         byte[] pubKeyBytes = jwtTokenProvider.getPublicKey().getEncoded();
-        javax.crypto.SecretKey hmacKey =
-                io.jsonwebtoken.security.Keys.hmacShaKeyFor(
-                        java.util.Arrays.copyOf(pubKeyBytes, Math.max(32, pubKeyBytes.length)));
+        SecretKey hmacKey =
+                Keys.hmacShaKeyFor(Arrays.copyOf(pubKeyBytes, Math.max(32, pubKeyBytes.length)));
 
         Instant now = Instant.now();
         String hs256Token =

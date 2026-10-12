@@ -1,6 +1,7 @@
 package com.cryptoexchange.gateway.error;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.cryptoexchange.common.response.ApiErrorResponse;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -137,5 +138,125 @@ class GlobalErrorWebExceptionHandlerTest {
         ApiErrorResponse error = objectMapper.readValue(body, ApiErrorResponse.class);
         assertThat(error.message()).doesNotContain("Sensitive database connection leaked info");
         assertThat(error.message()).isEqualTo("An internal server error occurred");
+    }
+
+    @Test
+    @DisplayName("Should handle 405 MethodNotAllowed ResponseStatusException")
+    void shouldHandle405MethodNotAllowed() throws Exception {
+        MockServerWebExchange exchange =
+                MockServerWebExchange.from(
+                        MockServerHttpRequest.post("/api/v1/market/ticker").build());
+        ResponseStatusException ex =
+                new ResponseStatusException(HttpStatus.METHOD_NOT_ALLOWED, "Method Not Allowed");
+
+        handler.handle(exchange, ex).block();
+
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.METHOD_NOT_ALLOWED);
+        String body = exchange.getResponse().getBodyAsString().block();
+        ApiErrorResponse error = objectMapper.readValue(body, ApiErrorResponse.class);
+        assertThat(error.status()).isEqualTo(405);
+        assertThat(error.code()).isEqualTo("METHOD_NOT_ALLOWED");
+    }
+
+    @Test
+    @DisplayName("Should handle 401 Unauthorized ResponseStatusException")
+    void shouldHandle401Unauthorized() throws Exception {
+        MockServerWebExchange exchange =
+                MockServerWebExchange.from(
+                        MockServerHttpRequest.get("/api/v1/wallet/balances").build());
+        ResponseStatusException ex =
+                new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Missing credentials");
+
+        handler.handle(exchange, ex).block();
+
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        String body = exchange.getResponse().getBodyAsString().block();
+        ApiErrorResponse error = objectMapper.readValue(body, ApiErrorResponse.class);
+        assertThat(error.status()).isEqualTo(401);
+        assertThat(error.code()).isEqualTo("UNAUTHORIZED");
+        assertThat(error.message()).isEqualTo("Missing credentials");
+    }
+
+    @Test
+    @DisplayName("Should handle 403 Forbidden ResponseStatusException")
+    void shouldHandle403Forbidden() throws Exception {
+        MockServerWebExchange exchange =
+                MockServerWebExchange.from(
+                        MockServerHttpRequest.get("/api/v1/wallet/internal").build());
+        ResponseStatusException ex = new ResponseStatusException(HttpStatus.FORBIDDEN);
+
+        handler.handle(exchange, ex).block();
+
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        String body = exchange.getResponse().getBodyAsString().block();
+        ApiErrorResponse error = objectMapper.readValue(body, ApiErrorResponse.class);
+        assertThat(error.status()).isEqualTo(403);
+        assertThat(error.code()).isEqualTo("FORBIDDEN");
+    }
+
+    @Test
+    @DisplayName("Should handle 429 TooManyRequests ResponseStatusException")
+    void shouldHandle429TooManyRequests() throws Exception {
+        MockServerWebExchange exchange =
+                MockServerWebExchange.from(
+                        MockServerHttpRequest.post("/api/v1/auth/login").build());
+        ResponseStatusException ex = new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
+
+        handler.handle(exchange, ex).block();
+
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+        String body = exchange.getResponse().getBodyAsString().block();
+        ApiErrorResponse error = objectMapper.readValue(body, ApiErrorResponse.class);
+        assertThat(error.status()).isEqualTo(429);
+        assertThat(error.code()).isEqualTo("RATE_LIMIT_EXCEEDED");
+    }
+
+    @Test
+    @DisplayName("Should handle 502 BadGateway and 504 GatewayTimeout ResponseStatusExceptions")
+    void shouldHandle502And504ResponseStatusExceptions() throws Exception {
+        MockServerWebExchange exchange502 =
+                MockServerWebExchange.from(
+                        MockServerHttpRequest.get("/api/v1/market/ticker").build());
+        ResponseStatusException ex502 = new ResponseStatusException(HttpStatus.BAD_GATEWAY);
+        handler.handle(exchange502, ex502).block();
+        assertThat(exchange502.getResponse().getStatusCode()).isEqualTo(HttpStatus.BAD_GATEWAY);
+
+        MockServerWebExchange exchange504 =
+                MockServerWebExchange.from(
+                        MockServerHttpRequest.get("/api/v1/market/ticker").build());
+        ResponseStatusException ex504 = new ResponseStatusException(HttpStatus.GATEWAY_TIMEOUT);
+        handler.handle(exchange504, ex504).block();
+        assertThat(exchange504.getResponse().getStatusCode()).isEqualTo(HttpStatus.GATEWAY_TIMEOUT);
+    }
+
+    @Test
+    @DisplayName("Should handle unmapped status code (e.g. 400 Bad Request) as default status")
+    void shouldHandleUnmappedStatusCode() throws Exception {
+        MockServerWebExchange exchange =
+                MockServerWebExchange.from(
+                        MockServerHttpRequest.get("/api/v1/market/ticker").build());
+        ResponseStatusException ex = new ResponseStatusException(HttpStatus.BAD_REQUEST);
+
+        handler.handle(exchange, ex).block();
+
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        String body = exchange.getResponse().getBodyAsString().block();
+        ApiErrorResponse error = objectMapper.readValue(body, ApiErrorResponse.class);
+        assertThat(error.status()).isEqualTo(400);
+        assertThat(error.code()).isEqualTo("INTERNAL_SERVER_ERROR");
+    }
+
+    @Test
+    @DisplayName("Should return Mono.error when response is already committed")
+    void shouldReturnMonoErrorWhenResponseIsCommitted() {
+        MockServerWebExchange exchange =
+                MockServerWebExchange.from(
+                        MockServerHttpRequest.get("/api/v1/market/ticker").build());
+        exchange.getResponse().setComplete().block();
+
+        RuntimeException ex = new RuntimeException("Late error");
+        assertThatThrownBy(() -> handler.handle(exchange, ex).block())
+                .isInstanceOf(RuntimeException.class)
+                .hasMessage("Late error");
     }
 }

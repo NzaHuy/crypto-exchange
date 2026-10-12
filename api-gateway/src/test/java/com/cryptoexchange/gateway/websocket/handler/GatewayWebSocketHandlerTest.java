@@ -14,6 +14,7 @@ import com.cryptoexchange.gateway.websocket.config.GatewayWebSocketProperties;
 import com.cryptoexchange.gateway.websocket.registry.DefaultWebSocketSubscriptionRegistry;
 import com.cryptoexchange.gateway.websocket.registry.WebSocketSubscriptionRegistry;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.nio.charset.StandardCharsets;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -56,8 +57,7 @@ class GatewayWebSocketHandlerTest {
                 new WebSocketMessage(
                         WebSocketMessage.Type.TEXT,
                         bufferFactory.wrap(
-                                "{\"method\":\"PING\",\"id\":1}"
-                                        .getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+                                "{\"method\":\"PING\",\"id\":1}".getBytes(StandardCharsets.UTF_8)));
 
         when(session.receive()).thenReturn(Flux.just(pingMessage));
         when(session.textMessage(anyString()))
@@ -67,9 +67,7 @@ class GatewayWebSocketHandlerTest {
                                         WebSocketMessage.Type.TEXT,
                                         bufferFactory.wrap(
                                                 ((String) inv.getArgument(0))
-                                                        .getBytes(
-                                                                java.nio.charset.StandardCharsets
-                                                                        .UTF_8))));
+                                                        .getBytes(StandardCharsets.UTF_8))));
         when(session.send(any())).thenReturn(Mono.empty());
 
         handler.handle(session).block();
@@ -115,9 +113,7 @@ class GatewayWebSocketHandlerTest {
                                         WebSocketMessage.Type.TEXT,
                                         bufferFactory.wrap(
                                                 ((String) inv.getArgument(0))
-                                                        .getBytes(
-                                                                java.nio.charset.StandardCharsets
-                                                                        .UTF_8))));
+                                                        .getBytes(StandardCharsets.UTF_8))));
         when(session.send(any())).thenReturn(Mono.empty());
 
         try {

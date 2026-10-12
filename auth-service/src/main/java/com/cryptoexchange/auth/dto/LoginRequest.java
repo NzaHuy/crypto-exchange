@@ -4,6 +4,7 @@ import com.cryptoexchange.auth.validation.Utf8ByteSize;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import java.util.Locale;
 
 /**
  * Payload for authentication and token issuance.
@@ -25,7 +26,7 @@ public record LoginRequest(
 
     /** Compact constructor ensuring email is lowercased and trimmed before validation. */
     public LoginRequest {
-        email = (email != null) ? email.trim().toLowerCase(java.util.Locale.ROOT) : null;
+        email = (email != null) ? email.trim().toLowerCase(Locale.ROOT) : null;
     }
 
     /**

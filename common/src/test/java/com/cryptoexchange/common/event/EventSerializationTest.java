@@ -12,9 +12,11 @@ import com.cryptoexchange.common.enums.OrderStatus;
 import com.cryptoexchange.common.enums.OrderType;
 import com.cryptoexchange.common.enums.TimeInForce;
 import com.cryptoexchange.common.model.Symbol;
+import com.fasterxml.jackson.core.JsonParseException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.databind.exc.InvalidTypeIdException;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -146,7 +148,7 @@ class EventSerializationTest {
         assertThat(takerSell.isBuy()).isFalse();
         assertThat(takerSell.isSell()).isTrue();
 
-        org.assertj.core.api.Assertions.assertThatThrownBy(
+        assertThatThrownBy(
                         () ->
                                 new TradeExecutedEvent(
                                         UUID.randomUUID(),
@@ -162,7 +164,7 @@ class EventSerializationTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("opposing order sides");
 
-        org.assertj.core.api.Assertions.assertThatThrownBy(
+        assertThatThrownBy(
                         () ->
                                 new TradeExecutedEvent(
                                         UUID.randomUUID(),
@@ -557,7 +559,7 @@ class EventSerializationTest {
                         null);
         assertThat(marketCmd.timeInForce()).isEqualTo(TimeInForce.IOC);
 
-        org.assertj.core.api.Assertions.assertThatThrownBy(
+        assertThatThrownBy(
                         () ->
                                 new PlaceOrderCommand(
                                         cmdId,
@@ -576,7 +578,7 @@ class EventSerializationTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("MARKET orders must not specify a price");
 
-        org.assertj.core.api.Assertions.assertThatThrownBy(
+        assertThatThrownBy(
                         () ->
                                 new PlaceOrderCommand(
                                         cmdId,
@@ -613,7 +615,7 @@ class EventSerializationTest {
                         null);
         assertThat(limitCmd.timeInForce()).isEqualTo(TimeInForce.GTC);
 
-        org.assertj.core.api.Assertions.assertThatThrownBy(
+        assertThatThrownBy(
                         () ->
                                 new PlaceOrderCommand(
                                         cmdId,
@@ -633,7 +635,7 @@ class EventSerializationTest {
                 .hasMessageContaining("LIMIT orders must not specify a stopPrice");
 
         // STOP_LIMIT order requires both price and stopPrice
-        org.assertj.core.api.Assertions.assertThatThrownBy(
+        assertThatThrownBy(
                         () ->
                                 new PlaceOrderCommand(
                                         cmdId,
@@ -659,7 +661,7 @@ class EventSerializationTest {
     void shouldRejectMalformedOrUnknownEventTypeJson() {
         String malformedJson = "{ \"eventType\": \"ORDER_ACCEPTED\", ";
         assertThatThrownBy(() -> objectMapper.readValue(malformedJson, DomainEvent.class))
-                .isInstanceOf(com.fasterxml.jackson.core.JsonParseException.class);
+                .isInstanceOf(JsonParseException.class);
 
         String unknownEventTypeJson =
                 """
@@ -669,6 +671,6 @@ class EventSerializationTest {
                 }
                 """;
         assertThatThrownBy(() -> objectMapper.readValue(unknownEventTypeJson, DomainEvent.class))
-                .isInstanceOf(com.fasterxml.jackson.databind.exc.InvalidTypeIdException.class);
+                .isInstanceOf(InvalidTypeIdException.class);
     }
 }
