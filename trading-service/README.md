@@ -207,12 +207,3 @@ trading-service/src/main/java/com/cryptoexchange/trading/
 # Full quality gate verification
 ./gradlew :trading-service:check
 ```
-
----
-
-## References
-
-- [ADR 0011: In-Memory Order Book Data Structures and Fixed-Point Arithmetic](../docs/adr/0011-in-memory-order-book-data-structures-and-fixed-point-arithmetic.md)
-- [ADR 0013: Zero-Lombok and Idiomatic Java 21 Conventions](../docs/adr/0013-zero-lombok-and-idiomatic-java-21-conventions.md)
-- [Comprehensive Trading Guide (TRADING-EXPLAINED.md)](../TRADING-EXPLAINED.md)
-- [Crypto Exchange Root README](../README.md)
