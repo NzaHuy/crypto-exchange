@@ -40,6 +40,8 @@ final class PriceBucket {
             throw new IllegalStateException("Order is already attached to a bucket");
         }
 
+        long newTotalVolume = Math.addExact(this.totalVolume, order.getRemainingQuantity());
+
         order.parentBucket = this;
         order.prev = tail;
         order.next = null;
@@ -51,8 +53,8 @@ final class PriceBucket {
         }
         tail = order;
 
-        totalVolume += order.getRemainingQuantity();
-        orderCount++;
+        this.totalVolume = newTotalVolume;
+        this.orderCount++;
     }
 
     /**
@@ -63,6 +65,16 @@ final class PriceBucket {
     public void remove(Order order) {
         if (order == null || order.parentBucket != this) {
             return;
+        }
+
+        long newTotalVolume = Math.subtractExact(this.totalVolume, order.getRemainingQuantity());
+        if (newTotalVolume < 0) {
+            throw new IllegalStateException("Bucket totalVolume cannot become negative");
+        }
+        if (this.orderCount == 1 && newTotalVolume != 0L) {
+            throw new IllegalStateException(
+                    "Accounting mismatch: orderCount is 0 but remaining volume is "
+                            + newTotalVolume);
         }
 
         if (order.prev != null) {
@@ -77,12 +89,92 @@ final class PriceBucket {
             tail = order.prev;
         }
 
-        totalVolume -= order.getRemainingQuantity();
-        orderCount--;
+        this.orderCount--;
+        if (this.orderCount == 0) {
+            this.totalVolume = 0L;
+            this.head = null;
+            this.tail = null;
+        } else {
+            this.totalVolume = newTotalVolume;
+        }
 
         order.prev = null;
         order.next = null;
         order.parentBucket = null;
+    }
+
+    /**
+     * Validates structural and mathematical invariants of this bucket. Package-private for testing
+     * and invariant assertion without exposing mutable internals.
+     */
+    void validateInvariants() {
+        if (orderCount < 0) {
+            throw new IllegalStateException("orderCount cannot be negative: " + orderCount);
+        }
+        if (totalVolume < 0) {
+            throw new IllegalStateException("totalVolume cannot be negative: " + totalVolume);
+        }
+        if (orderCount == 0) {
+            if (head != null || tail != null || totalVolume != 0L) {
+                throw new IllegalStateException(
+                        "Empty bucket must have null head/tail and 0 totalVolume. State: head="
+                                + head
+                                + ", tail="
+                                + tail
+                                + ", totalVolume="
+                                + totalVolume);
+            }
+            return;
+        }
+        if (head == null || tail == null) {
+            throw new IllegalStateException("Non-empty bucket must have non-null head and tail");
+        }
+        if (head.prev != null) {
+            throw new IllegalStateException("Head order must have null prev");
+        }
+        if (tail.next != null) {
+            throw new IllegalStateException("Tail order must have null next");
+        }
+
+        int traversedCount = 0;
+        long calculatedVolume = 0L;
+        Order current = head;
+        Order previous = null;
+
+        while (current != null) {
+            if (current.parentBucket != this) {
+                throw new IllegalStateException("Order in bucket has invalid parentBucket pointer");
+            }
+            if (current.getPrice() != this.price) {
+                throw new IllegalStateException("Order price does not match bucket price");
+            }
+            if (current.prev != previous) {
+                throw new IllegalStateException(
+                        "Corrupted prev pointer at order " + current.getOrderId());
+            }
+            traversedCount++;
+            calculatedVolume = Math.addExact(calculatedVolume, current.getRemainingQuantity());
+            previous = current;
+            current = current.next;
+        }
+
+        if (previous != tail) {
+            throw new IllegalStateException("Traversed list tail does not match bucket tail");
+        }
+        if (traversedCount != orderCount) {
+            throw new IllegalStateException(
+                    "Traversed order count "
+                            + traversedCount
+                            + " does not match orderCount "
+                            + orderCount);
+        }
+        if (calculatedVolume != totalVolume) {
+            throw new IllegalStateException(
+                    "Calculated volume "
+                            + calculatedVolume
+                            + " does not match totalVolume "
+                            + totalVolume);
+        }
     }
 
     public boolean isEmpty() {

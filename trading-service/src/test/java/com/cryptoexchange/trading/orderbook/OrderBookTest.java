@@ -9,6 +9,7 @@ import com.cryptoexchange.common.enums.OrderType;
 import com.cryptoexchange.common.enums.TimeInForce;
 import com.cryptoexchange.common.model.Symbol;
 import com.cryptoexchange.common.util.FixedPoint;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -188,6 +189,24 @@ class OrderBookTest {
             assertThatThrownBy(() -> orderBook.addRestingOrder(iocLimitOrder))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("Only GTC limit orders are supported for resting book");
+
+            Order cancelledOrder =
+                    new Order(
+                            12L,
+                            UUID.randomUUID(),
+                            UUID.randomUUID(),
+                            SYMBOL,
+                            OrderSide.BUY,
+                            OrderType.LIMIT,
+                            TimeInForce.GTC,
+                            60_000 * FixedPoint.SCALE,
+                            FixedPoint.SCALE,
+                            OrderStatus.CANCELLED,
+                            100L);
+
+            assertThatThrownBy(() -> orderBook.addRestingOrder(cancelledOrder))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("Only orders with NEW status can be added");
         }
 
         @Test
@@ -307,7 +326,8 @@ class OrderBookTest {
     class DepthTests {
 
         @Test
-        @DisplayName("respects maxLevels limit parameter")
+        @DisplayName(
+                "respects maxLevels limit parameter and handles default limit when maxLevels <= 0")
         void respectsMaxLevelsLimit() {
             for (int i = 1; i <= 20; i++) {
                 orderBook.addRestingOrder(
@@ -325,6 +345,383 @@ class OrderBookTest {
             assertThat(depth.bids().get(0).price()).isEqualTo(50_020L * FixedPoint.SCALE);
             // Asks top 5 lowest
             assertThat(depth.asks().get(0).price()).isEqualTo(70_001L * FixedPoint.SCALE);
+
+            // Non-positive maxLevels defaults to 10
+            OrderBookDepth defaultDepth = orderBook.getDepth(0);
+            assertThat(defaultDepth.bids()).hasSize(10);
+            assertThat(defaultDepth.asks()).hasSize(10);
+        }
+    }
+
+    @Nested
+    @DisplayName("aggregate volume & crossed book invariant guardrails")
+    class AggregateVolumeAndCrossedBookTests {
+
+        @Test
+        @DisplayName("tracks aggregate bid and ask volume O(1) on add and cancel")
+        void tracksAggregateVolumes() {
+            assertThat(orderBook.getTotalBidVolume()).isEqualTo(0L);
+            assertThat(orderBook.getTotalAskVolume()).isEqualTo(0L);
+
+            orderBook.addRestingOrder(
+                    createBuyOrder(1L, 60_000 * FixedPoint.SCALE, 2 * FixedPoint.SCALE, 100L));
+            orderBook.addRestingOrder(
+                    createBuyOrder(2L, 61_000 * FixedPoint.SCALE, 3 * FixedPoint.SCALE, 200L));
+            orderBook.addRestingOrder(
+                    createSellOrder(3L, 62_000 * FixedPoint.SCALE, 5 * FixedPoint.SCALE, 300L));
+
+            assertThat(orderBook.getTotalBidVolume()).isEqualTo(5 * FixedPoint.SCALE);
+            assertThat(orderBook.getTotalAskVolume()).isEqualTo(5 * FixedPoint.SCALE);
+            orderBook.validateInvariants();
+
+            orderBook.cancelOrder(1L);
+            assertThat(orderBook.getTotalBidVolume()).isEqualTo(3 * FixedPoint.SCALE);
+            assertThat(orderBook.getTotalAskVolume()).isEqualTo(5 * FixedPoint.SCALE);
+            orderBook.validateInvariants();
+
+            orderBook.cancelOrder(3L);
+            assertThat(orderBook.getTotalAskVolume()).isEqualTo(0L);
+            orderBook.validateInvariants();
+        }
+
+        @Test
+        @DisplayName("rejects resting BUY order that crosses best ask")
+        void rejectsCrossedBuyOrder() {
+            orderBook.addRestingOrder(
+                    createSellOrder(1L, 60_000 * FixedPoint.SCALE, FixedPoint.SCALE, 100L));
+
+            // Buy at same price (60,000) crosses best ask
+            Order crossedEqual =
+                    createBuyOrder(2L, 60_000 * FixedPoint.SCALE, FixedPoint.SCALE, 200L);
+            assertThatThrownBy(() -> orderBook.addRestingOrder(crossedEqual))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("crosses best ask");
+
+            // Buy at higher price (61,000) crosses best ask
+            Order crossedHigher =
+                    createBuyOrder(3L, 61_000 * FixedPoint.SCALE, FixedPoint.SCALE, 300L);
+            assertThatThrownBy(() -> orderBook.addRestingOrder(crossedHigher))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("crosses best ask");
+
+            assertThat(orderBook.bidLevelsCount()).isEqualTo(0);
+            assertThat(orderBook.totalOrdersCount()).isEqualTo(1);
+            orderBook.validateInvariants();
+        }
+
+        @Test
+        @DisplayName("rejects resting SELL order that crosses best bid")
+        void rejectsCrossedSellOrder() {
+            orderBook.addRestingOrder(
+                    createBuyOrder(1L, 60_000 * FixedPoint.SCALE, FixedPoint.SCALE, 100L));
+
+            // Sell at same price (60,000) crosses best bid
+            Order crossedEqual =
+                    createSellOrder(2L, 60_000 * FixedPoint.SCALE, FixedPoint.SCALE, 200L);
+            assertThatThrownBy(() -> orderBook.addRestingOrder(crossedEqual))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("crosses best bid");
+
+            // Sell at lower price (59,000) crosses best bid
+            Order crossedLower =
+                    createSellOrder(3L, 59_000 * FixedPoint.SCALE, FixedPoint.SCALE, 300L);
+            assertThatThrownBy(() -> orderBook.addRestingOrder(crossedLower))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("crosses best bid");
+
+            assertThat(orderBook.askLevelsCount()).isEqualTo(0);
+            assertThat(orderBook.totalOrdersCount()).isEqualTo(1);
+            orderBook.validateInvariants();
+        }
+
+        @Test
+        @DisplayName("pre-mutation overflow check on OrderBook prevents state corruption")
+        void preMutationVolumeOverflowProtection() {
+            Order hugeBuy =
+                    createBuyOrder(1L, 50_000 * FixedPoint.SCALE, Long.MAX_VALUE - 10, 100L);
+            orderBook.addRestingOrder(hugeBuy);
+            orderBook.validateInvariants();
+
+            Order overflowingBuy = createBuyOrder(2L, 51_000 * FixedPoint.SCALE, 11L, 200L);
+
+            assertThatThrownBy(() -> orderBook.addRestingOrder(overflowingBuy))
+                    .isInstanceOf(ArithmeticException.class);
+
+            assertThat(orderBook.getOrder(2L)).isNull();
+            assertThat(orderBook.totalOrdersCount()).isEqualTo(1);
+            assertThat(orderBook.getTotalBidVolume()).isEqualTo(Long.MAX_VALUE - 10);
+            orderBook.validateInvariants();
+        }
+
+        @Test
+        @DisplayName(
+                "supports extreme boundary prices including Long.MAX_VALUE and 1 satoshi price")
+        void boundaryPricesInvariants() {
+            Order maxPriceBid = createBuyOrder(1L, Long.MAX_VALUE, FixedPoint.SCALE, 100L);
+            orderBook.addRestingOrder(maxPriceBid);
+            assertThat(orderBook.getBestBid()).isEqualTo(Long.MAX_VALUE);
+            orderBook.validateInvariants();
+
+            Order lowerBid = createBuyOrder(2L, Long.MAX_VALUE - 1, FixedPoint.SCALE, 200L);
+            orderBook.addRestingOrder(lowerBid);
+            orderBook.validateInvariants();
+
+            // Clear book
+            orderBook.cancelOrder(1L);
+            orderBook.cancelOrder(2L);
+            orderBook.validateInvariants();
+
+            // Add ask at minimum positive price (1 satoshi)
+            Order minPriceAsk = createSellOrder(3L, 1L, FixedPoint.SCALE, 300L);
+            orderBook.addRestingOrder(minPriceAsk);
+            assertThat(orderBook.getBestAsk()).isEqualTo(1L);
+            orderBook.validateInvariants();
+        }
+
+        @Test
+        @DisplayName(
+                "cancelOrder throws if side volume would become negative without mutating book")
+        void cancelOrderGuardsAgainstNegativeVolume() throws Exception {
+            Order buyOrder = createBuyOrder(1L, 50_000 * FixedPoint.SCALE, FixedPoint.SCALE, 100L);
+            orderBook.addRestingOrder(buyOrder);
+
+            // Corrupt totalBidVolume to be less than order quantity
+            java.lang.reflect.Field bidVolField =
+                    OrderBook.class.getDeclaredField("totalBidVolume");
+            bidVolField.setAccessible(true);
+            bidVolField.setLong(orderBook, FixedPoint.SCALE / 2);
+
+            assertThatThrownBy(() -> orderBook.cancelOrder(1L))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("totalBidVolume cannot become negative");
+
+            // Order remains on book (transactional preservation)
+            assertThat(orderBook.getOrder(1L)).isNotNull();
+            assertThat(orderBook.totalOrdersCount()).isEqualTo(1);
+        }
+
+        @Test
+        @DisplayName("OrderBook validateInvariants detects volume and order count mismatches")
+        void validateInvariantsDetectsVolumeAndOrderMismatches() throws Exception {
+            Order buy = createBuyOrder(1L, 50_000 * FixedPoint.SCALE, FixedPoint.SCALE, 100L);
+            orderBook.addRestingOrder(buy);
+            orderBook.validateInvariants();
+
+            java.lang.reflect.Field bidVolField =
+                    OrderBook.class.getDeclaredField("totalBidVolume");
+            bidVolField.setAccessible(true);
+
+            // Mismatched bid volume
+            bidVolField.setLong(orderBook, 2 * FixedPoint.SCALE);
+            assertThatThrownBy(() -> orderBook.validateInvariants())
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("Calculated bid volume");
+            bidVolField.setLong(orderBook, FixedPoint.SCALE);
+
+            // Add ask order and test ask volume mismatch
+            Order sell = createSellOrder(2L, 55_000 * FixedPoint.SCALE, FixedPoint.SCALE, 200L);
+            orderBook.addRestingOrder(sell);
+            orderBook.validateInvariants();
+
+            java.lang.reflect.Field askVolField =
+                    OrderBook.class.getDeclaredField("totalAskVolume");
+            askVolField.setAccessible(true);
+            askVolField.setLong(orderBook, 2 * FixedPoint.SCALE);
+            assertThatThrownBy(() -> orderBook.validateInvariants())
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("Calculated ask volume");
+            askVolField.setLong(orderBook, FixedPoint.SCALE);
+
+            // Mismatched total orders count vs ordersById map size
+            orderBook.cancelOrder(1L);
+            orderBook.cancelOrder(2L);
+            orderBook.validateInvariants();
+        }
+    }
+
+    @Nested
+    @DisplayName("stress & bulk random invariants")
+    class StressAndBulkTests {
+
+        @Test
+        @DisplayName("maintains exact invariants across bulk inserts and cancellations")
+        void bulkInsertAndCancelInvariants() {
+            // Add 500 bid orders across 50 price levels (10 orders per price level)
+            int orderId = 1;
+            for (int priceStep = 1; priceStep <= 50; priceStep++) {
+                long price = (40_000 + priceStep) * FixedPoint.SCALE;
+                for (int count = 0; count < 10; count++) {
+                    orderBook.addRestingOrder(
+                            createBuyOrder(orderId++, price, FixedPoint.SCALE, orderId * 10L));
+                }
+            }
+
+            // Add 500 ask orders across 50 price levels (10 orders per price level)
+            for (int priceStep = 1; priceStep <= 50; priceStep++) {
+                long price = (60_000 + priceStep) * FixedPoint.SCALE;
+                for (int count = 0; count < 10; count++) {
+                    orderBook.addRestingOrder(
+                            createSellOrder(orderId++, price, FixedPoint.SCALE, orderId * 10L));
+                }
+            }
+
+            assertThat(orderBook.totalOrdersCount()).isEqualTo(1000);
+            assertThat(orderBook.bidLevelsCount()).isEqualTo(50);
+            assertThat(orderBook.askLevelsCount()).isEqualTo(50);
+            assertThat(orderBook.getTotalBidVolume()).isEqualTo(500 * FixedPoint.SCALE);
+            assertThat(orderBook.getTotalAskVolume()).isEqualTo(500 * FixedPoint.SCALE);
+            orderBook.validateInvariants();
+
+            // Cancel even order IDs (500 orders cancelled)
+            for (int id = 2; id <= 1000; id += 2) {
+                Order cancelled = orderBook.cancelOrder(id);
+                assertThat(cancelled).isNotNull();
+            }
+
+            assertThat(orderBook.totalOrdersCount()).isEqualTo(500);
+            assertThat(orderBook.getTotalBidVolume()).isEqualTo(250 * FixedPoint.SCALE);
+            assertThat(orderBook.getTotalAskVolume()).isEqualTo(250 * FixedPoint.SCALE);
+            orderBook.validateInvariants();
+
+            // Cancel remaining 500 orders
+            for (int id = 1; id <= 1000; id += 2) {
+                Order cancelled = orderBook.cancelOrder(id);
+                assertThat(cancelled).isNotNull();
+            }
+
+            assertThat(orderBook.totalOrdersCount()).isEqualTo(0);
+            assertThat(orderBook.bidLevelsCount()).isEqualTo(0);
+            assertThat(orderBook.askLevelsCount()).isEqualTo(0);
+            assertThat(orderBook.getTotalBidVolume()).isEqualTo(0L);
+            assertThat(orderBook.getTotalAskVolume()).isEqualTo(0L);
+            assertThat(orderBook.getBestBid()).isEqualTo(0L);
+            assertThat(orderBook.getBestAsk()).isEqualTo(0L);
+            orderBook.validateInvariants();
+        }
+    }
+
+    @Nested
+    @DisplayName("domain model edge cases & validations")
+    class DomainModelEdgeCaseTests {
+
+        @Test
+        @DisplayName("Order constructor validates all preconditions")
+        void orderConstructorValidations() {
+            UUID extId = UUID.randomUUID();
+            UUID userId = UUID.randomUUID();
+
+            // orderId <= 0
+            assertThatThrownBy(
+                            () ->
+                                    new Order(
+                                            0L,
+                                            extId,
+                                            userId,
+                                            SYMBOL,
+                                            OrderSide.BUY,
+                                            100L,
+                                            100L,
+                                            100L))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("orderId must be positive");
+
+            // price <= 0
+            assertThatThrownBy(
+                            () ->
+                                    new Order(
+                                            1L,
+                                            extId,
+                                            userId,
+                                            SYMBOL,
+                                            OrderSide.BUY,
+                                            0L,
+                                            100L,
+                                            100L))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("price must be positive");
+
+            // quantity <= 0
+            assertThatThrownBy(
+                            () ->
+                                    new Order(
+                                            1L,
+                                            extId,
+                                            userId,
+                                            SYMBOL,
+                                            OrderSide.BUY,
+                                            100L,
+                                            0L,
+                                            100L))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("quantity must be positive");
+
+            // Null externalOrderId
+            assertThatThrownBy(
+                            () ->
+                                    new Order(
+                                            1L,
+                                            null,
+                                            userId,
+                                            SYMBOL,
+                                            OrderSide.BUY,
+                                            100L,
+                                            100L,
+                                            100L))
+                    .isInstanceOf(NullPointerException.class)
+                    .hasMessageContaining("externalOrderId must not be null");
+
+            // Test all getters
+            Order valid =
+                    new Order(
+                            99L,
+                            extId,
+                            userId,
+                            SYMBOL,
+                            OrderSide.SELL,
+                            50_000 * FixedPoint.SCALE,
+                            2 * FixedPoint.SCALE,
+                            5000L);
+            assertThat(valid.getExternalOrderId()).isEqualTo(extId);
+            assertThat(valid.getUserId()).isEqualTo(userId);
+            assertThat(valid.getInitialQuantity()).isEqualTo(2 * FixedPoint.SCALE);
+            assertThat(valid.getRemainingQuantity()).isEqualTo(2 * FixedPoint.SCALE);
+            assertThat(valid.getTimestamp()).isEqualTo(5000L);
+            assertThat(valid.getSymbol()).isEqualTo(SYMBOL);
+            assertThat(orderBook.getSymbol()).isEqualTo(SYMBOL);
+        }
+
+        @Test
+        @DisplayName("PriceLevelView constructor validates invariants")
+        void priceLevelViewValidations() {
+            assertThatThrownBy(() -> new PriceLevelView(0L, 100L, 1))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("price must be positive");
+
+            assertThatThrownBy(() -> new PriceLevelView(100L, -1L, 1))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("totalVolume must not be negative");
+
+            assertThatThrownBy(() -> new PriceLevelView(100L, 100L, -1))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("orderCount must not be negative");
+
+            PriceLevelView view = new PriceLevelView(100L, 200L, 3);
+            assertThat(view.price()).isEqualTo(100L);
+            assertThat(view.totalVolume()).isEqualTo(200L);
+            assertThat(view.orderCount()).isEqualTo(3);
+        }
+
+        @Test
+        @DisplayName("OrderBookDepth defensive copying and null handling")
+        void orderBookDepthDefensiveCopying() {
+            assertThatThrownBy(() -> new OrderBookDepth(null, List.of(), List.of()))
+                    .isInstanceOf(NullPointerException.class)
+                    .hasMessageContaining("symbol must not be null");
+
+            OrderBookDepth depth = new OrderBookDepth(SYMBOL, null, null);
+            assertThat(depth.symbol()).isEqualTo(SYMBOL);
+            assertThat(depth.bids()).isEmpty();
+            assertThat(depth.asks()).isEmpty();
         }
     }
 }

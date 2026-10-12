@@ -28,6 +28,8 @@ public class OrderBook {
     private final Long2ObjectRBTreeMap<PriceBucket> bids;
     private final Long2ObjectRBTreeMap<PriceBucket> asks;
     private final Long2ObjectOpenHashMap<Order> ordersById;
+    private long totalBidVolume;
+    private long totalAskVolume;
 
     public OrderBook(Symbol symbol) {
         this.symbol = Objects.requireNonNull(symbol, "symbol must not be null");
@@ -44,12 +46,22 @@ public class OrderBook {
         return symbol;
     }
 
+    /** Aggregate resting volume across all buy price levels. */
+    public long getTotalBidVolume() {
+        return totalBidVolume;
+    }
+
+    /** Aggregate resting volume across all sell price levels. */
+    public long getTotalAskVolume() {
+        return totalAskVolume;
+    }
+
     /**
      * Adds a resting limit order to the appropriate side of the book (tail for FIFO time priority).
      *
      * @param order the limit order to add
      * @throws IllegalArgumentException if order is null, symbol mismatches, duplicate orderId, not
-     *     LIMIT type, not GTC time-in-force, or not in NEW status
+     *     LIMIT type, not GTC time-in-force, not in NEW status, or crosses the opposite book
      */
     public void addRestingOrder(Order order) {
         if (order == null) {
@@ -77,6 +89,30 @@ public class OrderBook {
             throw new IllegalArgumentException("Duplicate orderId: " + order.getOrderId());
         }
 
+        if (order.getSide() == OrderSide.BUY
+                && getBestAsk() > 0
+                && order.getPrice() >= getBestAsk()) {
+            throw new IllegalArgumentException(
+                    "Resting BUY order price "
+                            + order.getPrice()
+                            + " crosses best ask "
+                            + getBestAsk());
+        }
+        if (order.getSide() == OrderSide.SELL
+                && getBestBid() > 0
+                && order.getPrice() <= getBestBid()) {
+            throw new IllegalArgumentException(
+                    "Resting SELL order price "
+                            + order.getPrice()
+                            + " crosses best bid "
+                            + getBestBid());
+        }
+
+        long newTotalSideVolume =
+                (order.getSide() == OrderSide.BUY)
+                        ? Math.addExact(this.totalBidVolume, order.getRemainingQuantity())
+                        : Math.addExact(this.totalAskVolume, order.getRemainingQuantity());
+
         Long2ObjectRBTreeMap<PriceBucket> bookSide = bookSide(order.getSide());
         long price = order.getPrice();
 
@@ -95,6 +131,12 @@ public class OrderBook {
             bookSide.put(price, bucket);
         }
         ordersById.put(order.getOrderId(), order);
+
+        if (order.getSide() == OrderSide.BUY) {
+            this.totalBidVolume = newTotalSideVolume;
+        } else {
+            this.totalAskVolume = newTotalSideVolume;
+        }
     }
 
     /**
@@ -105,9 +147,19 @@ public class OrderBook {
      * @return the unlinked Order with status CANCELLED, or null if not found
      */
     public Order cancelOrder(long orderId) {
-        Order order = ordersById.remove(orderId);
+        Order order = ordersById.get(orderId);
         if (order == null) {
             return null;
+        }
+
+        long currentSideVolume =
+                (order.getSide() == OrderSide.BUY) ? this.totalBidVolume : this.totalAskVolume;
+        long newTotalSideVolume =
+                Math.subtractExact(currentSideVolume, order.getRemainingQuantity());
+        if (newTotalSideVolume < 0) {
+            throw new IllegalStateException(
+                    (order.getSide() == OrderSide.BUY ? "totalBidVolume" : "totalAskVolume")
+                            + " cannot become negative");
         }
 
         PriceBucket bucket = order.parentBucket;
@@ -117,9 +169,89 @@ public class OrderBook {
                 bookSide(order.getSide()).remove(bucket.getPrice());
             }
         }
+        ordersById.remove(orderId);
+
+        if (order.getSide() == OrderSide.BUY) {
+            this.totalBidVolume = newTotalSideVolume;
+        } else {
+            this.totalAskVolume = newTotalSideVolume;
+        }
 
         order.setStatus(OrderStatus.CANCELLED);
         return order;
+    }
+
+    /**
+     * Validates structural and mathematical invariants of this order book. Package-private for
+     * testing and invariant assertion without exposing mutable internal maps.
+     */
+    void validateInvariants() {
+        long calculatedBidVolume = 0L;
+        int calculatedBidOrders = 0;
+        long lastBidPrice = -1L;
+        boolean firstBid = true;
+
+        for (Long2ObjectMap.Entry<PriceBucket> entry : bids.long2ObjectEntrySet()) {
+            long price = entry.getLongKey();
+            PriceBucket bucket = entry.getValue();
+            if (!firstBid && price >= lastBidPrice) {
+                throw new IllegalStateException("Bids must be strictly descending by price");
+            }
+            lastBidPrice = price;
+            firstBid = false;
+            bucket.validateInvariants();
+            calculatedBidVolume = Math.addExact(calculatedBidVolume, bucket.getTotalVolume());
+            calculatedBidOrders += bucket.getOrderCount();
+        }
+
+        long calculatedAskVolume = 0L;
+        int calculatedAskOrders = 0;
+        long lastAskPrice = -1L;
+        boolean firstAsk = true;
+
+        for (Long2ObjectMap.Entry<PriceBucket> entry : asks.long2ObjectEntrySet()) {
+            long price = entry.getLongKey();
+            PriceBucket bucket = entry.getValue();
+            if (!firstAsk && price <= lastAskPrice) {
+                throw new IllegalStateException("Asks must be strictly ascending by price");
+            }
+            lastAskPrice = price;
+            firstAsk = false;
+            bucket.validateInvariants();
+            calculatedAskVolume = Math.addExact(calculatedAskVolume, bucket.getTotalVolume());
+            calculatedAskOrders += bucket.getOrderCount();
+        }
+
+        if (calculatedBidVolume != totalBidVolume) {
+            throw new IllegalStateException(
+                    "Calculated bid volume "
+                            + calculatedBidVolume
+                            + " does not match totalBidVolume "
+                            + totalBidVolume);
+        }
+        if (calculatedAskVolume != totalAskVolume) {
+            throw new IllegalStateException(
+                    "Calculated ask volume "
+                            + calculatedAskVolume
+                            + " does not match totalAskVolume "
+                            + totalAskVolume);
+        }
+
+        int totalBucketOrders = calculatedBidOrders + calculatedAskOrders;
+        if (totalBucketOrders != ordersById.size()) {
+            throw new IllegalStateException(
+                    "Total bucket orders "
+                            + totalBucketOrders
+                            + " does not match ordersById size "
+                            + ordersById.size());
+        }
+
+        long bestBid = getBestBid();
+        long bestAsk = getBestAsk();
+        if (bestBid > 0 && bestAsk > 0 && bestBid >= bestAsk) {
+            throw new IllegalStateException(
+                    "Order book is crossed! Best bid " + bestBid + " is >= best ask " + bestAsk);
+        }
     }
 
     /**
