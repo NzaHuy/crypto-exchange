@@ -20,7 +20,6 @@ A production-grade cryptocurrency spot trading exchange platform engineered with
   - [Standard Build Commands](#standard-build-commands)
   - [JaCoCo 90% Quality Gate Enforcement](#jacoco-90-quality-gate-enforcement)
   - [Code Quality & Pre-Commit Hook](#code-quality--pre-commit-hook)
-- [Architecture Decision Records (ADRs)](#architecture-decision-records-adrs)
 
 ---
 
@@ -129,30 +128,26 @@ sequenceDiagram
 
 The repository is organized as a Gradle multi-project build comprising 6 specialized submodules:
 
-| Module | Port | Core Technologies | Data Ownership & Responsibilities | Quality Gate |
-| :--- | :---: | :--- | :--- | :---: |
-| [`common`](common/README.md) | N/A | Java 21 Records, Jackson, Jakarta Validation | Canonical domain contracts, value objects (`Asset`, `Symbol`), `FixedPoint` math, sealed `DomainEvent` hierarchy, REST envelopes (`ApiResponse`, `ApiErrorResponse`). | **90% JaCoCo**<br/>Zero-Lombok |
-| [`api-gateway`](api-gateway/README.md) | `8080` | Spring Cloud Gateway, Netty WebFlux, JJWT | Single public ingress, RS256 JWT signature verification, header sanitization, rate limiting, JSON-RPC WebSocket proxy, zero-trust internal route blocking (`/internal/**`). | **90% JaCoCo**<br/>Zero-Lombok |
-| [`auth-service`](auth-service/README.md) | `8081` | Spring Boot 3.3, PostgreSQL 16, Flyway, BCrypt | Identity provider, user registration, constant-time credential validation, RS256 token issuance, SHA-256 hashed refresh token rotation, OWASP attack defense. | **90% JaCoCo**<br/>Zero-Lombok |
-| [`trading-service`](trading-service/README.md) | `8082` | LMAX Disruptor, FastUtil Primitives, Red-Black Tree | In-memory Order Book (`OrderBook`, `PriceBucket`), price-time priority matching engine, Satoshi-scale fixed-point invariants, single-threaded execution actor per symbol. | **90% JaCoCo**<br/>Zero-Lombok |
-| [`wallet-service`](wallet-service/README.md) | `8083` | PostgreSQL 16, Flyway Migrations, Spring Data JPA | Double-entry bookkeeping engine, multi-currency balance isolation, idempotent fund reservations, append-only immutable ledger journal (`ledger_entries`). | **Baseline**<br/>Zero-Lombok |
-| [`market-data-service`](market-data-service/README.md) | `8084` | Virtual Threads, TimescaleDB, Redis 7.2 | Real-time Binance WebSocket combined stream ingestion, 23h50m proactive rollover, Anti-Corruption Layer, continuous OHLCV aggregates, circuit breaker reference pricing. | **90% JaCoCo**<br/>Zero-Lombok |
+| Module | Port | Core Technologies | Data Ownership & Responsibilities |
+| :--- | :---: | :--- | :--- |
+| [`common`](common/README.md) | N/A | Java 21 Records, Jackson, Jakarta Validation | Shared domain contracts, core value objects, fixed-point math primitives, event schemas, and common API envelopes. |
+| [`api-gateway`](api-gateway/README.md) | `8080` | Spring Cloud Gateway, Netty WebFlux, JJWT | Public edge ingress, client authentication verification, request sanitization, rate limiting, and reverse proxy routing. |
+| [`auth-service`](auth-service/README.md) | `8081` | Spring Boot 3.3, PostgreSQL 16, Flyway, BCrypt | User identity management, authentication, credential validation, token issuance, and security auditing. |
+| [`trading-service`](trading-service/README.md) | `8082` | LMAX Disruptor, FastUtil Primitives, Red-Black Tree | Order lifecycle management, high-performance in-memory order book matching, and trade event generation. |
+| [`wallet-service`](wallet-service/README.md) | `8083` | PostgreSQL 16, Flyway Migrations, Spring Data JPA | User asset balances, pre-allocation fund reservations, and double-entry ledger bookkeeping settlement. |
+| [`market-data-service`](market-data-service/README.md) | `8084` | Virtual Threads, TimescaleDB, Redis 7.2 | External exchange market feed ingestion, real-time price caching, k-line candle aggregations, and reference pricing. |
 
 ---
 
 ## Financial-Grade Engineering Principles
 
-1. **Zero-Lombok & Idiomatic Java 21 ([ADR 0013](docs/adr/0013-zero-lombok-and-idiomatic-java-21-conventions.md))**:
-   - Zero Lombok dependencies across all modules.
-   - Immutable data carriers use native Java 21 `record`.
-   - Explicit constructors and Spring Framework 6 constructor injection for all dependencies.
-2. **Fixed-Point Arithmetic ([ADR 0011](docs/adr/0011-in-memory-order-book-data-structures-and-fixed-point-arithmetic.md))**:
+1. **Fixed-Point Arithmetic**:
    - All internal prices and quantities use 64-bit signed integers scaled by $10^8$ (Satoshi scale).
    - Eliminates IEEE 754 floating-point inaccuracies, non-deterministic rounding errors, and object allocation overhead.
-3. **Double-Entry Bookkeeping & Symmetrical Balance Equation**:
-   - Every balance modification produces an immutable, append-only `ledger_entries` record.
-   - Enforces database-level constraints: `available >= 0`, `locked >= 0`, `version` optimistic locking, and deterministic multi-asset lock ordering.
-4. **Zero-Trust Network Perimeter ([ADR 0007](docs/adr/0007-gateway-route-configuration-and-internal-isolation.md))**:
+2. **Double-Entry Bookkeeping & Symmetrical Balance Equation**:
+   - Every balance modification produces an immutable, append-only ledger journal.
+   - Enforces database-level constraints: `available >= 0`, `locked >= 0`, optimistic concurrency control, and deterministic multi-asset lock ordering.
+3. **Zero-Trust Network Perimeter**:
    - Inter-service endpoints (`/internal/**`) are exclusively accessible within internal network boundaries.
    - The API Gateway executes ingress sanitization, drops spoofed proxy headers, and rejects external access to privileged internal endpoints with `403 Forbidden`.
 
@@ -269,7 +264,7 @@ The project enforces automated code quality and test coverage checks through Gra
 
 ### JaCoCo 90% Quality Gate Enforcement
 
-Per [ADR 0017](docs/adr/0017-enforcing-90-percent-test-coverage-quality-gate.md), every submodule is verified against a strict **90% coverage threshold**:
+Every submodule is verified against a strict **90% coverage threshold**:
 
 - **Line Coverage (`LINE`)**: $\ge 90.0\%$
 - **Instruction Coverage (`INSTRUCTION`)**: $\ge 90.0\%$
@@ -284,27 +279,3 @@ Install the native Git pre-commit hook to prevent secret leaks and formatting is
 ```
 
 The hook automatically runs `gitleaks protect --staged` and `./gradlew spotlessCheck` on staged changes.
-
----
-
-## Architecture Decision Records (ADRs)
-
-Key architectural design choices, constraints, and trade-offs are documented under `docs/adr/`:
-
-- [ADR 0001: Gradle Multi-Project Build Tool](docs/adr/0001-gradle-multi-project-build-tool.md)
-- [ADR 0002: GitHub Actions CI Pipeline](docs/adr/0002-github-actions-ci-pipeline.md)
-- [ADR 0003: Code Quality and Formatting Strategy](docs/adr/0003-code-quality-and-formatting-strategy.md)
-- [ADR 0004: Docker Compose Infrastructure](docs/adr/0004-docker-compose-infrastructure.md)
-- [ADR 0005: Common Module Contracts and Event Schemas](docs/adr/0005-common-module-contracts-and-event-schemas.md)
-- [ADR 0006: Flyway Database Migrations and Base Schema Design](docs/adr/0006-flyway-database-migrations-and-schema-design.md)
-- [ADR 0007: Gateway Route Configuration and Internal API Isolation](docs/adr/0007-gateway-route-configuration-and-internal-isolation.md)
-- [ADR 0008: Binance WebSocket Client Architecture and Rollover Strategy](docs/adr/0008-binance-websocket-client-and-rollover-strategy.md)
-- [ADR 0009: Observability Stack Infrastructure](docs/adr/0009-observability-stack.md)
-- [ADR 0010: Structured Logging, Tracing and Dashboard Instrumentation](docs/adr/0010-application-logging-tracing-and-dashboard-instrumentation.md)
-- [ADR 0011: In-Memory Order Book Data Structures and Fixed-Point Arithmetic](docs/adr/0011-in-memory-order-book-data-structures-and-fixed-point-arithmetic.md)
-- [ADR 0012: User Registration, Password Security, and Auditing in Auth Service](docs/adr/0012-user-registration-password-security-and-auditing.md)
-- [ADR 0013: Zero-Lombok Policy and Idiomatic Java 21 Conventions](docs/adr/0013-zero-lombok-and-idiomatic-java-21-conventions.md)
-- [ADR 0014: API Gateway Cross-Origin Resource Sharing (CORS) Configuration](docs/adr/0014-gateway-cors-configuration.md)
-- [ADR 0015: RS256 JWT Issuance and Hashed Refresh Token Storage](docs/adr/0015-rs256-jwt-issuance-and-refresh-token-storage.md)
-- [ADR 0016: Internal Authentication Filter and User Profile Management](docs/adr/0016-internal-authentication-and-user-profile-management.md)
-- [ADR 0017: Mandatory 90% Code Coverage Quality Gate for Financial Systems](docs/adr/0017-enforcing-90-percent-test-coverage-quality-gate.md)
