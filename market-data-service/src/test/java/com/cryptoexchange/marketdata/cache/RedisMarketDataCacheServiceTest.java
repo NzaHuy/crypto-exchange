@@ -67,6 +67,11 @@ class RedisMarketDataCacheServiceTest {
                         redisTemplate, objectMapper, Optional.of(meterRegistry));
     }
 
+    @SuppressWarnings("unchecked")
+    private static RedisScript<Long> anyRedisScript() {
+        return any(RedisScript.class);
+    }
+
     @Test
     void shouldCacheTickerWithoutTtl() throws Exception {
         Instant now = Instant.ofEpochMilli(1672515782000L);
@@ -196,7 +201,7 @@ class RedisMarketDataCacheServiceTest {
                         timestamp);
 
         when(redisTemplate.execute(
-                        any(RedisScript.class),
+                        anyRedisScript(),
                         eq(List.of("depth:BTC_USDT", "depth:BTC_USDT:seq")),
                         anyString(),
                         eq("12345678")))
@@ -207,7 +212,7 @@ class RedisMarketDataCacheServiceTest {
         ArgumentCaptor<String> jsonCaptor = ArgumentCaptor.forClass(String.class);
         verify(redisTemplate)
                 .execute(
-                        any(RedisScript.class),
+                        anyRedisScript(),
                         eq(List.of("depth:BTC_USDT", "depth:BTC_USDT:seq")),
                         jsonCaptor.capture(),
                         eq("12345678"));
@@ -435,7 +440,7 @@ class RedisMarketDataCacheServiceTest {
 
         // First update accepted by Redis Lua
         when(redisTemplate.execute(
-                        any(RedisScript.class),
+                        anyRedisScript(),
                         eq(List.of("depth:BTC_USDT", "depth:BTC_USDT:seq")),
                         anyString(),
                         eq("200")))
@@ -443,7 +448,7 @@ class RedisMarketDataCacheServiceTest {
 
         // Older out-of-order update rejected by Redis Lua
         when(redisTemplate.execute(
-                        any(RedisScript.class),
+                        anyRedisScript(),
                         eq(List.of("depth:BTC_USDT", "depth:BTC_USDT:seq")),
                         anyString(),
                         eq("150")))
@@ -451,7 +456,7 @@ class RedisMarketDataCacheServiceTest {
 
         // Even newer update accepted by Redis Lua
         when(redisTemplate.execute(
-                        any(RedisScript.class),
+                        anyRedisScript(),
                         eq(List.of("depth:BTC_USDT", "depth:BTC_USDT:seq")),
                         anyString(),
                         eq("250")))
@@ -459,15 +464,15 @@ class RedisMarketDataCacheServiceTest {
 
         cacheService.onOrderBook(newer);
         verify(redisTemplate, times(1))
-                .execute(any(RedisScript.class), anyList(), anyString(), eq("200"));
+                .execute(anyRedisScript(), anyList(), anyString(), eq("200"));
 
         cacheService.onOrderBook(older);
         verify(redisTemplate, times(1))
-                .execute(any(RedisScript.class), anyList(), anyString(), eq("150"));
+                .execute(anyRedisScript(), anyList(), anyString(), eq("150"));
 
         cacheService.onOrderBook(evenNewer);
         verify(redisTemplate, times(1))
-                .execute(any(RedisScript.class), anyList(), anyString(), eq("250"));
+                .execute(anyRedisScript(), anyList(), anyString(), eq("250"));
     }
 
     @Test
@@ -481,7 +486,7 @@ class RedisMarketDataCacheServiceTest {
                         Instant.now());
 
         // Redis Lua returns 0 (e.g. another instance already wrote a higher sequence)
-        when(redisTemplate.execute(any(RedisScript.class), anyList(), anyString(), anyString()))
+        when(redisTemplate.execute(anyRedisScript(), anyList(), anyString(), anyString()))
                 .thenReturn(0L);
 
         assertThatCode(() -> cacheService.onOrderBook(book)).doesNotThrowAnyException();
@@ -499,7 +504,7 @@ class RedisMarketDataCacheServiceTest {
 
         doThrow(new QueryTimeoutException("Redis connection timed out"))
                 .when(redisTemplate)
-                .execute(any(RedisScript.class), anyList(), anyString(), anyString());
+                .execute(anyRedisScript(), anyList(), anyString(), anyString());
 
         assertThatCode(() -> cacheService.onOrderBook(book)).doesNotThrowAnyException();
 
