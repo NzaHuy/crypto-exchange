@@ -86,15 +86,13 @@ val jacocoTestCoverageVerification =
         classDirectories.setFrom(jacocoClassDirectories)
         violationRules {
             rule {
-                limit {
-                    counter = "LINE"
-                    value = "COVEREDRATIO"
-                    minimum = "0.80".toBigDecimal()
-                }
-                limit {
-                    counter = "INSTRUCTION"
-                    value = "COVEREDRATIO"
-                    minimum = "0.80".toBigDecimal()
+                val minCoverage = "0.90".toBigDecimal()
+                listOf("LINE", "INSTRUCTION").forEach { counterName ->
+                    limit {
+                        counter = counterName
+                        value = "COVEREDRATIO"
+                        minimum = minCoverage
+                    }
                 }
             }
         }
