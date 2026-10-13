@@ -6,7 +6,6 @@ import com.cryptoexchange.marketdata.dto.response.TradeResponse;
 import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
@@ -69,12 +68,17 @@ public class TradeRepository {
             BigDecimal quantity = rs.getBigDecimal("quantity");
             BigDecimal quoteQuantity = rs.getBigDecimal("quote_quantity");
             String rawMakerSide = rs.getString("maker_side");
-            OrderSide makerSide =
-                    rawMakerSide != null
-                            ? OrderSide.valueOf(rawMakerSide.trim().toUpperCase(Locale.ROOT))
-                            : OrderSide.BUY;
-            Timestamp timestamp = rs.getTimestamp("executed_at");
-            Instant executedAt = timestamp != null ? timestamp.toInstant() : Instant.EPOCH;
+            if (rawMakerSide == null) {
+                throw new SQLException("trades table column 'maker_side' must not be null");
+            }
+            OrderSide makerSide = OrderSide.valueOf(rawMakerSide.trim().toUpperCase(Locale.ROOT));
+
+            java.time.OffsetDateTime executedAtOdt =
+                    rs.getObject("executed_at", java.time.OffsetDateTime.class);
+            if (executedAtOdt == null) {
+                throw new SQLException("trades table column 'executed_at' must not be null");
+            }
+            Instant executedAt = executedAtOdt.toInstant();
 
             return TradeResponse.of(
                     tradeId,
