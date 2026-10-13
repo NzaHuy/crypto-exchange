@@ -1,6 +1,6 @@
 # Crypto Exchange
 
-An end-to-end cryptocurrency spot trading exchange platform engineered with production-grade financial best practices, event-driven microservices, sub-microsecond matching engine principles, double-entry bookkeeping, and a strict 90% test coverage quality gate.
+A production-grade cryptocurrency spot trading exchange platform engineered with event-driven microservices, sub-microsecond in-memory matching engine principles, and double-entry ledger bookkeeping.
 
 ---
 
@@ -103,7 +103,7 @@ sequenceDiagram
     GW->>TS: Forward PlaceOrderCommand
     
     TS->>WS: POST /internal/v1/wallets/reserve (Hold Quote Currency)
-    Note over WS,DB: Balance Check:<br/>available >= amount * price<br/>available -= lockAmount; locked += lockAmount
+    Note over WS,DB: Balance Check and Lock:<br/>Verify available balance is sufficient<br/>Transfer required amount from available to locked
     WS->>DB: Atomic Update & Append HOLD_PLACE Ledger Entry
     WS-->>TS: Reservation Confirmed (Hold ID)
 
