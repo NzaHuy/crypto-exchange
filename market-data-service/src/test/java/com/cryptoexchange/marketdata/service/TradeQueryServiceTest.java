@@ -2,7 +2,7 @@ package com.cryptoexchange.marketdata.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -11,12 +11,10 @@ import com.cryptoexchange.common.enums.ErrorCode;
 import com.cryptoexchange.common.enums.OrderSide;
 import com.cryptoexchange.common.exception.ResourceNotFoundException;
 import com.cryptoexchange.common.model.Symbol;
-import com.cryptoexchange.marketdata.client.binance.config.BinanceProperties;
 import com.cryptoexchange.marketdata.dto.response.TradeResponse;
 import com.cryptoexchange.marketdata.repository.TradeRepository;
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -33,45 +31,25 @@ class TradeQueryServiceTest {
 
     @Mock private TradeRepository tradeRepository;
 
-    @Mock private BinanceProperties binanceProperties;
+    @Mock private SupportedSymbolRegistry supportedSymbolRegistry;
 
     private TradeQueryService service;
 
     @BeforeEach
     void setUp() {
-        lenient()
-                .when(binanceProperties.getSymbols())
-                .thenReturn(List.of("BTC_USDT", "ETH_USDT", "invalid_symbol", ""));
-        service = new TradeQueryService(tradeRepository, binanceProperties);
+        service = new TradeQueryService(tradeRepository, supportedSymbolRegistry);
     }
 
     @Test
     @DisplayName("Constructor should reject null arguments")
     void constructor_nullChecks() {
-        assertThatThrownBy(() -> new TradeQueryService(null, binanceProperties))
+        assertThatThrownBy(() -> new TradeQueryService(null, supportedSymbolRegistry))
                 .isInstanceOf(NullPointerException.class)
                 .hasMessageContaining("tradeRepository must not be null");
 
         assertThatThrownBy(() -> new TradeQueryService(tradeRepository, null))
                 .isInstanceOf(NullPointerException.class)
-                .hasMessageContaining("binanceProperties must not be null");
-    }
-
-    @Test
-    @DisplayName("Constructor should handle null or empty binance properties symbols list")
-    void constructor_emptySymbolsList() {
-        when(binanceProperties.getSymbols()).thenReturn(null);
-        TradeQueryService emptyService = new TradeQueryService(tradeRepository, binanceProperties);
-
-        assertThatThrownBy(() -> emptyService.getRecentTrades(Symbol.of("BTC_USDT"), 50))
-                .isInstanceOf(ResourceNotFoundException.class);
-
-        when(binanceProperties.getSymbols()).thenReturn(Collections.emptyList());
-        TradeQueryService emptyListService =
-                new TradeQueryService(tradeRepository, binanceProperties);
-
-        assertThatThrownBy(() -> emptyListService.getRecentTrades(Symbol.of("BTC_USDT"), 50))
-                .isInstanceOf(ResourceNotFoundException.class);
+                .hasMessageContaining("supportedSymbolRegistry must not be null");
     }
 
     @Test
@@ -84,7 +62,7 @@ class TradeQueryServiceTest {
                 TradeResponse.of(
                         UUID.randomUUID(),
                         1001L,
-                        "BTC_USDT",
+                        symbol,
                         new BigDecimal("65000.50"),
                         new BigDecimal("0.50000000"),
                         new BigDecimal("32500.25000000"),
@@ -98,6 +76,7 @@ class TradeQueryServiceTest {
         assertThat(result).hasSize(1);
         assertThat(result.get(0)).isEqualTo(trade);
         assertThat(result.get(0).isBuyerMaker()).isTrue();
+        verify(supportedSymbolRegistry).validateSupported(symbol);
         verify(tradeRepository).findRecentTrades(symbol, limit);
     }
 
@@ -106,6 +85,13 @@ class TradeQueryServiceTest {
             "Should throw ResourceNotFoundException with TRADING_PAIR_NOT_FOUND when symbol is unsupported")
     void getRecentTrades_unsupportedSymbol_throwsResourceNotFound() {
         Symbol symbol = Symbol.of("SOL_USDT");
+
+        doThrow(
+                        new ResourceNotFoundException(
+                                ErrorCode.TRADING_PAIR_NOT_FOUND,
+                                "Trading pair 'SOL_USDT' is not supported"))
+                .when(supportedSymbolRegistry)
+                .validateSupported(symbol);
 
         assertThatThrownBy(() -> service.getRecentTrades(symbol, 50))
                 .isInstanceOf(ResourceNotFoundException.class)
@@ -140,6 +126,7 @@ class TradeQueryServiceTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Query parameter 'limit' must be between 1 and 500");
 
+        verify(supportedSymbolRegistry).validateSupported(symbol);
         verifyNoInteractions(tradeRepository);
     }
 }

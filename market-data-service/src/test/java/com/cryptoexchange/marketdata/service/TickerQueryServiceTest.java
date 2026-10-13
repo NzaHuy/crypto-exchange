@@ -2,7 +2,7 @@ package com.cryptoexchange.marketdata.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -12,7 +12,6 @@ import com.cryptoexchange.common.exception.ResourceNotFoundException;
 import com.cryptoexchange.common.model.Symbol;
 import com.cryptoexchange.marketdata.cache.RedisMarketDataCacheService;
 import com.cryptoexchange.marketdata.cache.dto.RedisTickerCacheDto;
-import com.cryptoexchange.marketdata.client.binance.config.BinanceProperties;
 import com.cryptoexchange.marketdata.dto.response.TickerResponse;
 import com.cryptoexchange.marketdata.exception.ServiceUnavailableException;
 import java.util.List;
@@ -29,14 +28,25 @@ class TickerQueryServiceTest {
 
     @Mock private RedisMarketDataCacheService redisCacheService;
 
-    @Mock private BinanceProperties binanceProperties;
+    @Mock private SupportedSymbolRegistry supportedSymbolRegistry;
 
     private TickerQueryService service;
 
     @BeforeEach
     void setUp() {
-        lenient().when(binanceProperties.getSymbols()).thenReturn(List.of("BTC_USDT", "ETH_USDT"));
-        service = new TickerQueryService(redisCacheService, binanceProperties);
+        service = new TickerQueryService(redisCacheService, supportedSymbolRegistry);
+    }
+
+    @Test
+    @DisplayName("Constructor should reject null arguments")
+    void constructor_nullChecks() {
+        assertThatThrownBy(() -> new TickerQueryService(null, supportedSymbolRegistry))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessageContaining("redisCacheService must not be null");
+
+        assertThatThrownBy(() -> new TickerQueryService(redisCacheService, null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessageContaining("supportedSymbolRegistry must not be null");
     }
 
     @Test
@@ -68,6 +78,7 @@ class TickerQueryServiceTest {
         assertThat(response.bestAsk()).isEqualByComparingTo("65000.50");
         assertThat(response.timestamp()).isEqualTo(1789722243000L);
 
+        verify(supportedSymbolRegistry).validateSupported(symbol);
         verify(redisCacheService).getTicker(symbol);
     }
 
@@ -76,6 +87,13 @@ class TickerQueryServiceTest {
             "Should throw ResourceNotFoundException with TRADING_PAIR_NOT_FOUND for unsupported symbol")
     void getTicker_unsupportedSymbol_throwsTradingPairNotFound() {
         Symbol symbol = Symbol.of("XYZ_USDT");
+
+        doThrow(
+                        new ResourceNotFoundException(
+                                ErrorCode.TRADING_PAIR_NOT_FOUND,
+                                "Trading pair 'XYZ_USDT' is not supported"))
+                .when(supportedSymbolRegistry)
+                .validateSupported(symbol);
 
         assertThatThrownBy(() -> service.getTicker(symbol))
                 .isInstanceOf(ResourceNotFoundException.class)
@@ -106,6 +124,7 @@ class TickerQueryServiceTest {
                             assertThat(sue.getErrorCode()).isEqualTo(ErrorCode.SERVICE_UNAVAILABLE);
                         });
 
+        verify(supportedSymbolRegistry).validateSupported(symbol);
         verify(redisCacheService).getTicker(symbol);
     }
 
@@ -132,7 +151,6 @@ class TickerQueryServiceTest {
     @Test
     @DisplayName("Should return all cached tickers when symbols are configured")
     void getAllTickers_configuredSymbols_returnsAllCachedTickers() {
-
         RedisTickerCacheDto btcDto =
                 new RedisTickerCacheDto(
                         "BTC_USDT",
@@ -161,6 +179,7 @@ class TickerQueryServiceTest {
                         1789722243000L);
 
         List<Symbol> expectedSymbols = List.of(Symbol.of("BTC_USDT"), Symbol.of("ETH_USDT"));
+        when(supportedSymbolRegistry.getSupportedSymbols()).thenReturn(expectedSymbols);
         when(redisCacheService.getTickers(expectedSymbols)).thenReturn(List.of(btcDto, ethDto));
 
         List<TickerResponse> responses = service.getAllTickers();
@@ -175,8 +194,7 @@ class TickerQueryServiceTest {
     @Test
     @DisplayName("Should return empty list when no symbols are configured")
     void getAllTickers_emptyConfiguredSymbols_returnsEmptyList() {
-        when(binanceProperties.getSymbols()).thenReturn(List.of());
-        service = new TickerQueryService(redisCacheService, binanceProperties);
+        when(supportedSymbolRegistry.getSupportedSymbols()).thenReturn(List.of());
 
         List<TickerResponse> responses = service.getAllTickers();
 
@@ -202,6 +220,7 @@ class TickerQueryServiceTest {
                         1789722243000L);
 
         List<Symbol> expectedSymbols = List.of(Symbol.of("BTC_USDT"), Symbol.of("ETH_USDT"));
+        when(supportedSymbolRegistry.getSupportedSymbols()).thenReturn(expectedSymbols);
         when(redisCacheService.getTickers(expectedSymbols)).thenReturn(List.of(btcDto));
 
         List<TickerResponse> responses = service.getAllTickers();
@@ -213,80 +232,14 @@ class TickerQueryServiceTest {
     @Test
     @DisplayName("Should propagate exception when Redis multiGet fails during getAllTickers")
     void getAllTickers_redisFailure_propagatesException() {
-        when(binanceProperties.getSymbols()).thenReturn(List.of("BTC_USDT"));
-        service = new TickerQueryService(redisCacheService, binanceProperties);
-        when(redisCacheService.getTickers(List.of(Symbol.of("BTC_USDT"))))
+        List<Symbol> expectedSymbols = List.of(Symbol.of("BTC_USDT"));
+        when(supportedSymbolRegistry.getSupportedSymbols()).thenReturn(expectedSymbols);
+        when(redisCacheService.getTickers(expectedSymbols))
                 .thenThrow(new RuntimeException("Redis cluster unavailable"));
 
         assertThatThrownBy(() -> service.getAllTickers())
                 .isInstanceOf(RuntimeException.class)
                 .hasMessage("Redis cluster unavailable");
-    }
-
-    @Test
-    @DisplayName("Should deduplicate symbols and ignore malformed entries in getAllTickers")
-    void getAllTickers_duplicateAndMalformedSymbols_deduplicatesAndSkipsMalformed() {
-        when(binanceProperties.getSymbols())
-                .thenReturn(
-                        List.of(
-                                "BTC_USDT",
-                                "btc_usdt",
-                                "BTC-USDT",
-                                "INVALID_NO_UNDERSCORE",
-                                "   ",
-                                ""));
-        service = new TickerQueryService(redisCacheService, binanceProperties);
-
-        RedisTickerCacheDto btcDto =
-                new RedisTickerCacheDto(
-                        "BTC_USDT",
-                        "65000.50",
-                        "1500.00",
-                        "2.36",
-                        "66000.00",
-                        "63200.00",
-                        "12345.67890000",
-                        "802469135.80",
-                        "65000.00",
-                        "65000.50",
-                        1789722243000L);
-
-        List<Symbol> expectedSymbols = List.of(Symbol.of("BTC_USDT"));
-        when(redisCacheService.getTickers(expectedSymbols)).thenReturn(List.of(btcDto));
-
-        List<TickerResponse> responses = service.getAllTickers();
-
-        assertThat(responses).hasSize(1);
-        assertThat(responses.get(0).symbol()).isEqualTo("BTC_USDT");
-        verify(redisCacheService).getTickers(expectedSymbols);
-    }
-
-    @Test
-    @DisplayName("Should support symbol when configured with hyphen or lowercase")
-    void getTicker_hyphenOrLowercaseInConfig_recognizesAsSupported() {
-        Symbol symbol = Symbol.of("BTC_USDT");
-        when(binanceProperties.getSymbols()).thenReturn(List.of("btc-usdt"));
-        service = new TickerQueryService(redisCacheService, binanceProperties);
-
-        RedisTickerCacheDto btcDto =
-                new RedisTickerCacheDto(
-                        "BTC_USDT",
-                        "65000.50",
-                        "1500.00",
-                        "2.36",
-                        "66000.00",
-                        "63200.00",
-                        "12345.67890000",
-                        "802469135.80",
-                        "65000.00",
-                        "65000.50",
-                        1789722243000L);
-        when(redisCacheService.getTicker(symbol)).thenReturn(Optional.of(btcDto));
-
-        TickerResponse response = service.getTicker(symbol);
-
-        assertThat(response).isNotNull();
-        assertThat(response.symbol()).isEqualTo("BTC_USDT");
     }
 
     @Test
@@ -321,6 +274,7 @@ class TickerQueryServiceTest {
                         1789722243000L);
 
         List<Symbol> expectedSymbols = List.of(Symbol.of("BTC_USDT"), Symbol.of("ETH_USDT"));
+        when(supportedSymbolRegistry.getSupportedSymbols()).thenReturn(expectedSymbols);
         when(redisCacheService.getTickers(expectedSymbols))
                 .thenReturn(List.of(btcDto, corruptedEthDto));
 

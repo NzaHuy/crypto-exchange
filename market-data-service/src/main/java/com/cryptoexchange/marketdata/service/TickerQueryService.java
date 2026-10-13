@@ -5,13 +5,11 @@ import com.cryptoexchange.common.exception.ResourceNotFoundException;
 import com.cryptoexchange.common.model.Symbol;
 import com.cryptoexchange.marketdata.cache.RedisMarketDataCacheService;
 import com.cryptoexchange.marketdata.cache.dto.RedisTickerCacheDto;
-import com.cryptoexchange.marketdata.client.binance.config.BinanceProperties;
 import com.cryptoexchange.marketdata.dto.response.TickerResponse;
 import com.cryptoexchange.marketdata.exception.ServiceUnavailableException;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -23,29 +21,16 @@ public class TickerQueryService {
     private static final Logger log = LoggerFactory.getLogger(TickerQueryService.class);
 
     private final RedisMarketDataCacheService redisCacheService;
-    private final List<Symbol> supportedSymbols;
-    private final Set<Symbol> supportedSymbolsSet;
+    private final SupportedSymbolRegistry supportedSymbolRegistry;
 
     public TickerQueryService(
-            RedisMarketDataCacheService redisCacheService, BinanceProperties binanceProperties) {
+            RedisMarketDataCacheService redisCacheService,
+            SupportedSymbolRegistry supportedSymbolRegistry) {
         this.redisCacheService =
                 Objects.requireNonNull(redisCacheService, "redisCacheService must not be null");
-        Objects.requireNonNull(binanceProperties, "binanceProperties must not be null");
-
-        List<String> raw = binanceProperties.getSymbols();
-        if (raw == null || raw.isEmpty()) {
-            this.supportedSymbols = List.of();
-            this.supportedSymbolsSet = Set.of();
-        } else {
-            List<Symbol> parsed =
-                    raw.stream()
-                            .map(TickerQueryService::tryParseSymbol)
-                            .flatMap(Optional::stream)
-                            .distinct()
-                            .toList();
-            this.supportedSymbols = parsed;
-            this.supportedSymbolsSet = Set.copyOf(parsed);
-        }
+        this.supportedSymbolRegistry =
+                Objects.requireNonNull(
+                        supportedSymbolRegistry, "supportedSymbolRegistry must not be null");
     }
 
     /**
@@ -59,12 +44,7 @@ public class TickerQueryService {
     public TickerResponse getTicker(Symbol symbol) {
         Objects.requireNonNull(symbol, "symbol must not be null");
 
-        if (!isSymbolSupported(symbol)) {
-            log.debug("Rejecting ticker request for unsupported symbol '{}'", symbol);
-            throw new ResourceNotFoundException(
-                    ErrorCode.TRADING_PAIR_NOT_FOUND,
-                    "Trading pair '%s' is not supported".formatted(symbol.value()));
-        }
+        supportedSymbolRegistry.validateSupported(symbol);
 
         RedisTickerCacheDto cached =
                 redisCacheService
@@ -99,6 +79,7 @@ public class TickerQueryService {
      * @return list of 24h rolling ticker statistics
      */
     public List<TickerResponse> getAllTickers() {
+        List<Symbol> supportedSymbols = supportedSymbolRegistry.getSupportedSymbols();
         if (supportedSymbols.isEmpty()) {
             return List.of();
         }
@@ -107,21 +88,6 @@ public class TickerQueryService {
                 .map(this::tryMapToResponse)
                 .flatMap(Optional::stream)
                 .toList();
-    }
-
-    private boolean isSymbolSupported(Symbol symbol) {
-        return supportedSymbolsSet.contains(symbol);
-    }
-
-    private static Optional<Symbol> tryParseSymbol(String raw) {
-        if (raw == null || raw.isBlank()) {
-            return Optional.empty();
-        }
-        Optional<Symbol> symbol = Symbol.tryParse(raw);
-        if (symbol.isEmpty()) {
-            log.warn("Ignoring malformed configured symbol '{}'", raw);
-        }
-        return symbol;
     }
 
     private Optional<TickerResponse> tryMapToResponse(RedisTickerCacheDto dto) {

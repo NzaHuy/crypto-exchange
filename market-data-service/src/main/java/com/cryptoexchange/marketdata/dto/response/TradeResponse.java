@@ -1,6 +1,7 @@
 package com.cryptoexchange.marketdata.dto.response;
 
 import com.cryptoexchange.common.enums.OrderSide;
+import com.cryptoexchange.common.model.Symbol;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -19,7 +20,7 @@ import java.util.UUID;
  * @param symbol canonical trading pair symbol (e.g. BTC_USDT)
  * @param price matched execution price
  * @param quantity matched execution quantity
- * @param quoteQuantity total quote asset quantity
+ * @param quoteQuantity total quote asset volume
  * @param executedAt execution timestamp in UTC
  * @param makerSide liquidity provider side (BUY or SELL)
  * @param isBuyerMaker true if maker order was a BUY order
@@ -27,7 +28,7 @@ import java.util.UUID;
 public record TradeResponse(
         UUID id,
         long sequence,
-        String symbol,
+        Symbol symbol,
         @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal price,
         @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal quantity,
         @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal quoteQuantity,
@@ -53,7 +54,7 @@ public record TradeResponse(
      * @param symbol canonical trading pair symbol
      * @param price matched execution price
      * @param quantity matched execution quantity
-     * @param quoteQuantity total quote asset quantity
+     * @param quoteQuantity total quote asset volume
      * @param executedAt execution timestamp in UTC
      * @param makerSide liquidity provider side
      * @return constructed TradeResponse
@@ -61,7 +62,7 @@ public record TradeResponse(
     public static TradeResponse of(
             UUID id,
             long sequence,
-            String symbol,
+            Symbol symbol,
             BigDecimal price,
             BigDecimal quantity,
             BigDecimal quoteQuantity,
@@ -79,5 +80,39 @@ public record TradeResponse(
                 executedAt,
                 makerSide,
                 isBuyerMaker);
+    }
+
+    /**
+     * Overloaded factory constructor converting a string symbol into {@link Symbol}.
+     *
+     * @param id unique trade identifier
+     * @param sequence monotonic matching sequence number
+     * @param symbol canonical trading pair symbol string
+     * @param price matched execution price
+     * @param quantity matched execution quantity
+     * @param quoteQuantity total quote asset volume
+     * @param executedAt execution timestamp in UTC
+     * @param makerSide liquidity provider side
+     * @return constructed TradeResponse
+     */
+    public static TradeResponse of(
+            UUID id,
+            long sequence,
+            String symbol,
+            BigDecimal price,
+            BigDecimal quantity,
+            BigDecimal quoteQuantity,
+            Instant executedAt,
+            OrderSide makerSide) {
+        Objects.requireNonNull(symbol, "symbol must not be null");
+        return of(
+                id,
+                sequence,
+                Symbol.of(symbol),
+                price,
+                quantity,
+                quoteQuantity,
+                executedAt,
+                makerSide);
     }
 }

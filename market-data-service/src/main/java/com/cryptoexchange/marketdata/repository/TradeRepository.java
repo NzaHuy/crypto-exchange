@@ -60,7 +60,11 @@ public class TradeRepository {
         public TradeResponse mapRow(ResultSet rs, int rowNum) throws SQLException {
             UUID tradeId = rs.getObject("trade_id", UUID.class);
             long sequence = rs.getLong("trade_sequence");
-            String symbol = rs.getString("symbol");
+            String symbolStr = rs.getString("symbol");
+            if (symbolStr == null) {
+                throw new SQLException("trades table column 'symbol' must not be null");
+            }
+            Symbol symbol = Symbol.of(symbolStr);
             BigDecimal price = rs.getBigDecimal("price");
             BigDecimal quantity = rs.getBigDecimal("quantity");
             BigDecimal quoteQuantity = rs.getBigDecimal("quote_quantity");

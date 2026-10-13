@@ -229,6 +229,32 @@ class TradeEndpointIT {
     }
 
     @Test
+    @DisplayName(
+            "GET /trades/{symbol} defaults to limit=50 and truncates older trades when >50 exist")
+    void getRecentTrades_defaultLimit50_truncatesOlderTrades() throws Exception {
+        Instant baseTime = Instant.parse("2026-10-13T01:00:00Z");
+
+        for (int i = 1; i <= 55; i++) {
+            UUID id = UUID.randomUUID();
+            insertTrade(
+                    baseTime.plusSeconds(i),
+                    id,
+                    (long) i,
+                    "BTC_USDT",
+                    "65000.00",
+                    "0.01",
+                    "650.00",
+                    i % 2 == 0 ? "BUY" : "SELL");
+        }
+
+        mockMvc.perform(get("/trades/BTC_USDT").accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(50))
+                .andExpect(jsonPath("$.data[0].sequence").value(55))
+                .andExpect(jsonPath("$.data[49].sequence").value(6));
+    }
+
+    @Test
     @DisplayName("GET /trades/{symbol} normalizes casing and hyphens")
     void getRecentTrades_normalizedInput_returns200() throws Exception {
         Instant time = Instant.parse("2026-10-13T03:00:00Z");
