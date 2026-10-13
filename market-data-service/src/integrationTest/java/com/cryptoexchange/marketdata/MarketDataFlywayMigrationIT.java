@@ -36,6 +36,8 @@ class MarketDataFlywayMigrationIT {
                     () -> "jdbc:postgresql://localhost:5432/marketdata_db");
             registry.add("spring.datasource.username", () -> "crypto_admin");
             registry.add("spring.datasource.password", () -> "crypto_secret");
+            registry.add("spring.datasource.hikari.maximum-pool-size", () -> "3");
+            registry.add("spring.datasource.hikari.minimum-idle", () -> "1");
         } else {
             PostgreSQLContainer<?> pg = new PostgreSQLContainer<>(TIMESCALE_IMAGE);
             pg.withDatabaseName("marketdata_db");
@@ -46,6 +48,8 @@ class MarketDataFlywayMigrationIT {
             registry.add("spring.datasource.url", container::getJdbcUrl);
             registry.add("spring.datasource.username", container::getUsername);
             registry.add("spring.datasource.password", container::getPassword);
+            registry.add("spring.datasource.hikari.maximum-pool-size", () -> "3");
+            registry.add("spring.datasource.hikari.minimum-idle", () -> "1");
         }
     }
 
