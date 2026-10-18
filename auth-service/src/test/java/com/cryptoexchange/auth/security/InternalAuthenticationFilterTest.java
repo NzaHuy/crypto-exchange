@@ -14,6 +14,7 @@ import com.cryptoexchange.common.enums.ErrorCode;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import java.io.IOException;
+import java.time.Instant;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -117,7 +118,9 @@ class InternalAuthenticationFilterTest {
     @DisplayName("Should fallback to Bearer token when X-User-Id is absent")
     void shouldFallbackToBearerTokenWhenXUserIdAbsent() throws ServletException, IOException {
         UUID userId = UUID.randomUUID();
-        JwtClaims claims = new JwtClaims(userId, UserRole.ROLE_USER, "jti-12345");
+        JwtClaims claims =
+                new JwtClaims(
+                        userId, UserRole.ROLE_USER, "jti-12345", Instant.now().plusSeconds(900));
         when(jwtTokenProvider.parseAndValidateAccessToken("valid-access-token")).thenReturn(claims);
 
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/auth/me");
@@ -205,16 +208,23 @@ class InternalAuthenticationFilterTest {
             strings = {
                 "/register",
                 "/login",
+                "/actuator",
                 "/actuator/health",
-                "/actuator/prometheus",
-                "/api/v1/auth/register",
-                "/api/v1/auth/login",
-                "/api/v1/auth/actuator/health"
+                "/actuator/prometheus"
             })
     @DisplayName("Should bypass filter execution for public endpoints via shouldNotFilter")
     void shouldBypassFilterForPublicEndpoints(String publicPath) throws ServletException {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", publicPath);
         assertThat(filter.shouldNotFilter(request)).isTrue();
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {"/me", "/api/v1/auth/me", "/api/v1/auth/register", "/api/v1/auth/login"})
+    @DisplayName("Should not bypass filter execution for non-public endpoints via shouldNotFilter")
+    void shouldNotBypassFilterForProtectedEndpoints(String protectedPath) {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", protectedPath);
+        assertThat(filter.shouldNotFilter(request)).isFalse();
     }
 
     @Test

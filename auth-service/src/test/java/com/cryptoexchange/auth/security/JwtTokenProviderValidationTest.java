@@ -52,6 +52,7 @@ class JwtTokenProviderValidationTest {
         assertThat(claims.userId()).isEqualTo(userId);
         assertThat(claims.role()).isEqualTo(UserRole.ROLE_USER);
         assertThat(claims.jti()).isNotBlank();
+        assertThat(claims.expiresAt()).isNotNull();
     }
 
     @Test
@@ -246,6 +247,68 @@ class JwtTokenProviderValidationTest {
         assertThatThrownBy(() -> customProvider.parseAndValidateAccessToken(invalidRoleToken))
                 .isInstanceOf(InvalidTokenException.class)
                 .hasMessageContaining("Invalid role claim");
+    }
+
+    @Test
+    @DisplayName("Should throw InvalidTokenException when expiration claim is missing")
+    void shouldThrowInvalidTokenExceptionWhenExpirationIsMissing() throws Exception {
+        KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
+        kpg.initialize(2048);
+        KeyPair keyPair = kpg.generateKeyPair();
+
+        String privPem = formatPem("PRIVATE", keyPair.getPrivate().getEncoded());
+        String pubPem = formatPem("PUBLIC", keyPair.getPublic().getEncoded());
+
+        JwtProperties customProps =
+                new JwtProperties(900, 604800, "crypto-exchange", privPem, pubPem);
+        JwtTokenProvider customProvider = new JwtTokenProvider(customProps);
+
+        Instant now = Instant.now();
+        String tokenWithoutExp =
+                Jwts.builder()
+                        .issuer("crypto-exchange")
+                        .subject(UUID.randomUUID().toString())
+                        .claim("role", "ROLE_USER")
+                        .claim("type", "ACCESS")
+                        .id(UUID.randomUUID().toString())
+                        .issuedAt(Date.from(now))
+                        .signWith(keyPair.getPrivate(), Jwts.SIG.RS256)
+                        .compact();
+
+        assertThatThrownBy(() -> customProvider.parseAndValidateAccessToken(tokenWithoutExp))
+                .isInstanceOf(InvalidTokenException.class)
+                .hasMessageContaining("Missing expiration claim in access token");
+    }
+
+    @Test
+    @DisplayName("Should throw InvalidTokenException when jti claim is missing")
+    void shouldThrowInvalidTokenExceptionWhenJtiIsMissing() throws Exception {
+        KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
+        kpg.initialize(2048);
+        KeyPair keyPair = kpg.generateKeyPair();
+
+        String privPem = formatPem("PRIVATE", keyPair.getPrivate().getEncoded());
+        String pubPem = formatPem("PUBLIC", keyPair.getPublic().getEncoded());
+
+        JwtProperties customProps =
+                new JwtProperties(900, 604800, "crypto-exchange", privPem, pubPem);
+        JwtTokenProvider customProvider = new JwtTokenProvider(customProps);
+
+        Instant now = Instant.now();
+        String tokenWithoutJti =
+                Jwts.builder()
+                        .issuer("crypto-exchange")
+                        .subject(UUID.randomUUID().toString())
+                        .claim("role", "ROLE_USER")
+                        .claim("type", "ACCESS")
+                        .issuedAt(Date.from(now))
+                        .expiration(Date.from(now.plusSeconds(900)))
+                        .signWith(keyPair.getPrivate(), Jwts.SIG.RS256)
+                        .compact();
+
+        assertThatThrownBy(() -> customProvider.parseAndValidateAccessToken(tokenWithoutJti))
+                .isInstanceOf(InvalidTokenException.class)
+                .hasMessageContaining("Missing token identifier (jti) claim in access token");
     }
 
     @ParameterizedTest

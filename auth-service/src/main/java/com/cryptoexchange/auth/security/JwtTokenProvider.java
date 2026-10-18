@@ -141,12 +141,17 @@ public final class JwtTokenProvider {
             throw new InvalidTokenException("Invalid role claim: " + roleStr, e);
         }
 
-        String jti = claims.getId();
-        if (jti == null || jti.isBlank()) {
-            jti = UUID.randomUUID().toString();
+        Date expiration = claims.getExpiration();
+        if (expiration == null) {
+            throw new InvalidTokenException("Missing expiration claim in access token");
         }
 
-        return new JwtClaims(userId, role, jti);
+        String jti = claims.getId();
+        if (jti == null || jti.isBlank()) {
+            throw new InvalidTokenException("Missing token identifier (jti) claim in access token");
+        }
+
+        return new JwtClaims(userId, role, jti, expiration.toInstant());
     }
 
     /**

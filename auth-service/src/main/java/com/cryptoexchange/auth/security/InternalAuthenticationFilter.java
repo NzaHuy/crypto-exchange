@@ -45,12 +45,7 @@ public class InternalAuthenticationFilter extends OncePerRequestFilter {
         if (path == null) {
             return false;
         }
-        return path.equals("/register")
-                || path.equals("/login")
-                || path.startsWith("/actuator")
-                || path.equals("/api/v1/auth/register")
-                || path.equals("/api/v1/auth/login")
-                || path.startsWith("/api/v1/auth/actuator");
+        return path.equals("/register") || path.equals("/login") || path.startsWith("/actuator");
     }
 
     @Override
