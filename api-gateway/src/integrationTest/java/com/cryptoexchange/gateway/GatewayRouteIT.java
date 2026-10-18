@@ -160,6 +160,51 @@ class GatewayRouteIT {
     }
 
     @Test
+    @DisplayName("Should rewrite /api/v1/market/ticker/{symbol} and forward to market-data-service")
+    void marketSingleTickerRoute_shouldRewritePathAndForward() {
+        wireMockServer.stubFor(
+                get(urlEqualTo("/ticker/BTC_USDT"))
+                        .willReturn(
+                                okJson("{\"symbol\":\"BTC_USDT\",\"lastPrice\":\"65000.00\"}")
+                                        .withHeader("Content-Type", "application/json")));
+
+        webTestClient
+                .get()
+                .uri("/api/v1/market/ticker/BTC_USDT")
+                .exchange()
+                .expectStatus()
+                .isOk()
+                .expectBody()
+                .jsonPath("$.symbol")
+                .isEqualTo("BTC_USDT");
+
+        wireMockServer.verify(getRequestedFor(urlEqualTo("/ticker/BTC_USDT")));
+    }
+
+    @Test
+    @DisplayName("Should rewrite /api/v1/market/trades/{symbol} and forward to market-data-service")
+    void marketTradesRoute_shouldRewritePathAndForward() {
+        wireMockServer.stubFor(
+                get(urlEqualTo("/trades/BTC_USDT?limit=50"))
+                        .willReturn(
+                                okJson(
+                                                "{\"data\":[{\"symbol\":\"BTC_USDT\",\"price\":\"65000.00\"}]}")
+                                        .withHeader("Content-Type", "application/json")));
+
+        webTestClient
+                .get()
+                .uri("/api/v1/market/trades/BTC_USDT?limit=50")
+                .exchange()
+                .expectStatus()
+                .isOk()
+                .expectBody()
+                .jsonPath("$.data[0].symbol")
+                .isEqualTo("BTC_USDT");
+
+        wireMockServer.verify(getRequestedFor(urlEqualTo("/trades/BTC_USDT?limit=50")));
+    }
+
+    @Test
     @DisplayName("Should rewrite /api/v1/market without trailing slash to / and forward")
     void marketRoute_shouldRewritePathWithoutTrailingSlashAndForward() {
         wireMockServer.stubFor(
