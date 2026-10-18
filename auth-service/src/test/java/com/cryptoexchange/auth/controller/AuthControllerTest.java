@@ -12,6 +12,8 @@ import com.cryptoexchange.auth.dto.LoginResponse;
 import com.cryptoexchange.auth.dto.RegisterRequest;
 import com.cryptoexchange.auth.dto.UserResponse;
 import com.cryptoexchange.auth.exception.GlobalExceptionHandler;
+import com.cryptoexchange.auth.security.Http401AuthenticationEntryPoint;
+import com.cryptoexchange.auth.security.JwtTokenProvider;
 import com.cryptoexchange.auth.service.AuthService;
 import com.cryptoexchange.common.constant.HeaderConstants;
 import com.cryptoexchange.common.enums.ErrorCode;
@@ -29,7 +31,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
 @WebMvcTest(controllers = AuthController.class)
-@Import({SecurityConfig.class, GlobalExceptionHandler.class})
+@Import({SecurityConfig.class, GlobalExceptionHandler.class, Http401AuthenticationEntryPoint.class})
 class AuthControllerTest {
 
     @Autowired private MockMvc mockMvc;
@@ -37,6 +39,7 @@ class AuthControllerTest {
     @Autowired private ObjectMapper objectMapper;
 
     @MockBean private AuthService authService;
+    @MockBean private JwtTokenProvider jwtTokenProvider;
 
     @Test
     @DisplayName("POST /register returns 201 Created and ApiResponse envelope")

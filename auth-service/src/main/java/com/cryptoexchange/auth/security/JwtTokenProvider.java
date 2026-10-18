@@ -2,6 +2,11 @@ package com.cryptoexchange.auth.security;
 
 import com.cryptoexchange.auth.config.JwtProperties;
 import com.cryptoexchange.auth.domain.User;
+import com.cryptoexchange.auth.domain.UserRole;
+import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.ExpiredJwtException;
+import io.jsonwebtoken.Jws;
+import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
@@ -69,6 +74,79 @@ public final class JwtTokenProvider {
                 .expiration(Date.from(expiry))
                 .signWith(privateKey, Jwts.SIG.RS256)
                 .compact();
+    }
+
+    /**
+     * Parses and cryptographically validates an RS256 access token against 6 mandatory security
+     * invariants: 1. RS256 digital signature verification against exchange public key 2. Non-null
+     * and valid token expiration timestamp 3. Configured issuer assertion ("crypto-exchange") 4.
+     * Token type claim assertion ("ACCESS") 5. Valid UUID user ID subject 6. Valid UserRole
+     * enumeration
+     *
+     * @param token compact JWT string
+     * @return verified and sanitized JwtClaims
+     * @throws ExpiredTokenException if the token has expired
+     * @throws InvalidTokenException if the token is invalid, forged, tampered, or violates
+     *     invariants
+     */
+    public JwtClaims parseAndValidateAccessToken(String token) {
+        if (token == null || token.isBlank()) {
+            throw new InvalidTokenException("Access token must not be null or blank");
+        }
+
+        Jws<Claims> jws;
+        try {
+            jws = Jwts.parser().verifyWith(publicKey).build().parseSignedClaims(token.trim());
+        } catch (ExpiredJwtException e) {
+            throw new ExpiredTokenException("Access token has expired: " + e.getMessage(), e);
+        } catch (JwtException | IllegalArgumentException e) {
+            throw new InvalidTokenException(
+                    "Invalid JWT signature or structure: " + e.getMessage(), e);
+        }
+
+        Claims claims = jws.getPayload();
+
+        String issuer = claims.getIssuer();
+        if (issuer == null || !issuer.equals(properties.issuer())) {
+            throw new InvalidTokenException(
+                    "Issuer mismatch: expected " + properties.issuer() + " but got " + issuer);
+        }
+
+        String type = claims.get("type", String.class);
+        if (!"ACCESS".equals(type)) {
+            throw new InvalidTokenException("Invalid token type: expected ACCESS but got " + type);
+        }
+
+        String sub = claims.getSubject();
+        if (sub == null || sub.isBlank()) {
+            throw new InvalidTokenException("Missing subject claim in access token");
+        }
+
+        UUID userId;
+        try {
+            userId = UUID.fromString(sub);
+        } catch (IllegalArgumentException e) {
+            throw new InvalidTokenException("Invalid user ID in subject claim: " + sub, e);
+        }
+
+        String roleStr = claims.get("role", String.class);
+        if (roleStr == null || roleStr.isBlank()) {
+            throw new InvalidTokenException("Missing role claim in access token");
+        }
+
+        UserRole role;
+        try {
+            role = UserRole.valueOf(roleStr);
+        } catch (IllegalArgumentException e) {
+            throw new InvalidTokenException("Invalid role claim: " + roleStr, e);
+        }
+
+        String jti = claims.getId();
+        if (jti == null || jti.isBlank()) {
+            jti = UUID.randomUUID().toString();
+        }
+
+        return new JwtClaims(userId, role, jti);
     }
 
     /**
