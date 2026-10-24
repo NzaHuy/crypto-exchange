@@ -50,7 +50,8 @@ public class SecurityConfig {
                         UsernamePasswordAuthenticationFilter.class)
                 .authorizeHttpRequests(
                         auth ->
-                                auth.requestMatchers("/register", "/login", "/actuator/**")
+                                auth.requestMatchers(
+                                                "/register", "/login", "/actuator", "/actuator/**")
                                         .permitAll()
                                         .anyRequest()
                                         .authenticated());

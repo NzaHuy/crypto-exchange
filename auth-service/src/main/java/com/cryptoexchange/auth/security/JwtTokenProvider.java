@@ -5,6 +5,7 @@ import com.cryptoexchange.auth.domain.User;
 import com.cryptoexchange.auth.domain.UserRole;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.ExpiredJwtException;
+import io.jsonwebtoken.Header;
 import io.jsonwebtoken.Jws;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
@@ -98,20 +99,7 @@ public final class JwtTokenProvider {
         try {
             jws = Jwts.parser().verifyWith(publicKey).build().parseSignedClaims(token.trim());
         } catch (ExpiredJwtException e) {
-            Claims claims = e.getClaims();
-            String algorithm = e.getHeader() != null ? e.getHeader().getAlgorithm() : null;
-            if (!"RS256".equals(algorithm)) {
-                throw new InvalidTokenException(
-                        "Unsupported algorithm in expired token: expected RS256 but got "
-                                + algorithm,
-                        e);
-            }
-            if (claims == null
-                    || !properties.issuer().equals(claims.getIssuer())
-                    || !"ACCESS".equals(claims.get("type", String.class))) {
-                throw new InvalidTokenException(
-                        "Expired token failed required claims validation", e);
-            }
+            validateHeaderAndClaims(e.getHeader(), e.getClaims());
             throw new ExpiredTokenException("Access token has expired: " + e.getMessage(), e);
         } catch (JwtException | IllegalArgumentException e) {
             throw new InvalidTokenException(
@@ -119,11 +107,30 @@ public final class JwtTokenProvider {
         }
 
         Claims claims = jws.getPayload();
+        validateHeaderAndClaims(jws.getHeader(), claims);
 
-        String algorithm = jws.getHeader().getAlgorithm();
+        UUID userId = UUID.fromString(claims.getSubject());
+        UserRole role = UserRole.valueOf(claims.get("role", String.class));
+
+        Date expiration = claims.getExpiration();
+        if (expiration == null) {
+            throw new InvalidTokenException("Missing expiration claim in access token");
+        }
+
+        String jti = claims.getId();
+
+        return new JwtClaims(userId, role, jti, expiration.toInstant());
+    }
+
+    private void validateHeaderAndClaims(Header header, Claims claims) {
+        String algorithm = header != null ? header.getAlgorithm() : null;
         if (!"RS256".equals(algorithm)) {
             throw new InvalidTokenException(
                     "Unsupported algorithm: expected RS256 but got " + algorithm);
+        }
+
+        if (claims == null) {
+            throw new InvalidTokenException("Missing claims payload in token");
         }
 
         String issuer = claims.getIssuer();
@@ -142,9 +149,8 @@ public final class JwtTokenProvider {
             throw new InvalidTokenException("Missing subject claim in access token");
         }
 
-        UUID userId;
         try {
-            userId = UUID.fromString(sub);
+            UUID.fromString(sub);
         } catch (IllegalArgumentException e) {
             throw new InvalidTokenException("Invalid user ID in subject claim: " + sub, e);
         }
@@ -154,21 +160,11 @@ public final class JwtTokenProvider {
             throw new InvalidTokenException("Missing role claim in access token");
         }
 
-        UserRole role;
         try {
-            role = UserRole.valueOf(roleStr);
+            UserRole.valueOf(roleStr);
         } catch (IllegalArgumentException e) {
             throw new InvalidTokenException("Invalid role claim: " + roleStr, e);
         }
-
-        Date expiration = claims.getExpiration();
-        if (expiration == null) {
-            throw new InvalidTokenException("Missing expiration claim in access token");
-        }
-
-        String jti = claims.getId();
-
-        return new JwtClaims(userId, role, jti, expiration.toInstant());
     }
 
     /**

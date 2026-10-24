@@ -97,7 +97,7 @@ class JwtTokenProviderValidationTest {
 
         assertThatThrownBy(() -> customProvider.parseAndValidateAccessToken(expiredRefreshToken))
                 .isInstanceOf(InvalidTokenException.class)
-                .hasMessageContaining("Expired token failed required claims validation");
+                .hasMessageContaining("Invalid token type: expected ACCESS but got REFRESH");
     }
 
     @Test
@@ -128,7 +128,7 @@ class JwtTokenProviderValidationTest {
 
         assertThatThrownBy(() -> customProvider.parseAndValidateAccessToken(expiredRS384Token))
                 .isInstanceOf(InvalidTokenException.class)
-                .hasMessageContaining("Unsupported algorithm in expired token");
+                .hasMessageContaining("Unsupported algorithm: expected RS256 but got RS384");
     }
 
     @Test

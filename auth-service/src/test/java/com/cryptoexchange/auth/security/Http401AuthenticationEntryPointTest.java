@@ -118,6 +118,22 @@ class Http401AuthenticationEntryPointTest {
     }
 
     @Test
+    @DisplayName("Should reject unsafe or malformed X-Trace-Id header and fallback")
+    void shouldRejectUnsafeTraceIdHeaderAndFallback() throws IOException {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/auth/me");
+        request.addHeader(HeaderConstants.X_TRACE_ID, "injected\r\nFAKE-LOG");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        entryPoint.commence(
+                request, response, new InsufficientAuthenticationException("Missing token"));
+
+        ApiErrorResponse body =
+                objectMapper.readValue(response.getContentAsString(), ApiErrorResponse.class);
+        assertThat(body.traceId()).isNotEqualTo("injected\r\nFAKE-LOG");
+        assertThat(body.traceId()).matches("^[a-zA-Z0-9_-]+$");
+    }
+
+    @Test
     @DisplayName("Should fallback to active Tracer span traceId when header is absent")
     void shouldFallbackToTracerCurrentSpanTraceId() throws IOException {
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/auth/me");

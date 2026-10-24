@@ -10,6 +10,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -28,6 +29,7 @@ public class Http401AuthenticationEntryPoint implements AuthenticationEntryPoint
 
     private static final Logger log =
             LoggerFactory.getLogger(Http401AuthenticationEntryPoint.class);
+    private static final Pattern SAFE_TRACE_ID_PATTERN = Pattern.compile("^[a-zA-Z0-9_-]{1,64}$");
 
     private final ObjectMapper objectMapper;
     private final ObjectProvider<Tracer> tracerProvider;
@@ -88,7 +90,10 @@ public class Http401AuthenticationEntryPoint implements AuthenticationEntryPoint
     private String resolveTraceId(HttpServletRequest request) {
         String incomingTrace = request.getHeader(HeaderConstants.X_TRACE_ID);
         if (incomingTrace != null && !incomingTrace.isBlank()) {
-            return incomingTrace.trim();
+            String trimmed = incomingTrace.trim();
+            if (SAFE_TRACE_ID_PATTERN.matcher(trimmed).matches()) {
+                return trimmed;
+            }
         }
         String spanTraceId = extractSpanTraceId();
         if (spanTraceId != null) {
