@@ -70,6 +70,68 @@ class JwtTokenProviderValidationTest {
     }
 
     @Test
+    @DisplayName("Should throw InvalidTokenException when expired token has invalid type or issuer")
+    void shouldThrowInvalidTokenExceptionWhenExpiredTokenHasInvalidTypeOrIssuer() throws Exception {
+        KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
+        kpg.initialize(2048);
+        KeyPair keyPair = kpg.generateKeyPair();
+
+        String privPem = formatPem("PRIVATE", keyPair.getPrivate().getEncoded());
+        String pubPem = formatPem("PUBLIC", keyPair.getPublic().getEncoded());
+
+        JwtProperties customProps =
+                new JwtProperties(900, 604800, "crypto-exchange", privPem, pubPem);
+        JwtTokenProvider customProvider = new JwtTokenProvider(customProps);
+
+        Instant now = Instant.now().minusSeconds(100);
+        String expiredRefreshToken =
+                Jwts.builder()
+                        .issuer("crypto-exchange")
+                        .subject(UUID.randomUUID().toString())
+                        .claim("role", "ROLE_USER")
+                        .claim("type", "REFRESH")
+                        .issuedAt(Date.from(now.minusSeconds(900)))
+                        .expiration(Date.from(now))
+                        .signWith(keyPair.getPrivate(), Jwts.SIG.RS256)
+                        .compact();
+
+        assertThatThrownBy(() -> customProvider.parseAndValidateAccessToken(expiredRefreshToken))
+                .isInstanceOf(InvalidTokenException.class)
+                .hasMessageContaining("Expired token failed required claims validation");
+    }
+
+    @Test
+    @DisplayName("Should throw InvalidTokenException when expired token has non-RS256 algorithm")
+    void shouldThrowInvalidTokenExceptionWhenExpiredTokenHasNonRS256Algorithm() throws Exception {
+        KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
+        kpg.initialize(2048);
+        KeyPair keyPair = kpg.generateKeyPair();
+
+        String privPem = formatPem("PRIVATE", keyPair.getPrivate().getEncoded());
+        String pubPem = formatPem("PUBLIC", keyPair.getPublic().getEncoded());
+
+        JwtProperties customProps =
+                new JwtProperties(900, 604800, "crypto-exchange", privPem, pubPem);
+        JwtTokenProvider customProvider = new JwtTokenProvider(customProps);
+
+        Instant now = Instant.now().minusSeconds(100);
+        String expiredRS384Token =
+                Jwts.builder()
+                        .issuer("crypto-exchange")
+                        .subject(UUID.randomUUID().toString())
+                        .claim("role", "ROLE_USER")
+                        .claim("type", "ACCESS")
+                        .issuedAt(Date.from(now.minusSeconds(900)))
+                        .expiration(Date.from(now))
+                        .signWith(keyPair.getPrivate(), Jwts.SIG.RS384)
+                        .compact();
+
+        assertThatThrownBy(() -> customProvider.parseAndValidateAccessToken(expiredRS384Token))
+                .isInstanceOf(InvalidTokenException.class)
+                .hasMessageContaining("Unsupported algorithm in expired token");
+    }
+
+    @Test
     @DisplayName("Should throw InvalidTokenException when token payload has been tampered")
     void shouldThrowInvalidTokenExceptionWhenPayloadIsTampered() {
         User user = User.register("alice@crypto.local", "alice", "hashed");

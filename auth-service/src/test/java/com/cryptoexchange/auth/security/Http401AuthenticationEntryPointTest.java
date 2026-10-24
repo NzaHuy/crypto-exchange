@@ -157,28 +157,17 @@ class Http401AuthenticationEntryPointTest {
     }
 
     @Test
-    @DisplayName(
-            "Should handle string-based AUTH_ERROR_CODE attribute and fallback on unknown string")
-    void shouldHandleStringBasedAuthErrorCodeAttribute() throws IOException {
+    @DisplayName("Should fallback to UNAUTHORIZED on non-ErrorCode attribute")
+    void shouldFallbackToUnauthorizedOnNonErrorCodeAttribute() throws IOException {
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/auth/me");
-        request.setAttribute(SecurityConstants.AUTH_ERROR_CODE, "TOKEN_EXPIRED");
+        request.setAttribute(SecurityConstants.AUTH_ERROR_CODE, "NON_ENUM_VALUE");
         MockHttpServletResponse response = new MockHttpServletResponse();
 
-        entryPoint.commence(request, response, new InsufficientAuthenticationException("Expired"));
+        entryPoint.commence(
+                request, response, new InsufficientAuthenticationException("Auth required"));
 
         ApiErrorResponse body =
                 objectMapper.readValue(response.getContentAsString(), ApiErrorResponse.class);
-        assertThat(body.code()).isEqualTo("TOKEN_EXPIRED");
-
-        // Test unknown string fallback
-        MockHttpServletRequest request2 = new MockHttpServletRequest("GET", "/api/v1/auth/me");
-        request2.setAttribute(SecurityConstants.AUTH_ERROR_CODE, "UNKNOWN_CODE_STRING");
-        MockHttpServletResponse response2 = new MockHttpServletResponse();
-
-        entryPoint.commence(
-                request2, response2, new InsufficientAuthenticationException("Auth required"));
-        ApiErrorResponse body2 =
-                objectMapper.readValue(response2.getContentAsString(), ApiErrorResponse.class);
-        assertThat(body2.code()).isEqualTo("UNAUTHORIZED");
+        assertThat(body.code()).isEqualTo("UNAUTHORIZED");
     }
 }

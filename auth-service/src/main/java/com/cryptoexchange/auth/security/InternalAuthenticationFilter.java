@@ -44,10 +44,14 @@ public class InternalAuthenticationFilter extends OncePerRequestFilter {
         if (path == null) {
             return false;
         }
-        return path.equals("/register")
-                || path.equals("/login")
-                || path.equals("/actuator")
-                || path.startsWith("/actuator/");
+        String normalized =
+                path.endsWith("/") && path.length() > 1
+                        ? path.substring(0, path.length() - 1)
+                        : path;
+        return normalized.equals("/register")
+                || normalized.equals("/login")
+                || normalized.equals("/actuator")
+                || normalized.startsWith("/actuator/");
     }
 
     @Override
@@ -103,7 +107,7 @@ public class InternalAuthenticationFilter extends OncePerRequestFilter {
                 authenticationEntryPoint.commence(request, response, e);
                 return;
             } catch (InvalidTokenException e) {
-                log.warn("Invalid access token on request {}", request.getRequestURI(), e);
+                log.debug("Invalid access token on request {}", request.getRequestURI(), e);
                 request.setAttribute(SecurityConstants.AUTH_ERROR_CODE, ErrorCode.TOKEN_INVALID);
                 authenticationEntryPoint.commence(request, response, e);
                 return;

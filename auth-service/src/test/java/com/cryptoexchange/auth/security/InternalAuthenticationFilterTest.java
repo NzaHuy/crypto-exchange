@@ -243,8 +243,11 @@ class InternalAuthenticationFilterTest {
     @ValueSource(
             strings = {
                 "/register",
+                "/register/",
                 "/login",
+                "/login/",
                 "/actuator",
+                "/actuator/",
                 "/actuator/health",
                 "/actuator/prometheus"
             })

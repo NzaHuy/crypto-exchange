@@ -74,13 +74,6 @@ public class Http401AuthenticationEntryPoint implements AuthenticationEntryPoint
         if (attrCode instanceof ErrorCode ec) {
             return ec;
         }
-        if (attrCode instanceof String codeStr) {
-            try {
-                return ErrorCode.valueOf(codeStr);
-            } catch (IllegalArgumentException ignored) {
-                // fallback to default
-            }
-        }
         return ErrorCode.UNAUTHORIZED;
     }
 

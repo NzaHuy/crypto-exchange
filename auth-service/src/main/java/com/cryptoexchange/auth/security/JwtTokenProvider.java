@@ -98,6 +98,20 @@ public final class JwtTokenProvider {
         try {
             jws = Jwts.parser().verifyWith(publicKey).build().parseSignedClaims(token.trim());
         } catch (ExpiredJwtException e) {
+            Claims claims = e.getClaims();
+            String algorithm = e.getHeader() != null ? e.getHeader().getAlgorithm() : null;
+            if (!"RS256".equals(algorithm)) {
+                throw new InvalidTokenException(
+                        "Unsupported algorithm in expired token: expected RS256 but got "
+                                + algorithm,
+                        e);
+            }
+            if (claims == null
+                    || !properties.issuer().equals(claims.getIssuer())
+                    || !"ACCESS".equals(claims.get("type", String.class))) {
+                throw new InvalidTokenException(
+                        "Expired token failed required claims validation", e);
+            }
             throw new ExpiredTokenException("Access token has expired: " + e.getMessage(), e);
         } catch (JwtException | IllegalArgumentException e) {
             throw new InvalidTokenException(
