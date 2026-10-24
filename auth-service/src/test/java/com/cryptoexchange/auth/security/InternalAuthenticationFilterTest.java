@@ -106,12 +106,48 @@ class InternalAuthenticationFilterTest {
         assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
         assertThat(request.getAttribute(SecurityConstants.AUTH_ERROR_CODE))
                 .isEqualTo(ErrorCode.TOKEN_INVALID);
-        assertThat(request.getAttribute(SecurityConstants.AUTH_ERROR_MESSAGE))
-                .isEqualTo("Malformed X-User-Id header");
 
         verify(authenticationEntryPoint)
                 .commence(eq(request), eq(response), any(InvalidTokenException.class));
         verify(filterChain, never()).doFilter(request, response);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "   "})
+    @DisplayName("Should fail-closed with 401 when X-User-Id is empty or whitespace")
+    void shouldFailClosedWhenXUserIdIsBlank(String blankUserId)
+            throws ServletException, IOException {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/auth/me");
+        request.addHeader(HeaderConstants.X_USER_ID, blankUserId);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        filter.doFilter(request, response, filterChain);
+
+        assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
+        assertThat(request.getAttribute(SecurityConstants.AUTH_ERROR_CODE))
+                .isEqualTo(ErrorCode.TOKEN_INVALID);
+
+        verify(authenticationEntryPoint)
+                .commence(eq(request), eq(response), any(InvalidTokenException.class));
+        verify(filterChain, never()).doFilter(request, response);
+    }
+
+    @Test
+    @DisplayName("Should normalize unprefixed or lowercase X-User-Role headers")
+    void shouldNormalizeUnprefixedOrLowercaseXUserRole() throws ServletException, IOException {
+        UUID userId = UUID.randomUUID();
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/auth/me");
+        request.addHeader(HeaderConstants.X_USER_ID, userId.toString());
+        request.addHeader(HeaderConstants.X_USER_ROLE, "ADMIN");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        filter.doFilter(request, response, filterChain);
+
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        assertThat(auth).isNotNull();
+        assertThat(auth.getAuthorities())
+                .extracting("authority")
+                .containsExactly(UserRole.ROLE_ADMIN.name());
     }
 
     @Test
@@ -220,7 +256,14 @@ class InternalAuthenticationFilterTest {
 
     @ParameterizedTest
     @ValueSource(
-            strings = {"/me", "/api/v1/auth/me", "/api/v1/auth/register", "/api/v1/auth/login"})
+            strings = {
+                "/me",
+                "/api/v1/auth/me",
+                "/api/v1/auth/register",
+                "/api/v1/auth/login",
+                "/actuator-admin",
+                "/actuators"
+            })
     @DisplayName("Should not bypass filter execution for non-public endpoints via shouldNotFilter")
     void shouldNotBypassFilterForProtectedEndpoints(String protectedPath) {
         MockHttpServletRequest request = new MockHttpServletRequest("GET", protectedPath);

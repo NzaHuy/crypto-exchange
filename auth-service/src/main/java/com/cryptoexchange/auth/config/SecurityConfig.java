@@ -2,7 +2,7 @@ package com.cryptoexchange.auth.config;
 
 import com.cryptoexchange.auth.security.Http401AuthenticationEntryPoint;
 import com.cryptoexchange.auth.security.InternalAuthenticationFilter;
-import org.springframework.boot.web.servlet.FilterRegistrationBean;
+import com.cryptoexchange.auth.security.JwtTokenProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -22,33 +22,32 @@ public class SecurityConfig {
 
     private static final int BCRYPT_COST_FACTOR = 12;
 
+    private final JwtTokenProvider jwtTokenProvider;
+    private final Http401AuthenticationEntryPoint authenticationEntryPoint;
+
+    public SecurityConfig(
+            JwtTokenProvider jwtTokenProvider,
+            Http401AuthenticationEntryPoint authenticationEntryPoint) {
+        this.jwtTokenProvider = jwtTokenProvider;
+        this.authenticationEntryPoint = authenticationEntryPoint;
+    }
+
     @Bean
     public PasswordEncoder passwordEncoder() {
         return new BCryptPasswordEncoder(BCRYPT_COST_FACTOR);
     }
 
     @Bean
-    public FilterRegistrationBean<InternalAuthenticationFilter>
-            internalAuthenticationFilterRegistration(InternalAuthenticationFilter filter) {
-        FilterRegistrationBean<InternalAuthenticationFilter> registration =
-                new FilterRegistrationBean<>(filter);
-        registration.setEnabled(false);
-        return registration;
-    }
-
-    @Bean
-    public SecurityFilterChain securityFilterChain(
-            HttpSecurity http,
-            InternalAuthenticationFilter internalAuthenticationFilter,
-            Http401AuthenticationEntryPoint authenticationEntryPoint)
-            throws Exception {
+    public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         http.csrf(AbstractHttpConfigurer::disable)
                 .sessionManagement(
                         session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .exceptionHandling(
                         exception -> exception.authenticationEntryPoint(authenticationEntryPoint))
                 .addFilterBefore(
-                        internalAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
+                        new InternalAuthenticationFilter(
+                                jwtTokenProvider, authenticationEntryPoint),
+                        UsernamePasswordAuthenticationFilter.class)
                 .authorizeHttpRequests(
                         auth ->
                                 auth.requestMatchers("/register", "/login", "/actuator/**")

@@ -56,7 +56,8 @@ class Http401AuthenticationEntryPointTest {
                 objectMapper.readValue(response.getContentAsString(), ApiErrorResponse.class);
         assertThat(body.status()).isEqualTo(401);
         assertThat(body.code()).isEqualTo("UNAUTHORIZED");
-        assertThat(body.message()).isEqualTo(ErrorCode.UNAUTHORIZED.getDefaultMessage());
+        assertThat(body.message())
+                .isEqualTo("Authentication credentials are required to access this resource");
         assertThat(body.path()).isEqualTo("/api/v1/auth/me");
         assertThat(body.traceId()).isNotBlank();
     }
@@ -86,8 +87,6 @@ class Http401AuthenticationEntryPointTest {
     void shouldWriteTokenInvalidEnvelopeWhenTokenInvalidAttributeSet() throws IOException {
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/auth/me");
         request.setAttribute(SecurityConstants.AUTH_ERROR_CODE, ErrorCode.TOKEN_INVALID);
-        request.setAttribute(
-                SecurityConstants.AUTH_ERROR_MESSAGE, "Invalid JWT signature or structure");
         MockHttpServletResponse response = new MockHttpServletResponse();
 
         entryPoint.commence(
@@ -99,7 +98,7 @@ class Http401AuthenticationEntryPointTest {
                 objectMapper.readValue(response.getContentAsString(), ApiErrorResponse.class);
         assertThat(body.status()).isEqualTo(401);
         assertThat(body.code()).isEqualTo("TOKEN_INVALID");
-        assertThat(body.message()).isEqualTo("Invalid JWT signature or structure");
+        assertThat(body.message()).isEqualTo("Invalid or malformed authentication token");
         assertThat(body.path()).isEqualTo("/api/v1/auth/me");
     }
 

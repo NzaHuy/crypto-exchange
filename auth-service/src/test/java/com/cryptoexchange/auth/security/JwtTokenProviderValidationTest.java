@@ -281,8 +281,8 @@ class JwtTokenProviderValidationTest {
     }
 
     @Test
-    @DisplayName("Should throw InvalidTokenException when jti claim is missing")
-    void shouldThrowInvalidTokenExceptionWhenJtiIsMissing() throws Exception {
+    @DisplayName("Should parse and validate token when jti claim is missing")
+    void shouldParseAndValidateTokenWhenJtiIsMissing() throws Exception {
         KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
         kpg.initialize(2048);
         KeyPair keyPair = kpg.generateKeyPair();
@@ -295,10 +295,11 @@ class JwtTokenProviderValidationTest {
         JwtTokenProvider customProvider = new JwtTokenProvider(customProps);
 
         Instant now = Instant.now();
+        UUID userId = UUID.randomUUID();
         String tokenWithoutJti =
                 Jwts.builder()
                         .issuer("crypto-exchange")
-                        .subject(UUID.randomUUID().toString())
+                        .subject(userId.toString())
                         .claim("role", "ROLE_USER")
                         .claim("type", "ACCESS")
                         .issuedAt(Date.from(now))
@@ -306,9 +307,43 @@ class JwtTokenProviderValidationTest {
                         .signWith(keyPair.getPrivate(), Jwts.SIG.RS256)
                         .compact();
 
-        assertThatThrownBy(() -> customProvider.parseAndValidateAccessToken(tokenWithoutJti))
+        JwtClaims claims = customProvider.parseAndValidateAccessToken(tokenWithoutJti);
+        assertThat(claims).isNotNull();
+        assertThat(claims.userId()).isEqualTo(userId);
+        assertThat(claims.role()).isEqualTo(UserRole.ROLE_USER);
+        assertThat(claims.jti()).isNull();
+    }
+
+    @Test
+    @DisplayName("Should throw InvalidTokenException when algorithm is not RS256")
+    void shouldThrowInvalidTokenExceptionWhenAlgorithmIsNotRS256() throws Exception {
+        KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
+        kpg.initialize(2048);
+        KeyPair keyPair = kpg.generateKeyPair();
+
+        String privPem = formatPem("PRIVATE", keyPair.getPrivate().getEncoded());
+        String pubPem = formatPem("PUBLIC", keyPair.getPublic().getEncoded());
+
+        JwtProperties customProps =
+                new JwtProperties(900, 604800, "crypto-exchange", privPem, pubPem);
+        JwtTokenProvider customProvider = new JwtTokenProvider(customProps);
+
+        Instant now = Instant.now();
+        String tokenWithRS384 =
+                Jwts.builder()
+                        .issuer("crypto-exchange")
+                        .subject(UUID.randomUUID().toString())
+                        .claim("role", "ROLE_USER")
+                        .claim("type", "ACCESS")
+                        .id(UUID.randomUUID().toString())
+                        .issuedAt(Date.from(now))
+                        .expiration(Date.from(now.plusSeconds(900)))
+                        .signWith(keyPair.getPrivate(), Jwts.SIG.RS384)
+                        .compact();
+
+        assertThatThrownBy(() -> customProvider.parseAndValidateAccessToken(tokenWithRS384))
                 .isInstanceOf(InvalidTokenException.class)
-                .hasMessageContaining("Missing token identifier (jti) claim in access token");
+                .hasMessageContaining("Unsupported algorithm: expected RS256");
     }
 
     @ParameterizedTest

@@ -106,6 +106,12 @@ public final class JwtTokenProvider {
 
         Claims claims = jws.getPayload();
 
+        String algorithm = jws.getHeader().getAlgorithm();
+        if (!"RS256".equals(algorithm)) {
+            throw new InvalidTokenException(
+                    "Unsupported algorithm: expected RS256 but got " + algorithm);
+        }
+
         String issuer = claims.getIssuer();
         if (issuer == null || !issuer.equals(properties.issuer())) {
             throw new InvalidTokenException(
@@ -147,9 +153,6 @@ public final class JwtTokenProvider {
         }
 
         String jti = claims.getId();
-        if (jti == null || jti.isBlank()) {
-            throw new InvalidTokenException("Missing token identifier (jti) claim in access token");
-        }
 
         return new JwtClaims(userId, role, jti, expiration.toInstant());
     }

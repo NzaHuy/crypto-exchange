@@ -45,7 +45,7 @@ public class Http401AuthenticationEntryPoint implements AuthenticationEntryPoint
             AuthenticationException authException)
             throws IOException {
         ErrorCode errorCode = resolveErrorCode(request);
-        String message = resolveErrorMessage(request, errorCode, authException);
+        String message = resolveErrorMessage(errorCode);
         String traceId = resolveTraceId(request);
 
         log.warn(
@@ -84,23 +84,12 @@ public class Http401AuthenticationEntryPoint implements AuthenticationEntryPoint
         return ErrorCode.UNAUTHORIZED;
     }
 
-    private String resolveErrorMessage(
-            HttpServletRequest request,
-            ErrorCode errorCode,
-            AuthenticationException authException) {
-        Object attrMsg = request.getAttribute(SecurityConstants.AUTH_ERROR_MESSAGE);
-        if (attrMsg instanceof String msg && !msg.isBlank()) {
-            return msg;
-        }
-        if (errorCode == ErrorCode.TOKEN_EXPIRED) {
-            return "Authentication token has expired";
-        }
-        if (errorCode == ErrorCode.TOKEN_INVALID) {
-            return (authException != null && authException.getMessage() != null)
-                    ? authException.getMessage()
-                    : "Authentication token is invalid";
-        }
-        return errorCode.getDefaultMessage();
+    private String resolveErrorMessage(ErrorCode errorCode) {
+        return switch (errorCode) {
+            case TOKEN_EXPIRED -> "Authentication token has expired";
+            case TOKEN_INVALID -> "Invalid or malformed authentication token";
+            default -> "Authentication credentials are required to access this resource";
+        };
     }
 
     private String resolveTraceId(HttpServletRequest request) {

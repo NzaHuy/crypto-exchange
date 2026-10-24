@@ -9,6 +9,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -16,14 +17,12 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
 import org.springframework.security.web.authentication.preauth.PreAuthenticatedAuthenticationToken;
-import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
  * Dual-mode internal authentication filter supporting gateway-forwarded identity headers
  * (X-User-Id) and direct RS256 Bearer JWT verification fallback per ADR 0016.
  */
-@Component
 public class InternalAuthenticationFilter extends OncePerRequestFilter {
 
     private static final Logger log = LoggerFactory.getLogger(InternalAuthenticationFilter.class);
@@ -45,7 +44,10 @@ public class InternalAuthenticationFilter extends OncePerRequestFilter {
         if (path == null) {
             return false;
         }
-        return path.equals("/register") || path.equals("/login") || path.startsWith("/actuator");
+        return path.equals("/register")
+                || path.equals("/login")
+                || path.equals("/actuator")
+                || path.startsWith("/actuator/");
     }
 
     @Override
@@ -55,19 +57,29 @@ public class InternalAuthenticationFilter extends OncePerRequestFilter {
 
         // 1. Gateway Ingress Mode: Trusted X-User-Id header
         String xUserId = request.getHeader(HeaderConstants.X_USER_ID);
-        if (xUserId != null && !xUserId.isBlank()) {
+        if (xUserId != null) {
+            if (xUserId.isBlank()) {
+                log.warn(
+                        "Fail-closed: Blank X-User-Id header received on {}",
+                        request.getRequestURI());
+                request.setAttribute(SecurityConstants.AUTH_ERROR_CODE, ErrorCode.TOKEN_INVALID);
+                authenticationEntryPoint.commence(
+                        request, response, new InvalidTokenException("Blank X-User-Id header"));
+                return;
+            }
+
             UUID userId;
             try {
                 userId = UUID.fromString(xUserId.trim());
             } catch (IllegalArgumentException e) {
-                log.warn("Fail-closed: Malformed X-User-Id header received: {}", xUserId);
+                log.warn(
+                        "Fail-closed: Malformed X-User-Id header received on {}",
+                        request.getRequestURI());
                 request.setAttribute(SecurityConstants.AUTH_ERROR_CODE, ErrorCode.TOKEN_INVALID);
-                request.setAttribute(
-                        SecurityConstants.AUTH_ERROR_MESSAGE, "Malformed X-User-Id header");
                 authenticationEntryPoint.commence(
                         request,
                         response,
-                        new InvalidTokenException("Malformed X-User-Id header: " + xUserId, e));
+                        new InvalidTokenException("Malformed X-User-Id header", e));
                 return;
             }
 
@@ -88,13 +100,11 @@ public class InternalAuthenticationFilter extends OncePerRequestFilter {
             } catch (ExpiredTokenException e) {
                 log.debug("Expired access token on request {}", request.getRequestURI(), e);
                 request.setAttribute(SecurityConstants.AUTH_ERROR_CODE, ErrorCode.TOKEN_EXPIRED);
-                request.setAttribute(SecurityConstants.AUTH_ERROR_MESSAGE, e.getMessage());
                 authenticationEntryPoint.commence(request, response, e);
                 return;
             } catch (InvalidTokenException e) {
                 log.warn("Invalid access token on request {}", request.getRequestURI(), e);
                 request.setAttribute(SecurityConstants.AUTH_ERROR_CODE, ErrorCode.TOKEN_INVALID);
-                request.setAttribute(SecurityConstants.AUTH_ERROR_MESSAGE, e.getMessage());
                 authenticationEntryPoint.commence(request, response, e);
                 return;
             }
@@ -106,10 +116,14 @@ public class InternalAuthenticationFilter extends OncePerRequestFilter {
 
     private static UserRole resolveUserRole(String roleHeader) {
         if (roleHeader != null && !roleHeader.isBlank()) {
+            String normalized = roleHeader.trim().toUpperCase(Locale.ROOT);
+            if (!normalized.startsWith("ROLE_")) {
+                normalized = "ROLE_" + normalized;
+            }
             try {
-                return UserRole.valueOf(roleHeader.trim());
+                return UserRole.valueOf(normalized);
             } catch (IllegalArgumentException e) {
-                log.debug("Unrecognized X-User-Role '{}', falling back to ROLE_USER", roleHeader);
+                log.debug("Unrecognized X-User-Role, falling back to ROLE_USER");
             }
         }
         return UserRole.ROLE_USER;

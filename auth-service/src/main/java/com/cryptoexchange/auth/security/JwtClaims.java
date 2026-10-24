@@ -19,7 +19,6 @@ public record JwtClaims(UUID userId, UserRole role, String jti, Instant expiresA
     public JwtClaims {
         Objects.requireNonNull(userId, "userId must not be null");
         Objects.requireNonNull(role, "role must not be null");
-        Objects.requireNonNull(jti, "jti must not be null");
         Objects.requireNonNull(expiresAt, "expiresAt must not be null");
     }
 }
