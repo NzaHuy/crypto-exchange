@@ -1,5 +1,8 @@
 package com.cryptoexchange.auth.config;
 
+import com.cryptoexchange.auth.security.Http401AuthenticationEntryPoint;
+import com.cryptoexchange.auth.security.InternalAuthenticationFilter;
+import com.cryptoexchange.auth.security.JwtTokenProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -8,14 +11,26 @@ import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 
 /**
- * Spring Security configuration establishing BCrypt cost factor 12 and stateless public routing.
+ * Spring Security configuration establishing BCrypt cost factor 12, stateless session management,
+ * dual-mode internal authentication filter integration, and RFC 7807 401 exception handling.
  */
 @Configuration(proxyBeanMethods = false)
 public class SecurityConfig {
 
     private static final int BCRYPT_COST_FACTOR = 12;
+
+    private final JwtTokenProvider jwtTokenProvider;
+    private final Http401AuthenticationEntryPoint authenticationEntryPoint;
+
+    public SecurityConfig(
+            JwtTokenProvider jwtTokenProvider,
+            Http401AuthenticationEntryPoint authenticationEntryPoint) {
+        this.jwtTokenProvider = jwtTokenProvider;
+        this.authenticationEntryPoint = authenticationEntryPoint;
+    }
 
     @Bean
     public PasswordEncoder passwordEncoder() {
@@ -27,9 +42,16 @@ public class SecurityConfig {
         http.csrf(AbstractHttpConfigurer::disable)
                 .sessionManagement(
                         session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .exceptionHandling(
+                        exception -> exception.authenticationEntryPoint(authenticationEntryPoint))
+                .addFilterBefore(
+                        new InternalAuthenticationFilter(
+                                jwtTokenProvider, authenticationEntryPoint),
+                        UsernamePasswordAuthenticationFilter.class)
                 .authorizeHttpRequests(
                         auth ->
-                                auth.requestMatchers("/register", "/login", "/actuator/**")
+                                auth.requestMatchers(
+                                                "/register", "/login", "/actuator", "/actuator/**")
                                         .permitAll()
                                         .anyRequest()
                                         .authenticated());
