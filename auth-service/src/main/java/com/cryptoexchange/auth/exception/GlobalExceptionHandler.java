@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -37,6 +38,7 @@ public class GlobalExceptionHandler {
     private static final String SQLSTATE_UNIQUE_VIOLATION = "23505";
     private static final String SQLSTATE_NOT_NULL_VIOLATION = "23502";
     private static final String SQLSTATE_CHECK_VIOLATION = "23514";
+    private static final Pattern SAFE_TRACE_ID_PATTERN = Pattern.compile("^[a-zA-Z0-9_-]{1,64}$");
 
     private final ObjectProvider<Tracer> tracerProvider;
 
@@ -200,7 +202,10 @@ public class GlobalExceptionHandler {
     private String resolveTraceId(HttpServletRequest request) {
         String incomingTrace = request.getHeader(HeaderConstants.X_TRACE_ID);
         if (incomingTrace != null && !incomingTrace.isBlank()) {
-            return incomingTrace.trim();
+            String trimmed = incomingTrace.trim();
+            if (SAFE_TRACE_ID_PATTERN.matcher(trimmed).matches()) {
+                return trimmed;
+            }
         }
         String spanTraceId = extractSpanTraceId();
         if (spanTraceId != null) {
