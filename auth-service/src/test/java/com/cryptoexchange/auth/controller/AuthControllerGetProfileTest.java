@@ -73,6 +73,32 @@ class AuthControllerGetProfileTest {
     }
 
     @Test
+    @DisplayName("GET /api/v1/auth/me returns 200 for direct unrewritten internal requests")
+    void getProfile_withFullApiPath_returns200AndProfile() throws Exception {
+        UUID userId = UUID.randomUUID();
+        UserProfileResponse profile =
+                new UserProfileResponse(
+                        userId,
+                        "alice@crypto.local",
+                        "alice_trader",
+                        "Alice In Crypto",
+                        UserRole.ROLE_USER,
+                        true,
+                        true,
+                        Instant.now());
+
+        when(authService.getProfile(userId)).thenReturn(profile);
+
+        mockMvc.perform(
+                        get("/api/v1/auth/me")
+                                .header(HeaderConstants.X_USER_ID, userId.toString())
+                                .header(HeaderConstants.X_USER_ROLE, "ROLE_USER"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.id").value(userId.toString()))
+                .andExpect(jsonPath("$.data.email").value("alice@crypto.local"));
+    }
+
+    @Test
     @DisplayName("GET /me with direct Bearer token fallback returns 200 and UserProfileResponse")
     void getProfile_withValidBearerToken_returns200AndProfile() throws Exception {
         UUID userId = UUID.randomUUID();

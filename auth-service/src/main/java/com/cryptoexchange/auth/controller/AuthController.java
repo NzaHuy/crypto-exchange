@@ -65,7 +65,7 @@ public class AuthController {
      * @param userId authenticated user identity extracted from SecurityContext
      * @return 200 OK with UserProfileResponse wrapped in ApiResponse envelope
      */
-    @GetMapping("/me")
+    @GetMapping({"/me", "/api/v1/auth/me"})
     public ResponseEntity<ApiResponse<UserProfileResponse>> getProfile(
             @AuthenticationPrincipal UUID userId) {
         UserProfileResponse profile = authService.getProfile(userId);
