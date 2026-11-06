@@ -7,8 +7,6 @@ import com.cryptoexchange.auth.dto.RegisterResponse;
 import com.cryptoexchange.auth.dto.UserProfileResponse;
 import com.cryptoexchange.auth.dto.UserResponse;
 import com.cryptoexchange.auth.service.AuthService;
-import com.cryptoexchange.common.enums.ErrorCode;
-import com.cryptoexchange.common.exception.UnauthorizedException;
 import com.cryptoexchange.common.response.ApiResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -70,9 +68,6 @@ public class AuthController {
     @GetMapping("/me")
     public ResponseEntity<ApiResponse<UserProfileResponse>> getProfile(
             @AuthenticationPrincipal UUID userId) {
-        if (userId == null) {
-            throw new UnauthorizedException(ErrorCode.UNAUTHORIZED, "Authentication required");
-        }
         UserProfileResponse profile = authService.getProfile(userId);
         return ResponseEntity.ok(ApiResponse.ok(profile));
     }
