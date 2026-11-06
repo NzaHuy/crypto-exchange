@@ -56,8 +56,7 @@ class Http401AuthenticationEntryPointTest {
                 objectMapper.readValue(response.getContentAsString(), ApiErrorResponse.class);
         assertThat(body.status()).isEqualTo(401);
         assertThat(body.code()).isEqualTo("UNAUTHORIZED");
-        assertThat(body.message())
-                .isEqualTo("Authentication credentials are required to access this resource");
+        assertThat(body.message()).isEqualTo(ErrorCode.UNAUTHORIZED.getDefaultMessage());
         assertThat(body.path()).isEqualTo("/api/v1/auth/me");
         assertThat(body.traceId()).isNotBlank();
     }
@@ -98,7 +97,7 @@ class Http401AuthenticationEntryPointTest {
                 objectMapper.readValue(response.getContentAsString(), ApiErrorResponse.class);
         assertThat(body.status()).isEqualTo(401);
         assertThat(body.code()).isEqualTo("TOKEN_INVALID");
-        assertThat(body.message()).isEqualTo("Invalid or malformed authentication token");
+        assertThat(body.message()).isEqualTo(ErrorCode.TOKEN_INVALID.getDefaultMessage());
         assertThat(body.path()).isEqualTo("/api/v1/auth/me");
     }
 
