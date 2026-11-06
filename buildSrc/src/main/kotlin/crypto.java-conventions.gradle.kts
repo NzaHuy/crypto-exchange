@@ -24,7 +24,6 @@ tasks.withType<Test>().configureEach {
     testLogging {
         events("passed", "skipped", "failed")
     }
-    systemProperty("api.version", "1.44")
 }
 
 val integrationTestSourceSet =
@@ -48,6 +47,7 @@ val integrationTest =
         testLogging {
             events("passed", "skipped", "failed")
         }
+        systemProperty("api.version", "1.44")
     }
 
 val jacocoExclusions =

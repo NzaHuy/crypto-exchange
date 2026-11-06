@@ -4,13 +4,17 @@ import com.cryptoexchange.auth.dto.LoginRequest;
 import com.cryptoexchange.auth.dto.LoginResponse;
 import com.cryptoexchange.auth.dto.RegisterRequest;
 import com.cryptoexchange.auth.dto.RegisterResponse;
+import com.cryptoexchange.auth.dto.UserProfileResponse;
 import com.cryptoexchange.auth.dto.UserResponse;
 import com.cryptoexchange.auth.service.AuthService;
 import com.cryptoexchange.common.response.ApiResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
@@ -53,6 +57,19 @@ public class AuthController {
         String userAgent = httpRequest.getHeader("User-Agent");
         LoginResponse response = authService.login(request, clientIp, userAgent);
         return ResponseEntity.ok(ApiResponse.ok(response));
+    }
+
+    /**
+     * Retrieves sanitized profile and 2FA status for the authenticated user principal.
+     *
+     * @param userId authenticated user identity extracted from SecurityContext
+     * @return 200 OK with UserProfileResponse wrapped in ApiResponse envelope
+     */
+    @GetMapping({"/me", "/api/v1/auth/me"})
+    public ResponseEntity<ApiResponse<UserProfileResponse>> getProfile(
+            @AuthenticationPrincipal UUID userId) {
+        UserProfileResponse profile = authService.getProfile(userId);
+        return ResponseEntity.ok(ApiResponse.ok(profile));
     }
 
     private String resolveClientIp(HttpServletRequest request) {
