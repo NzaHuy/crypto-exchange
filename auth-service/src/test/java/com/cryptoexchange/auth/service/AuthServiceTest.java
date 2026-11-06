@@ -17,6 +17,7 @@ import com.cryptoexchange.auth.dto.LoginResponse;
 import com.cryptoexchange.auth.dto.RegisterRequest;
 import com.cryptoexchange.auth.dto.UserResponse;
 import com.cryptoexchange.auth.repository.RefreshTokenRepository;
+import com.cryptoexchange.auth.repository.TwoFactorSecretRepository;
 import com.cryptoexchange.auth.repository.UserRepository;
 import com.cryptoexchange.auth.security.JwtTokenProvider;
 import com.cryptoexchange.common.enums.ErrorCode;
@@ -38,6 +39,7 @@ class AuthServiceTest {
 
     @Mock private UserRepository userRepository;
     @Mock private RefreshTokenRepository refreshTokenRepository;
+    @Mock private TwoFactorSecretRepository twoFactorSecretRepository;
     @Mock private PasswordEncoder passwordEncoder;
     @Mock private JwtTokenProvider jwtTokenProvider;
 
@@ -47,7 +49,11 @@ class AuthServiceTest {
     void setUp() {
         authService =
                 new AuthService(
-                        userRepository, refreshTokenRepository, passwordEncoder, jwtTokenProvider);
+                        userRepository,
+                        refreshTokenRepository,
+                        twoFactorSecretRepository,
+                        passwordEncoder,
+                        jwtTokenProvider);
     }
 
     @Test

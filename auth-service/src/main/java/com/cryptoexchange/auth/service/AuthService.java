@@ -5,8 +5,10 @@ import com.cryptoexchange.auth.domain.User;
 import com.cryptoexchange.auth.dto.LoginRequest;
 import com.cryptoexchange.auth.dto.LoginResponse;
 import com.cryptoexchange.auth.dto.RegisterRequest;
+import com.cryptoexchange.auth.dto.UserProfileResponse;
 import com.cryptoexchange.auth.dto.UserResponse;
 import com.cryptoexchange.auth.repository.RefreshTokenRepository;
+import com.cryptoexchange.auth.repository.TwoFactorSecretRepository;
 import com.cryptoexchange.auth.repository.UserRepository;
 import com.cryptoexchange.auth.security.JwtTokenProvider;
 import com.cryptoexchange.common.enums.ErrorCode;
@@ -14,6 +16,7 @@ import com.cryptoexchange.common.exception.DuplicateResourceException;
 import com.cryptoexchange.common.exception.UnauthorizedException;
 import java.time.Instant;
 import java.util.Optional;
+import java.util.UUID;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,16 +27,19 @@ public class AuthService {
 
     private final UserRepository userRepository;
     private final RefreshTokenRepository refreshTokenRepository;
+    private final TwoFactorSecretRepository twoFactorSecretRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtTokenProvider jwtTokenProvider;
 
     public AuthService(
             UserRepository userRepository,
             RefreshTokenRepository refreshTokenRepository,
+            TwoFactorSecretRepository twoFactorSecretRepository,
             PasswordEncoder passwordEncoder,
             JwtTokenProvider jwtTokenProvider) {
         this.userRepository = userRepository;
         this.refreshTokenRepository = refreshTokenRepository;
+        this.twoFactorSecretRepository = twoFactorSecretRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtTokenProvider = jwtTokenProvider;
     }
@@ -118,5 +124,33 @@ public class AuthService {
 
         long expiresIn = jwtTokenProvider.getAccessTokenExpirationSeconds();
         return new LoginResponse(accessToken, rawRefreshToken, expiresIn);
+    }
+
+    /**
+     * Retrieves sanitized user profile and two-factor authentication status.
+     *
+     * @param userId authenticated user identifier
+     * @return user profile response DTO
+     * @throws UnauthorizedException if userId is null, user is not found, or user is inactive
+     */
+    @Transactional(readOnly = true)
+    public UserProfileResponse getProfile(UUID userId) {
+        if (userId == null) {
+            throw new UnauthorizedException(ErrorCode.UNAUTHORIZED, "Authentication required");
+        }
+
+        User user =
+                userRepository
+                        .findById(userId)
+                        .filter(User::isActive)
+                        .orElseThrow(
+                                () ->
+                                        new UnauthorizedException(
+                                                ErrorCode.UNAUTHORIZED,
+                                                "User account not found or inactive"));
+
+        boolean twoFactorEnabled = twoFactorSecretRepository.existsByUserIdAndEnabledTrue(userId);
+
+        return UserProfileResponse.of(user, twoFactorEnabled);
     }
 }
