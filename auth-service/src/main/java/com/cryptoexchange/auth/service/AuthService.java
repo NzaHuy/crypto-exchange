@@ -4,6 +4,7 @@ import com.cryptoexchange.auth.domain.RefreshToken;
 import com.cryptoexchange.auth.domain.User;
 import com.cryptoexchange.auth.dto.LoginRequest;
 import com.cryptoexchange.auth.dto.LoginResponse;
+import com.cryptoexchange.auth.dto.LogoutRequest;
 import com.cryptoexchange.auth.dto.RefreshTokenRequest;
 import com.cryptoexchange.auth.dto.RegisterRequest;
 import com.cryptoexchange.auth.dto.UpdateProfileRequest;
@@ -185,10 +186,7 @@ public class AuthService {
     public LoginResponse refreshToken(
             RefreshTokenRequest request, String clientIp, String userAgent) {
         String rawToken = request.refreshToken();
-        String tokenHash = jwtTokenProvider.hashToken(rawToken);
-
-        Optional<RefreshToken> tokenOpt =
-                refreshTokenRepository.findByTokenHashForUpdate(tokenHash);
+        Optional<RefreshToken> tokenOpt = findLockedRefreshToken(rawToken);
         if (tokenOpt.isEmpty()) {
             throw new UnauthorizedException(
                     ErrorCode.UNAUTHORIZED, "Invalid or expired refresh token");
@@ -198,6 +196,7 @@ public class AuthService {
 
         if (token.isRevoked()) {
             refreshTokenRepository.revokeAllByUserId(token.getUserId());
+            String tokenHash = token.getTokenHash();
             String hashPrefix = tokenHash.length() >= 8 ? tokenHash.substring(0, 8) : tokenHash;
             log.warn(
                     "SECURITY ALERT: Refresh token reuse detected! Revoking all sessions for user. "
@@ -249,5 +248,40 @@ public class AuthService {
 
         long expiresIn = jwtTokenProvider.getAccessTokenExpirationSeconds();
         return new LoginResponse(accessToken, rawRefreshToken, expiresIn);
+    }
+
+    /**
+     * Terminates a user session by revoking the submitted refresh token per RFC 7009.
+     *
+     * <p>Operates idempotently: if the token is already revoked or does not exist, the operation
+     * completes successfully without error to neutralize token enumeration and timing attacks. Uses
+     * pessimistic write locking to serialize against concurrent token refresh requests.
+     *
+     * @param request logout payload containing the refresh token to revoke
+     */
+    @Transactional
+    public void logout(LogoutRequest request) {
+        Optional<RefreshToken> tokenOpt = findLockedRefreshToken(request.refreshToken());
+
+        if (tokenOpt.isPresent()) {
+            RefreshToken token = tokenOpt.get();
+            if (!token.isRevoked()) {
+                token.revoke();
+                refreshTokenRepository.save(token);
+                log.info(
+                        "Refresh token revoked successfully. userId={}, tokenId={}",
+                        token.getUserId(),
+                        token.getId());
+                return;
+            }
+        }
+
+        log.debug(
+                "Logout request processed idempotently for non-existent or already-revoked token");
+    }
+
+    private Optional<RefreshToken> findLockedRefreshToken(String rawToken) {
+        String tokenHash = jwtTokenProvider.hashToken(rawToken);
+        return refreshTokenRepository.findByTokenHashForUpdate(tokenHash);
     }
 }

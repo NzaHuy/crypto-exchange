@@ -2,6 +2,7 @@ package com.cryptoexchange.auth.controller;
 
 import com.cryptoexchange.auth.dto.LoginRequest;
 import com.cryptoexchange.auth.dto.LoginResponse;
+import com.cryptoexchange.auth.dto.LogoutRequest;
 import com.cryptoexchange.auth.dto.RefreshTokenRequest;
 import com.cryptoexchange.auth.dto.RegisterRequest;
 import com.cryptoexchange.auth.dto.RegisterResponse;
@@ -104,6 +105,20 @@ public class AuthController {
         String userAgent = httpRequest.getHeader("User-Agent");
         LoginResponse response = authService.refreshToken(request, clientIp, userAgent);
         return ResponseEntity.ok(ApiResponse.ok(response));
+    }
+
+    /**
+     * Terminates user session and revokes the submitted refresh token per RFC 7009.
+     *
+     * <p>Operates idempotently and returns HTTP 204 No Content without body.
+     *
+     * @param request logout payload containing the refresh token to revoke
+     * @return 204 No Content
+     */
+    @PostMapping({"/logout", "/api/v1/auth/logout"})
+    public ResponseEntity<Void> logout(@Valid @RequestBody LogoutRequest request) {
+        authService.logout(request);
+        return ResponseEntity.noContent().build();
     }
 
     private String resolveClientIp(HttpServletRequest request) {

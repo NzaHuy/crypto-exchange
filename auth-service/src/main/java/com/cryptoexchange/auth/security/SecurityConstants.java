@@ -12,7 +12,14 @@ public final class SecurityConstants {
 
     /** Exact URL paths bypassed by InternalAuthenticationFilter. */
     public static final Set<String> PUBLIC_EXACT_PATHS =
-            Set.of("/register", "/login", "/refresh", "/api/v1/auth/refresh", "/actuator");
+            Set.of(
+                    "/register",
+                    "/login",
+                    "/refresh",
+                    "/api/v1/auth/refresh",
+                    "/logout",
+                    "/api/v1/auth/logout",
+                    "/actuator");
 
     /** URL path matchers permitted without authentication in SecurityConfig. */
     public static final List<String> PUBLIC_MATCHERS =
