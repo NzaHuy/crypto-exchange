@@ -6,6 +6,7 @@ import com.cryptoexchange.auth.dto.LoginRequest;
 import com.cryptoexchange.auth.dto.LoginResponse;
 import com.cryptoexchange.auth.dto.RefreshTokenRequest;
 import com.cryptoexchange.auth.dto.RegisterRequest;
+import com.cryptoexchange.auth.dto.UpdateProfileRequest;
 import com.cryptoexchange.auth.dto.UserProfileResponse;
 import com.cryptoexchange.auth.dto.UserResponse;
 import com.cryptoexchange.auth.repository.RefreshTokenRepository;
@@ -16,6 +17,7 @@ import com.cryptoexchange.common.enums.ErrorCode;
 import com.cryptoexchange.common.exception.DuplicateResourceException;
 import com.cryptoexchange.common.exception.UnauthorizedException;
 import java.time.Instant;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -123,22 +125,46 @@ public class AuthService {
      */
     @Transactional(readOnly = true)
     public UserProfileResponse getProfile(UUID userId) {
+        User user = findActiveUserById(userId);
+        return buildUserProfileResponse(user);
+    }
+
+    /**
+     * Updates mutable profile attributes (nickname) for the authenticated user principal.
+     *
+     * @param userId authenticated user identifier
+     * @param request profile update request payload
+     * @return updated user profile response DTO
+     * @throws UnauthorizedException if userId is null, user is not found, or user is inactive
+     */
+    @Transactional
+    public UserProfileResponse updateProfile(UUID userId, UpdateProfileRequest request) {
+        Objects.requireNonNull(request, "Update profile request must not be null");
+        User user = findActiveUserById(userId);
+
+        user.updateNickname(request.nickname());
+        User savedUser = userRepository.save(user);
+
+        return buildUserProfileResponse(savedUser);
+    }
+
+    private User findActiveUserById(UUID userId) {
         if (userId == null) {
             throw new UnauthorizedException(ErrorCode.UNAUTHORIZED, "Authentication required");
         }
+        return userRepository
+                .findById(userId)
+                .filter(User::isActive)
+                .orElseThrow(
+                        () ->
+                                new UnauthorizedException(
+                                        ErrorCode.UNAUTHORIZED,
+                                        "User account not found or inactive"));
+    }
 
-        User user =
-                userRepository
-                        .findById(userId)
-                        .filter(User::isActive)
-                        .orElseThrow(
-                                () ->
-                                        new UnauthorizedException(
-                                                ErrorCode.UNAUTHORIZED,
-                                                "User account not found or inactive"));
-
-        boolean twoFactorEnabled = twoFactorSecretRepository.existsByUserIdAndEnabledTrue(userId);
-
+    private UserProfileResponse buildUserProfileResponse(User user) {
+        boolean twoFactorEnabled =
+                twoFactorSecretRepository.existsByUserIdAndEnabledTrue(user.getId());
         return UserProfileResponse.of(user, twoFactorEnabled);
     }
 

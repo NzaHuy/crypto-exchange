@@ -2,6 +2,7 @@ package com.cryptoexchange.auth.security;
 
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Stream;
 
 /** Constants used across authentication filters and security entry points. */
 public final class SecurityConstants {
@@ -15,9 +16,7 @@ public final class SecurityConstants {
 
     /** URL path matchers permitted without authentication in SecurityConfig. */
     public static final List<String> PUBLIC_MATCHERS =
-            java.util.stream.Stream.concat(
-                            PUBLIC_EXACT_PATHS.stream(), java.util.stream.Stream.of("/actuator/**"))
-                    .toList();
+            Stream.concat(PUBLIC_EXACT_PATHS.stream(), Stream.of("/actuator/**")).toList();
 
     private SecurityConstants() {
         // Prevent instantiation of utility constant class

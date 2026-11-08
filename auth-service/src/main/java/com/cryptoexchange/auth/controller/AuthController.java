@@ -5,6 +5,7 @@ import com.cryptoexchange.auth.dto.LoginResponse;
 import com.cryptoexchange.auth.dto.RefreshTokenRequest;
 import com.cryptoexchange.auth.dto.RegisterRequest;
 import com.cryptoexchange.auth.dto.RegisterResponse;
+import com.cryptoexchange.auth.dto.UpdateProfileRequest;
 import com.cryptoexchange.auth.dto.UserProfileResponse;
 import com.cryptoexchange.auth.dto.UserResponse;
 import com.cryptoexchange.auth.service.AuthService;
@@ -16,6 +17,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
@@ -71,6 +73,21 @@ public class AuthController {
             @AuthenticationPrincipal UUID userId) {
         UserProfileResponse profile = authService.getProfile(userId);
         return ResponseEntity.ok(ApiResponse.ok(profile));
+    }
+
+    /**
+     * Updates mutable profile attributes (nickname) for the authenticated user principal.
+     *
+     * @param userId authenticated user identity extracted from SecurityContext
+     * @param request profile update request payload
+     * @return 200 OK with updated UserProfileResponse wrapped in ApiResponse envelope
+     */
+    @PatchMapping({"/me", "/api/v1/auth/me"})
+    public ResponseEntity<ApiResponse<UserProfileResponse>> updateProfile(
+            @AuthenticationPrincipal UUID userId,
+            @Valid @RequestBody UpdateProfileRequest request) {
+        UserProfileResponse response = authService.updateProfile(userId, request);
+        return ResponseEntity.ok(ApiResponse.ok(response));
     }
 
     /**

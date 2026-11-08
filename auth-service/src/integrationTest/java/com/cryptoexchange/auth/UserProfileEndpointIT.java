@@ -3,6 +3,7 @@ package com.cryptoexchange.auth;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -11,6 +12,7 @@ import com.cryptoexchange.auth.domain.TwoFactorSecret;
 import com.cryptoexchange.auth.domain.User;
 import com.cryptoexchange.auth.dto.LoginRequest;
 import com.cryptoexchange.auth.dto.RegisterRequest;
+import com.cryptoexchange.auth.dto.UpdateProfileRequest;
 import com.cryptoexchange.auth.repository.RefreshTokenRepository;
 import com.cryptoexchange.auth.repository.TwoFactorSecretRepository;
 import com.cryptoexchange.auth.repository.UserRepository;
@@ -224,5 +226,185 @@ class UserProfileEndpointIT {
                                 .header(HeaderConstants.X_USER_ID, user.getId().toString()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.id").value(user.getId().toString()));
+    }
+
+    @Test
+    @DisplayName(
+            "TC-07: End-to-end flow: Register -> Login -> PATCH /me -> GET /me confirms updated nickname")
+    void tc07_patchProfileWithBearerToken_updatesNicknameSuccessfully() throws Exception {
+        RegisterRequest registerReq =
+                new RegisterRequest("trader_alice@crypto.local", "alice_p", "SecurePass123");
+        mockMvc.perform(
+                        post("/register")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(registerReq)))
+                .andExpect(status().isCreated());
+
+        LoginRequest loginReq = new LoginRequest("trader_alice@crypto.local", "SecurePass123");
+        MvcResult loginResult =
+                mockMvc.perform(
+                                post("/login")
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content(objectMapper.writeValueAsString(loginReq)))
+                        .andExpect(status().isOk())
+                        .andReturn();
+
+        JsonNode loginBody = objectMapper.readTree(loginResult.getResponse().getContentAsString());
+        String accessToken = loginBody.get("data").get("accessToken").asText();
+
+        mockMvc.perform(get("/me").header(HeaderConstants.AUTHORIZATION, "Bearer " + accessToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.nickname").value(nullValue()));
+
+        UpdateProfileRequest updateReq = new UpdateProfileRequest("Alice The Trader");
+        mockMvc.perform(
+                        patch("/me")
+                                .header(HeaderConstants.AUTHORIZATION, "Bearer " + accessToken)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(updateReq)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.nickname").value("Alice The Trader"));
+
+        mockMvc.perform(get("/me").header(HeaderConstants.AUTHORIZATION, "Bearer " + accessToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.nickname").value("Alice The Trader"));
+
+        User user = userRepository.findByEmail("trader_alice@crypto.local").orElseThrow();
+        assertThat(user.getNickname()).isEqualTo("Alice The Trader");
+    }
+
+    @Test
+    @DisplayName("TC-08: PATCH /me with trusted Gateway X-User-Id header")
+    void tc08_patchProfileWithGatewayHeader_updatesNicknameSuccessfully() throws Exception {
+        RegisterRequest registerReq =
+                new RegisterRequest("trader_bob@crypto.local", "bob_p", "SecurePass123");
+        mockMvc.perform(
+                        post("/register")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(registerReq)))
+                .andExpect(status().isCreated());
+
+        User user = userRepository.findByEmail("trader_bob@crypto.local").orElseThrow();
+
+        UpdateProfileRequest updateReq = new UpdateProfileRequest("Bob Master");
+        mockMvc.perform(
+                        patch("/me")
+                                .header(HeaderConstants.X_USER_ID, user.getId().toString())
+                                .header(HeaderConstants.X_USER_ROLE, "ROLE_USER")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(updateReq)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.nickname").value("Bob Master"));
+
+        User updatedUser = userRepository.findById(user.getId()).orElseThrow();
+        assertThat(updatedUser.getNickname()).isEqualTo("Bob Master");
+    }
+
+    @Test
+    @DisplayName("TC-09: PATCH /me with invalid payload returns 400 INVALID_INPUT")
+    void tc09_patchProfileWithInvalidPayload_returns400() throws Exception {
+        RegisterRequest registerReq =
+                new RegisterRequest("trader_charlie@crypto.local", "charlie_p", "SecurePass123");
+        mockMvc.perform(
+                        post("/register")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(registerReq)))
+                .andExpect(status().isCreated());
+
+        User user = userRepository.findByEmail("trader_charlie@crypto.local").orElseThrow();
+
+        // XSS payload
+        mockMvc.perform(
+                        patch("/me")
+                                .header(HeaderConstants.X_USER_ID, user.getId().toString())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"nickname\":\"<script>alert(1)</script>\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"));
+
+        // Empty body
+        mockMvc.perform(
+                        patch("/me")
+                                .header(HeaderConstants.X_USER_ID, user.getId().toString())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"));
+    }
+
+    @Test
+    @DisplayName("TC-10: PATCH /me returns 401 when user account is deactivated or soft-deleted")
+    void tc10_patchProfileWithDisabledOrSoftDeletedUser_returns401() throws Exception {
+        RegisterRequest registerReq =
+                new RegisterRequest("disabled_p@crypto.local", "disabled_p", "SecurePass123");
+        mockMvc.perform(
+                        post("/register")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(registerReq)))
+                .andExpect(status().isCreated());
+
+        User user = userRepository.findByEmail("disabled_p@crypto.local").orElseThrow();
+        user.deactivate();
+        userRepository.save(user);
+
+        UpdateProfileRequest updateReq = new UpdateProfileRequest("Should Fail");
+        mockMvc.perform(
+                        patch("/me")
+                                .header(HeaderConstants.X_USER_ID, user.getId().toString())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(updateReq)))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.status").value(401))
+                .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+    }
+
+    @Test
+    @DisplayName(
+            "TC-11: PATCH /me without credentials or with invalid token returns 401 UNAUTHORIZED")
+    void tc11_patchProfileWithoutAuthOrInvalidToken_returns401() throws Exception {
+        UpdateProfileRequest updateReq = new UpdateProfileRequest("No Auth");
+        mockMvc.perform(
+                        patch("/me")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(updateReq)))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.status").value(401))
+                .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+
+        mockMvc.perform(
+                        patch("/me")
+                                .header(
+                                        HeaderConstants.AUTHORIZATION,
+                                        "Bearer invalid.malformed.token")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(updateReq)))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.status").value(401))
+                .andExpect(jsonPath("$.code").value("TOKEN_INVALID"));
+    }
+
+    @Test
+    @DisplayName("TC-12: PATCH /api/v1/auth/me returns 200 for direct unrewritten route")
+    void tc12_patchProfileDirectApiPath_returns200() throws Exception {
+        RegisterRequest registerReq =
+                new RegisterRequest("direct_p@crypto.local", "direct_p", "SecurePass123");
+        mockMvc.perform(
+                        post("/register")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(registerReq)))
+                .andExpect(status().isCreated());
+
+        User user = userRepository.findByEmail("direct_p@crypto.local").orElseThrow();
+
+        UpdateProfileRequest updateReq = new UpdateProfileRequest("Direct Patch");
+        mockMvc.perform(
+                        patch("/api/v1/auth/me")
+                                .header(HeaderConstants.X_USER_ID, user.getId().toString())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(updateReq)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.nickname").value("Direct Patch"));
     }
 }
