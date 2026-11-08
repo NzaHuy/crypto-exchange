@@ -3,6 +3,7 @@ package com.cryptoexchange.auth.config;
 import com.cryptoexchange.auth.security.Http401AuthenticationEntryPoint;
 import com.cryptoexchange.auth.security.InternalAuthenticationFilter;
 import com.cryptoexchange.auth.security.JwtTokenProvider;
+import com.cryptoexchange.auth.security.SecurityConstants;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -51,7 +52,8 @@ public class SecurityConfig {
                 .authorizeHttpRequests(
                         auth ->
                                 auth.requestMatchers(
-                                                "/register", "/login", "/actuator", "/actuator/**")
+                                                SecurityConstants.PUBLIC_MATCHERS.toArray(
+                                                        String[]::new))
                                         .permitAll()
                                         .anyRequest()
                                         .authenticated());

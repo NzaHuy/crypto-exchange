@@ -4,6 +4,7 @@ import com.cryptoexchange.auth.domain.RefreshToken;
 import com.cryptoexchange.auth.domain.User;
 import com.cryptoexchange.auth.dto.LoginRequest;
 import com.cryptoexchange.auth.dto.LoginResponse;
+import com.cryptoexchange.auth.dto.RefreshTokenRequest;
 import com.cryptoexchange.auth.dto.RegisterRequest;
 import com.cryptoexchange.auth.dto.UserProfileResponse;
 import com.cryptoexchange.auth.dto.UserResponse;
@@ -17,6 +18,8 @@ import com.cryptoexchange.common.exception.UnauthorizedException;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,6 +27,8 @@ import org.springframework.transaction.annotation.Transactional;
 /** Service executing user registration, credential hashing, and identity operations. */
 @Service
 public class AuthService {
+
+    private static final Logger log = LoggerFactory.getLogger(AuthService.class);
 
     private final UserRepository userRepository;
     private final RefreshTokenRepository refreshTokenRepository;
@@ -106,24 +111,7 @@ public class AuthService {
         user.recordLogin(clientIp);
         userRepository.save(user);
 
-        String accessToken = jwtTokenProvider.generateAccessToken(user);
-        String rawRefreshToken = jwtTokenProvider.generateRefreshToken();
-        String tokenHash = jwtTokenProvider.hashToken(rawRefreshToken);
-
-        Instant refreshExpiresAt =
-                Instant.now().plusSeconds(jwtTokenProvider.getRefreshTokenExpirationSeconds());
-
-        String sanitizedDeviceInfo =
-                (userAgent != null && !userAgent.isBlank())
-                        ? (userAgent.length() > 255 ? userAgent.substring(0, 255) : userAgent)
-                        : "UNKNOWN";
-
-        RefreshToken refreshToken =
-                RefreshToken.create(user.getId(), tokenHash, sanitizedDeviceInfo, refreshExpiresAt);
-        refreshTokenRepository.save(refreshToken);
-
-        long expiresIn = jwtTokenProvider.getAccessTokenExpirationSeconds();
-        return new LoginResponse(accessToken, rawRefreshToken, expiresIn);
+        return issueTokenPair(user, userAgent);
     }
 
     /**
@@ -152,5 +140,88 @@ public class AuthService {
         boolean twoFactorEnabled = twoFactorSecretRepository.existsByUserIdAndEnabledTrue(userId);
 
         return UserProfileResponse.of(user, twoFactorEnabled);
+    }
+
+    /**
+     * Executes refresh token rotation and reuse detection per RFC 6749 and OAuth 2.0 Security BCP.
+     *
+     * <p>Pessimistically locks the token row to prevent concurrent race condition rotations. If a
+     * revoked token is presented, detects compromise, revokes all active sessions for the user,
+     * logs a security alert, and returns HTTP 401 without rolling back the revocation.
+     *
+     * @param request refresh token payload
+     * @param clientIp client IP address resolved from ingress
+     * @param userAgent client device user agent
+     * @return issued LoginResponse containing new access token, new refresh token, and expiresIn
+     * @throws UnauthorizedException if token is missing, expired, revoked, or user is inactive
+     */
+    @Transactional(noRollbackFor = {UnauthorizedException.class})
+    public LoginResponse refreshToken(
+            RefreshTokenRequest request, String clientIp, String userAgent) {
+        String rawToken = request.refreshToken();
+        String tokenHash = jwtTokenProvider.hashToken(rawToken);
+
+        Optional<RefreshToken> tokenOpt =
+                refreshTokenRepository.findByTokenHashForUpdate(tokenHash);
+        if (tokenOpt.isEmpty()) {
+            throw new UnauthorizedException(
+                    ErrorCode.UNAUTHORIZED, "Invalid or expired refresh token");
+        }
+
+        RefreshToken token = tokenOpt.get();
+
+        if (token.isRevoked()) {
+            refreshTokenRepository.revokeAllByUserId(token.getUserId());
+            String hashPrefix = tokenHash.length() >= 8 ? tokenHash.substring(0, 8) : tokenHash;
+            log.warn(
+                    "SECURITY ALERT: Refresh token reuse detected! Revoking all sessions for user. "
+                            + "userId={}, clientIp={}, userAgent={}, tokenHashPrefix={}...",
+                    token.getUserId(),
+                    clientIp,
+                    userAgent,
+                    hashPrefix);
+            throw new UnauthorizedException(
+                    ErrorCode.UNAUTHORIZED, "Invalid or expired refresh token");
+        }
+
+        if (token.isExpired()) {
+            throw new UnauthorizedException(
+                    ErrorCode.UNAUTHORIZED, "Invalid or expired refresh token");
+        }
+
+        User user =
+                userRepository
+                        .findById(token.getUserId())
+                        .filter(User::isActive)
+                        .orElseThrow(
+                                () ->
+                                        new UnauthorizedException(
+                                                ErrorCode.UNAUTHORIZED,
+                                                "User account is inactive or disabled"));
+
+        token.revoke();
+
+        return issueTokenPair(user, userAgent);
+    }
+
+    private LoginResponse issueTokenPair(User user, String userAgent) {
+        String accessToken = jwtTokenProvider.generateAccessToken(user);
+        String rawRefreshToken = jwtTokenProvider.generateRefreshToken();
+        String tokenHash = jwtTokenProvider.hashToken(rawRefreshToken);
+
+        Instant refreshExpiresAt =
+                Instant.now().plusSeconds(jwtTokenProvider.getRefreshTokenExpirationSeconds());
+
+        String sanitizedDeviceInfo =
+                (userAgent != null && !userAgent.isBlank())
+                        ? (userAgent.length() > 255 ? userAgent.substring(0, 255) : userAgent)
+                        : "UNKNOWN";
+
+        RefreshToken refreshToken =
+                RefreshToken.create(user.getId(), tokenHash, sanitizedDeviceInfo, refreshExpiresAt);
+        refreshTokenRepository.save(refreshToken);
+
+        long expiresIn = jwtTokenProvider.getAccessTokenExpirationSeconds();
+        return new LoginResponse(accessToken, rawRefreshToken, expiresIn);
     }
 }

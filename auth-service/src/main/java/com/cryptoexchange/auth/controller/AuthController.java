@@ -2,6 +2,7 @@ package com.cryptoexchange.auth.controller;
 
 import com.cryptoexchange.auth.dto.LoginRequest;
 import com.cryptoexchange.auth.dto.LoginResponse;
+import com.cryptoexchange.auth.dto.RefreshTokenRequest;
 import com.cryptoexchange.auth.dto.RegisterRequest;
 import com.cryptoexchange.auth.dto.RegisterResponse;
 import com.cryptoexchange.auth.dto.UserProfileResponse;
@@ -70,6 +71,22 @@ public class AuthController {
             @AuthenticationPrincipal UUID userId) {
         UserProfileResponse profile = authService.getProfile(userId);
         return ResponseEntity.ok(ApiResponse.ok(profile));
+    }
+
+    /**
+     * Renews session and rotates refresh token per RFC 6749 and OAuth 2.0 Security BCP.
+     *
+     * @param request refresh token payload
+     * @param httpRequest HTTP servlet request for client IP and User-Agent extraction
+     * @return 200 OK with {data: {accessToken, refreshToken, expiresIn}} wrapped in ApiResponse
+     */
+    @PostMapping({"/refresh", "/api/v1/auth/refresh"})
+    public ResponseEntity<ApiResponse<LoginResponse>> refreshToken(
+            @Valid @RequestBody RefreshTokenRequest request, HttpServletRequest httpRequest) {
+        String clientIp = resolveClientIp(httpRequest);
+        String userAgent = httpRequest.getHeader("User-Agent");
+        LoginResponse response = authService.refreshToken(request, clientIp, userAgent);
+        return ResponseEntity.ok(ApiResponse.ok(response));
     }
 
     private String resolveClientIp(HttpServletRequest request) {
