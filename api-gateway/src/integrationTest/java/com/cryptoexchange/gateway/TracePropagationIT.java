@@ -9,14 +9,20 @@ import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMoc
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.cryptoexchange.common.constant.HeaderConstants;
+import com.cryptoexchange.gateway.websocket.TestJwtUtils;
 import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
 import com.github.tomakehurst.wiremock.verification.LoggedRequest;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.time.Instant;
 import java.util.List;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.HttpHeaders;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.reactive.server.WebTestClient;
@@ -30,11 +36,31 @@ class TracePropagationIT {
     static WireMockExtension wireMock =
             WireMockExtension.newInstance().options(wireMockConfig().dynamicPort()).build();
 
+    private static KeyPair testKeyPair;
+
     @Autowired private WebTestClient webTestClient;
+
+    @BeforeAll
+    static void generateKeys() throws Exception {
+        KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
+        kpg.initialize(2048);
+        testKeyPair = kpg.generateKeyPair();
+    }
 
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) {
         registry.add("gateway.routes.trading-service-url", () -> wireMock.baseUrl());
+        registry.add("jwt.public-key", () -> TestJwtUtils.toPem(testKeyPair.getPublic()));
+        registry.add("jwt.issuer", () -> "crypto-exchange");
+    }
+
+    private String createValidToken() {
+        return TestJwtUtils.createToken(
+                testKeyPair.getPrivate(),
+                "test-user-id",
+                "ROLE_USER",
+                "crypto-exchange",
+                Instant.now().plusSeconds(900));
     }
 
     @Test
@@ -51,6 +77,7 @@ class TracePropagationIT {
         webTestClient
                 .get()
                 .uri("/api/v1/trading/ping")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + createValidToken())
                 .exchange()
                 .expectStatus()
                 .isOk()
@@ -82,6 +109,7 @@ class TracePropagationIT {
         webTestClient
                 .get()
                 .uri("/api/v1/trading/orders")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + createValidToken())
                 .header(HeaderConstants.TRACEPARENT, incomingTraceparent)
                 .exchange()
                 .expectStatus()

@@ -3,6 +3,7 @@ package com.cryptoexchange.gateway.websocket.auth;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.cryptoexchange.gateway.security.GatewayJwtValidator;
 import com.cryptoexchange.gateway.websocket.config.GatewayJwtProperties;
 import io.jsonwebtoken.Jwts;
 import java.security.KeyPair;
@@ -35,6 +36,10 @@ class DefaultWebSocketTokenValidatorTest {
                 + "\n-----END PUBLIC KEY-----";
     }
 
+    private DefaultWebSocketTokenValidator createValidator(GatewayJwtProperties properties) {
+        return new DefaultWebSocketTokenValidator(new GatewayJwtValidator(properties));
+    }
+
     private String createToken(
             String sub, String type, String issuer, Instant issuedAt, Instant expiresAt) {
         return Jwts.builder()
@@ -52,7 +57,7 @@ class DefaultWebSocketTokenValidatorTest {
     void shouldExtractUserIdFromValidToken() {
         GatewayJwtProperties properties =
                 new GatewayJwtProperties(validPemPublicKey, "crypto-exchange");
-        DefaultWebSocketTokenValidator validator = new DefaultWebSocketTokenValidator(properties);
+        DefaultWebSocketTokenValidator validator = createValidator(properties);
 
         Instant now = Instant.now();
         String token =
@@ -67,7 +72,7 @@ class DefaultWebSocketTokenValidatorTest {
     void shouldReturnEmptyForNullOrBlankToken() {
         GatewayJwtProperties properties =
                 new GatewayJwtProperties(validPemPublicKey, "crypto-exchange");
-        DefaultWebSocketTokenValidator validator = new DefaultWebSocketTokenValidator(properties);
+        DefaultWebSocketTokenValidator validator = createValidator(properties);
 
         assertThat(validator.validateAndExtractUserId(null)).isEmpty();
         assertThat(validator.validateAndExtractUserId("   ")).isEmpty();
@@ -78,7 +83,7 @@ class DefaultWebSocketTokenValidatorTest {
     void shouldRejectNonAccessTokenType() {
         GatewayJwtProperties properties =
                 new GatewayJwtProperties(validPemPublicKey, "crypto-exchange");
-        DefaultWebSocketTokenValidator validator = new DefaultWebSocketTokenValidator(properties);
+        DefaultWebSocketTokenValidator validator = createValidator(properties);
 
         Instant now = Instant.now();
         String token =
@@ -92,7 +97,7 @@ class DefaultWebSocketTokenValidatorTest {
     void shouldRejectMissingSubject() {
         GatewayJwtProperties properties =
                 new GatewayJwtProperties(validPemPublicKey, "crypto-exchange");
-        DefaultWebSocketTokenValidator validator = new DefaultWebSocketTokenValidator(properties);
+        DefaultWebSocketTokenValidator validator = createValidator(properties);
 
         Instant now = Instant.now();
         String token = createToken(null, "ACCESS", "crypto-exchange", now, now.plusSeconds(900));
@@ -105,7 +110,7 @@ class DefaultWebSocketTokenValidatorTest {
     void shouldRejectWrongIssuer() {
         GatewayJwtProperties properties =
                 new GatewayJwtProperties(validPemPublicKey, "crypto-exchange");
-        DefaultWebSocketTokenValidator validator = new DefaultWebSocketTokenValidator(properties);
+        DefaultWebSocketTokenValidator validator = createValidator(properties);
 
         Instant now = Instant.now();
         String token =
@@ -119,7 +124,7 @@ class DefaultWebSocketTokenValidatorTest {
     void shouldRejectExpiredToken() {
         GatewayJwtProperties properties =
                 new GatewayJwtProperties(validPemPublicKey, "crypto-exchange");
-        DefaultWebSocketTokenValidator validator = new DefaultWebSocketTokenValidator(properties);
+        DefaultWebSocketTokenValidator validator = createValidator(properties);
 
         Instant now = Instant.now();
         String token =
@@ -138,7 +143,7 @@ class DefaultWebSocketTokenValidatorTest {
     void shouldRejectForgedSignature() throws Exception {
         GatewayJwtProperties properties =
                 new GatewayJwtProperties(validPemPublicKey, "crypto-exchange");
-        DefaultWebSocketTokenValidator validator = new DefaultWebSocketTokenValidator(properties);
+        DefaultWebSocketTokenValidator validator = createValidator(properties);
 
         KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
         kpg.initialize(2048);
@@ -161,13 +166,11 @@ class DefaultWebSocketTokenValidatorTest {
     @Test
     @DisplayName("Should generate ephemeral RSA key when properties are null or key is blank")
     void shouldGenerateEphemeralKeyWhenNoKeyConfigured() {
-        DefaultWebSocketTokenValidator validatorNullProps =
-                new DefaultWebSocketTokenValidator(null);
+        DefaultWebSocketTokenValidator validatorNullProps = createValidator(null);
         assertThat(validatorNullProps).isNotNull();
 
         GatewayJwtProperties blankKeyProps = new GatewayJwtProperties("", null);
-        DefaultWebSocketTokenValidator validatorBlankKey =
-                new DefaultWebSocketTokenValidator(blankKeyProps);
+        DefaultWebSocketTokenValidator validatorBlankKey = createValidator(blankKeyProps);
         assertThat(validatorBlankKey).isNotNull();
     }
 
@@ -176,7 +179,7 @@ class DefaultWebSocketTokenValidatorTest {
     void shouldThrowWhenPemKeyIsMalformed() {
         GatewayJwtProperties malformedProps =
                 new GatewayJwtProperties("INVALID_PEM_DATA", "crypto-exchange");
-        assertThatThrownBy(() -> new DefaultWebSocketTokenValidator(malformedProps))
+        assertThatThrownBy(() -> createValidator(malformedProps))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("Failed to parse configured RSA public key");
     }
