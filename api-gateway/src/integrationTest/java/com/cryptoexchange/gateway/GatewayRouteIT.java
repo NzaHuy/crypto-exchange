@@ -12,8 +12,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.cryptoexchange.common.constant.HeaderConstants;
 import com.cryptoexchange.common.response.ApiErrorResponse;
+import com.cryptoexchange.gateway.websocket.TestJwtUtils;
 import com.github.tomakehurst.wiremock.WireMockServer;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -24,6 +29,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.cloud.gateway.route.Route;
 import org.springframework.cloud.gateway.route.RouteLocator;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -33,6 +39,7 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 class GatewayRouteIT {
 
     private static WireMockServer wireMockServer;
+    private static KeyPair testKeyPair;
 
     @LocalServerPort private int port;
 
@@ -41,9 +48,13 @@ class GatewayRouteIT {
     private WebTestClient webTestClient;
 
     @BeforeAll
-    static void startServers() {
+    static void startServers() throws Exception {
         wireMockServer = new WireMockServer(wireMockConfig().dynamicPort());
         wireMockServer.start();
+
+        KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
+        kpg.initialize(2048);
+        testKeyPair = kpg.generateKeyPair();
     }
 
     @AfterAll
@@ -59,6 +70,17 @@ class GatewayRouteIT {
         registry.add("gateway.routes.trading-service-url", () -> wireMockServer.baseUrl());
         registry.add("gateway.routes.wallet-service-url", () -> wireMockServer.baseUrl());
         registry.add("gateway.routes.market-data-service-url", () -> wireMockServer.baseUrl());
+        registry.add("jwt.public-key", () -> TestJwtUtils.toPem(testKeyPair.getPublic()));
+        registry.add("jwt.issuer", () -> "crypto-exchange");
+    }
+
+    private String createValidToken() {
+        return TestJwtUtils.createToken(
+                testKeyPair.getPrivate(),
+                UUID.randomUUID().toString(),
+                "ROLE_USER",
+                "crypto-exchange",
+                Instant.now().plusSeconds(900));
     }
 
     @BeforeEach
@@ -103,6 +125,7 @@ class GatewayRouteIT {
         webTestClient
                 .post()
                 .uri("/api/v1/trading/orders")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + createValidToken())
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue("{\"symbol\":\"BTC_USDT\",\"side\":\"BUY\",\"quantity\":1}")
                 .exchange()
@@ -149,6 +172,7 @@ class GatewayRouteIT {
         webTestClient
                 .get()
                 .uri("/api/v1/wallet/balances")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + createValidToken())
                 .exchange()
                 .expectStatus()
                 .isOk()
@@ -399,14 +423,14 @@ class GatewayRouteIT {
     @DisplayName("Should strip spoofed X-User-Id and X-User-Role headers before forwarding")
     void shouldStripSpoofedIdentityHeadersBeforeForwarding() {
         wireMockServer.stubFor(
-                get(urlEqualTo("/balances"))
+                get(urlEqualTo("/ticker"))
                         .willReturn(
-                                okJson("{\"data\":[]}")
+                                okJson("{\"symbol\":\"BTC_USDT\"}")
                                         .withHeader("Content-Type", "application/json")));
 
         webTestClient
                 .get()
-                .uri("/api/v1/wallet/balances")
+                .uri("/api/v1/market/ticker")
                 .header(HeaderConstants.X_USER_ID, "spoofed-user-id")
                 .header(HeaderConstants.X_USER_ROLE, "ADMIN")
                 .exchange()
@@ -414,7 +438,7 @@ class GatewayRouteIT {
                 .isOk();
 
         wireMockServer.verify(
-                getRequestedFor(urlEqualTo("/balances"))
+                getRequestedFor(urlEqualTo("/ticker"))
                         .withoutHeader(HeaderConstants.X_USER_ID)
                         .withoutHeader(HeaderConstants.X_USER_ROLE));
     }
@@ -426,6 +450,7 @@ class GatewayRouteIT {
                 webTestClient
                         .get()
                         .uri("/api/v1/non-existent-route")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + createValidToken())
                         .exchange()
                         .expectStatus()
                         .isNotFound()

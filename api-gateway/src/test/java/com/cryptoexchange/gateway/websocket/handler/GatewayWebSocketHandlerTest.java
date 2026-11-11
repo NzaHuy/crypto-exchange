@@ -7,6 +7,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.cryptoexchange.gateway.security.GatewayJwtValidator;
+import com.cryptoexchange.gateway.security.TestJwtKeyUtils;
 import com.cryptoexchange.gateway.websocket.auth.DefaultWebSocketTokenValidator;
 import com.cryptoexchange.gateway.websocket.auth.WebSocketTokenValidator;
 import com.cryptoexchange.gateway.websocket.config.GatewayJwtProperties;
@@ -15,6 +17,9 @@ import com.cryptoexchange.gateway.websocket.registry.DefaultWebSocketSubscriptio
 import com.cryptoexchange.gateway.websocket.registry.WebSocketSubscriptionRegistry;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -26,19 +31,31 @@ import reactor.core.publisher.Mono;
 
 class GatewayWebSocketHandlerTest {
 
+    private static String publicKeyPem;
+
     private ObjectMapper objectMapper;
     private WebSocketSubscriptionRegistry registry;
     private WebSocketRateLimiter rateLimiter;
     private JsonRpcProtocolHandler protocolHandler;
     private GatewayWebSocketHandler handler;
 
+    @BeforeAll
+    static void generateKeys() throws Exception {
+        KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
+        kpg.initialize(2048);
+        KeyPair keyPair = kpg.generateKeyPair();
+        publicKeyPem = TestJwtKeyUtils.toPem(keyPair.getPublic());
+    }
+
     @BeforeEach
     void setUp() {
         objectMapper = new ObjectMapper();
         GatewayWebSocketProperties properties = GatewayWebSocketProperties.DEFAULT;
         registry = new DefaultWebSocketSubscriptionRegistry(objectMapper, properties);
+        GatewayJwtProperties jwtProperties =
+                new GatewayJwtProperties(publicKeyPem, "crypto-exchange");
         WebSocketTokenValidator tokenValidator =
-                new DefaultWebSocketTokenValidator((GatewayJwtProperties) null);
+                new DefaultWebSocketTokenValidator(new GatewayJwtValidator(jwtProperties));
         rateLimiter = new DefaultWebSocketRateLimiter(properties);
         protocolHandler =
                 new JsonRpcProtocolHandler(

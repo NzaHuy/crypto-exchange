@@ -12,6 +12,7 @@ import java.security.KeyPairGenerator;
 import java.time.Instant;
 import java.util.Date;
 import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -254,10 +255,12 @@ class GatewayWebSocketIT {
             assertThat(forgedNode.get("error").get("code").asInt()).isEqualTo(-32001);
 
             // 3. Send valid RS256 token signed with trusted private key
+            String validUserId = UUID.randomUUID().toString();
             String validJwt =
                     Jwts.builder()
                             .issuer("crypto-exchange")
-                            .subject("it-user-123")
+                            .subject(validUserId)
+                            .claim("role", "ROLE_USER")
                             .claim("type", "ACCESS")
                             .issuedAt(Date.from(now))
                             .expiration(Date.from(now.plusSeconds(3600)))
@@ -270,7 +273,7 @@ class GatewayWebSocketIT {
             JsonNode authNode = objectMapper.readTree(authResponse);
             assertThat(authNode.has("error")).isFalse();
             assertThat(authNode.get("result").get("authenticated").asBoolean()).isTrue();
-            assertThat(authNode.get("result").get("userId").asText()).isEqualTo("it-user-123");
+            assertThat(authNode.get("result").get("userId").asText()).isEqualTo(validUserId);
 
             // 4. Now subscribe to private stream -> should succeed
             ws.send("{\"method\":\"SUBSCRIBE\",\"params\":[\"account@order\"],\"id\":43}");
@@ -282,7 +285,7 @@ class GatewayWebSocketIT {
 
             // 5. Server broadcasts private user data
             subscriptionRegistry.broadcastUser(
-                    "it-user-123",
+                    validUserId,
                     "account@order",
                     Map.of("orderId", "order-999", "status", "FILLED"));
 

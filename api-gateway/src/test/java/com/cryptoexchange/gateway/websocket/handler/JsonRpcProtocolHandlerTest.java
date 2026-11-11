@@ -2,6 +2,8 @@ package com.cryptoexchange.gateway.websocket.handler;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.cryptoexchange.gateway.security.GatewayJwtValidator;
+import com.cryptoexchange.gateway.security.TestJwtKeyUtils;
 import com.cryptoexchange.gateway.websocket.auth.DefaultWebSocketTokenValidator;
 import com.cryptoexchange.gateway.websocket.auth.WebSocketTokenValidator;
 import com.cryptoexchange.gateway.websocket.config.GatewayJwtProperties;
@@ -14,12 +16,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.jsonwebtoken.Jwts;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
-import java.security.PublicKey;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.Date;
 import java.util.List;
+import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -32,12 +33,6 @@ class JsonRpcProtocolHandlerTest {
     private JsonRpcProtocolHandler handler;
     private KeyPair keyPair;
 
-    private static String toPem(PublicKey key) {
-        return "-----BEGIN PUBLIC KEY-----\n"
-                + Base64.getMimeEncoder(64, new byte[] {'\n'}).encodeToString(key.getEncoded())
-                + "\n-----END PUBLIC KEY-----";
-    }
-
     @BeforeEach
     void setUp() throws Exception {
         objectMapper = new ObjectMapper();
@@ -49,8 +44,10 @@ class JsonRpcProtocolHandlerTest {
         keyPair = kpg.generateKeyPair();
 
         GatewayJwtProperties jwtProperties =
-                new GatewayJwtProperties(toPem(keyPair.getPublic()), "crypto-exchange");
-        WebSocketTokenValidator tokenValidator = new DefaultWebSocketTokenValidator(jwtProperties);
+                new GatewayJwtProperties(
+                        TestJwtKeyUtils.toPem(keyPair.getPublic()), "crypto-exchange");
+        WebSocketTokenValidator tokenValidator =
+                new DefaultWebSocketTokenValidator(new GatewayJwtValidator(jwtProperties));
         WebSocketRateLimiter rateLimiter = new DefaultWebSocketRateLimiter(properties);
         handler =
                 new JsonRpcProtocolHandler(
@@ -296,10 +293,12 @@ class JsonRpcProtocolHandlerTest {
     @DisplayName("Should authenticate session with valid RS256 signed JWT token")
     void shouldAuthenticateSessionWithValidToken() throws Exception {
         Instant now = Instant.now();
+        String userId = UUID.randomUUID().toString();
         String validJwt =
                 Jwts.builder()
                         .issuer("crypto-exchange")
-                        .subject("user-42")
+                        .subject(userId)
+                        .claim("role", "ROLE_USER")
                         .claim("type", "ACCESS")
                         .issuedAt(Date.from(now))
                         .expiration(Date.from(now.plusSeconds(3600)))
@@ -313,7 +312,7 @@ class JsonRpcProtocolHandlerTest {
         assertThat(node.get("id").asLong()).isEqualTo(31L);
         assertThat(node.has("error")).isFalse();
         assertThat(node.get("result").get("authenticated").asBoolean()).isTrue();
-        assertThat(node.get("result").get("userId").asText()).isEqualTo("user-42");
+        assertThat(node.get("result").get("userId").asText()).isEqualTo(userId);
         assertThat(registry.isSessionAuthenticated("session-1")).isTrue();
 
         // Now subscribing to private stream should succeed
@@ -383,7 +382,8 @@ class JsonRpcProtocolHandlerTest {
         String expiredJwt =
                 Jwts.builder()
                         .issuer("crypto-exchange")
-                        .subject("user-42")
+                        .subject(UUID.randomUUID().toString())
+                        .claim("role", "ROLE_USER")
                         .claim("type", "ACCESS")
                         .issuedAt(Date.from(past.minusSeconds(3600)))
                         .expiration(Date.from(past))
@@ -504,7 +504,8 @@ class JsonRpcProtocolHandlerTest {
         String validJwt =
                 Jwts.builder()
                         .issuer("crypto-exchange")
-                        .subject("user-42")
+                        .subject(UUID.randomUUID().toString())
+                        .claim("role", "ROLE_USER")
                         .claim("type", "ACCESS")
                         .issuedAt(Date.from(now))
                         .expiration(Date.from(now.plusSeconds(3600)))
@@ -529,7 +530,8 @@ class JsonRpcProtocolHandlerTest {
         String expiredJwt =
                 Jwts.builder()
                         .issuer("crypto-exchange")
-                        .subject("user-42")
+                        .subject(UUID.randomUUID().toString())
+                        .claim("role", "ROLE_USER")
                         .claim("type", "ACCESS")
                         .issuedAt(Date.from(past.minusSeconds(3600)))
                         .expiration(Date.from(past))

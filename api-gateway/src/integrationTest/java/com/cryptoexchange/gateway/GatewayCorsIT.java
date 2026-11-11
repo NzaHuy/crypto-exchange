@@ -7,7 +7,10 @@ import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMoc
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.cryptoexchange.common.constant.HeaderConstants;
+import com.cryptoexchange.gateway.websocket.TestJwtUtils;
 import com.github.tomakehurst.wiremock.WireMockServer;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -24,15 +27,20 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 class GatewayCorsIT {
 
     private static WireMockServer wireMockServer;
+    private static KeyPair testKeyPair;
 
     @LocalServerPort private int port;
 
     private WebTestClient webTestClient;
 
     @BeforeAll
-    static void startServers() {
+    static void startServers() throws Exception {
         wireMockServer = new WireMockServer(wireMockConfig().dynamicPort());
         wireMockServer.start();
+
+        KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
+        kpg.initialize(2048);
+        testKeyPair = kpg.generateKeyPair();
     }
 
     @AfterAll
@@ -48,6 +56,8 @@ class GatewayCorsIT {
         registry.add("gateway.routes.trading-service-url", () -> wireMockServer.baseUrl());
         registry.add("gateway.routes.wallet-service-url", () -> wireMockServer.baseUrl());
         registry.add("gateway.routes.market-data-service-url", () -> wireMockServer.baseUrl());
+        registry.add("jwt.public-key", () -> TestJwtUtils.toPem(testKeyPair.getPublic()));
+        registry.add("jwt.issuer", () -> "crypto-exchange");
     }
 
     @BeforeEach
