@@ -116,6 +116,28 @@ class GatewayRouteIT {
     }
 
     @Test
+    @DisplayName("Should rewrite /api/v1/trading/pairs and forward to trading-service")
+    void tradingPairsRoute_shouldRewritePathAndForward() {
+        wireMockServer.stubFor(
+                get(urlEqualTo("/pairs"))
+                        .willReturn(
+                                okJson("{\"data\":[{\"symbol\":\"BTC_USDT\"}]}")
+                                        .withHeader("Content-Type", "application/json")));
+
+        webTestClient
+                .get()
+                .uri("/api/v1/trading/pairs")
+                .exchange()
+                .expectStatus()
+                .isOk()
+                .expectBody()
+                .jsonPath("$.data[0].symbol")
+                .isEqualTo("BTC_USDT");
+
+        wireMockServer.verify(getRequestedFor(urlEqualTo("/pairs")));
+    }
+
+    @Test
     @DisplayName("Should rewrite /api/v1/wallet/** and forward to wallet-service")
     void walletRoute_shouldRewritePathAndForward() {
         wireMockServer.stubFor(

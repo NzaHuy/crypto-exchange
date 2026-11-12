@@ -1,0 +1,73 @@
+package com.cryptoexchange.trading;
+
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import org.junit.jupiter.api.AfterAll;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.utility.DockerImageName;
+
+/**
+ * Reusable abstract base class for trading-service integration tests.
+ *
+ * <p>Manages database connectivity for integration testing, prioritizing local development
+ * PostgreSQL on port 5432 and falling back to an on-demand PostgreSQL Testcontainer.
+ */
+@SpringBootTest
+public abstract class AbstractTradingIT {
+
+    private static final Logger log = LoggerFactory.getLogger(AbstractTradingIT.class);
+
+    private static final DockerImageName TIMESCALE_IMAGE =
+            DockerImageName.parse("timescale/timescaledb:2.16.1-pg16")
+                    .asCompatibleSubstituteFor("postgres");
+
+    private static PostgreSQLContainer<?> container;
+
+    @DynamicPropertySource
+    static void configureProperties(DynamicPropertyRegistry registry) {
+        if (isLocalPostgresReachable()) {
+            log.info("Local PostgreSQL reachable on port 5432. Reusing local trading_db instance.");
+            registry.add(
+                    "spring.datasource.url", () -> "jdbc:postgresql://localhost:5432/trading_db");
+            registry.add("spring.datasource.username", () -> "crypto_admin");
+            registry.add("spring.datasource.password", () -> "crypto_secret");
+        } else {
+            log.info("Local PostgreSQL not reachable on port 5432. Starting Testcontainer...");
+            synchronized (AbstractTradingIT.class) {
+                if (container == null || !container.isRunning()) {
+                    PostgreSQLContainer<?> pg = new PostgreSQLContainer<>(TIMESCALE_IMAGE);
+                    pg.withDatabaseName("trading_db");
+                    pg.withUsername("crypto_admin");
+                    pg.withPassword("crypto_secret");
+                    pg.start();
+                    container = pg;
+                }
+            }
+            registry.add("spring.datasource.url", container::getJdbcUrl);
+            registry.add("spring.datasource.username", container::getUsername);
+            registry.add("spring.datasource.password", container::getPassword);
+        }
+    }
+
+    @AfterAll
+    static void tearDown() {
+        if (container != null) {
+            container.stop();
+        }
+    }
+
+    private static boolean isLocalPostgresReachable() {
+        try (Socket socket = new Socket()) {
+            socket.connect(new InetSocketAddress("localhost", 5432), 500);
+            return true;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+}

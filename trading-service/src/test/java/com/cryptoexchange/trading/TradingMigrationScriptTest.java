@@ -33,4 +33,24 @@ class TradingMigrationScriptTest {
                     .contains("WHERE status = 'PENDING'");
         }
     }
+
+    @Test
+    @DisplayName("V2__seed_trading_pairs.sql exists and contains expected seed data")
+    void shouldContainExpectedTradingPairSeedData() throws Exception {
+        try (InputStream stream =
+                getClass().getResourceAsStream("/db/migration/V2__seed_trading_pairs.sql")) {
+            assertThat(stream).isNotNull();
+            String sql = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+
+            assertThat(sql)
+                    .contains("INSERT INTO trading_pairs")
+                    .contains("01930000-0000-7000-8000-000000000001")
+                    .contains("01930000-0000-7000-8000-000000000002")
+                    .contains("01930000-0000-7000-8000-000000000003")
+                    .contains("'BTC_USDT'")
+                    .contains("'ETH_USDT'")
+                    .contains("'SOL_USDT'")
+                    .contains("'TRADING'");
+        }
+    }
 }
