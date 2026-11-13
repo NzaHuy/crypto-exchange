@@ -311,27 +311,69 @@ class GatewayWebSocketIT {
     }
 
     @Test
-    @DisplayName("Should enforce rate limiting of 5 messages per second over WebSocket")
-    void rateLimiting_shouldThrottleExcessiveMessages() throws Exception {
+    @DisplayName(
+            "Should throttle excessive SUBSCRIBE messages (5/sec), preserve connection, and"
+                    + " deliver trade data")
+    void rateLimiting_send10SubscribesIn1Second_shouldThrottleAndPreserveConnectionAndDataStream()
+            throws Exception {
         try (TestWebSocketClientSession ws = new TestWebSocketClientSession(client, wsUri)) {
-            String ping = "{\"method\":\"PING\",\"id\":1}";
-            for (int i = 0; i < 5; i++) {
-                ws.send(ping);
+            // 1. Send 10 SUBSCRIBE messages in rapid succession (within 1 second)
+            for (int i = 1; i <= 10; i++) {
+                String sub =
+                        "{\"method\":\"SUBSCRIBE\",\"params\":[\"btcusdt@trade\"],\"id\":"
+                                + i
+                                + "}";
+                ws.send(sub);
+            }
+
+            // 2. Receive first 5 responses: must be successful (result: null, error: absent)
+            for (int i = 1; i <= 5; i++) {
                 String resp = ws.receive(5);
                 assertThat(resp).isNotNull();
                 JsonNode node = objectMapper.readTree(resp);
+                assertThat(node.get("jsonrpc").asText()).isEqualTo("2.0");
                 assertThat(node.has("error")).isFalse();
+                assertThat(node.get("id").asInt()).isEqualTo(i);
             }
 
-            // 6th message should be throttled
-            ws.send(ping);
-            String throttledResp = ws.receive(5);
-            assertThat(throttledResp).isNotNull();
-            JsonNode throttledNode = objectMapper.readTree(throttledResp);
-            assertThat(throttledNode.get("error").get("code").asInt()).isEqualTo(-32000);
-            assertThat(throttledNode.get("error").get("message").asText())
-                    .contains("Rate limit exceeded");
-            assertThat(throttledNode.get("id").asLong()).isEqualTo(1L);
+            // 3. Receive next 5 responses: must be throttled with code -32000
+            for (int i = 6; i <= 10; i++) {
+                String throttledResp = ws.receive(5);
+                assertThat(throttledResp).isNotNull();
+                JsonNode throttledNode = objectMapper.readTree(throttledResp);
+                assertThat(throttledNode.get("jsonrpc").asText()).isEqualTo("2.0");
+                assertThat(throttledNode.get("error").get("code").asInt()).isEqualTo(-32000);
+                assertThat(throttledNode.get("error").get("message").asText())
+                        .contains("Rate limit exceeded");
+                assertThat(throttledNode.get("id").asInt()).isEqualTo(i);
+            }
+
+            // 4. Verify trade/ticker data messages are NOT rate limited:
+            // Broadcast market data while throttled -> client must receive data frame
+            subscriptionRegistry.broadcast(
+                    "btcusdt@trade", Map.of("p", "67000.00", "q", "1.23", "t", 1700000001L));
+            String tradeMsg = ws.receive(5);
+            assertThat(tradeMsg).isNotNull();
+            JsonNode tradeNode = objectMapper.readTree(tradeMsg);
+            assertThat(tradeNode.get("stream").asText()).isEqualTo("btcusdt@trade");
+            assertThat(tradeNode.get("data").get("p").asText()).isEqualTo("67000.00");
+
+            // 5. Verify keepalive PING is not throttled and connection remains active
+            ws.send("{\"method\":\"PING\",\"id\":99}");
+            String pingResp = ws.receive(5);
+            assertThat(pingResp).isNotNull();
+            JsonNode pingNode = objectMapper.readTree(pingResp);
+            assertThat(pingNode.get("result").asText()).isEqualTo("PONG");
+            assertThat(pingNode.get("id").asInt()).isEqualTo(99);
+
+            // 6. Wait for sliding window (1.1s) and verify client can subscribe again
+            Thread.sleep(1100);
+            ws.send("{\"method\":\"SUBSCRIBE\",\"params\":[\"ethusdt@trade\"],\"id\":11}");
+            String recoveredResp = ws.receive(5);
+            assertThat(recoveredResp).isNotNull();
+            JsonNode recoveredNode = objectMapper.readTree(recoveredResp);
+            assertThat(recoveredNode.has("error")).isFalse();
+            assertThat(recoveredNode.get("id").asInt()).isEqualTo(11);
         }
     }
 }

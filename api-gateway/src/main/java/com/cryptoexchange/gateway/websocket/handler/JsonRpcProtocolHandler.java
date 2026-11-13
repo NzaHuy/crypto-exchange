@@ -70,23 +70,6 @@ public class JsonRpcProtocolHandler {
             parseException = e;
         }
 
-        boolean isObject = rootNode != null && rootNode.isObject();
-        String method =
-                isObject && rootNode.has("method") && rootNode.get("method").isTextual()
-                        ? rootNode.get("method").asText()
-                        : null;
-
-        boolean isNotification = isObject && !rootNode.has("id");
-        Object id = isObject ? extractId(rootNode) : null;
-
-        if (!rateLimiter.tryAcquire(sessionId)) {
-            log.warn("Rate limit exceeded for session {}", sessionId);
-            if (isNotification || METHOD_PONG.equals(method)) {
-                return null;
-            }
-            return rateLimitError(id);
-        }
-
         if (parseException != null) {
             log.debug(
                     "Failed to parse JSON-RPC payload from session {}: {}",
@@ -96,11 +79,15 @@ public class JsonRpcProtocolHandler {
                     JsonRpcResponse.error(null, JsonRpcError.parseError("Invalid JSON payload")));
         }
 
+        boolean isObject = rootNode != null && rootNode.isObject();
         if (!isObject) {
             return serialize(
                     JsonRpcResponse.error(
                             null, JsonRpcError.invalidRequest("Payload must be a JSON object")));
         }
+
+        boolean isNotification = !rootNode.has("id");
+        Object id = extractId(rootNode);
 
         if (rootNode.has("jsonrpc")
                 && (!rootNode.get("jsonrpc").isTextual()
@@ -112,6 +99,11 @@ public class JsonRpcProtocolHandler {
                                     "Invalid JSON-RPC protocol version: expected '2.0'")));
         }
 
+        String method =
+                rootNode.has("method") && rootNode.get("method").isTextual()
+                        ? rootNode.get("method").asText()
+                        : null;
+
         if (method == null) {
             return serialize(
                     JsonRpcResponse.error(
@@ -119,14 +111,31 @@ public class JsonRpcProtocolHandler {
         }
 
         // PONG is a keepalive heartbeat acknowledgment from client; server logs and does not reply
+        // Keepalive PING and PONG frames bypass control message rate limiting
         if (METHOD_PONG.equals(method)) {
             log.debug("Received keepalive PONG from session {}", sessionId);
             return null;
         }
 
+        if (METHOD_PING.equals(method)) {
+            if (isNotification) {
+                return null;
+            }
+            return serialize(handlePing(id));
+        }
+
+        // Control messages (SUBSCRIBE, UNSUBSCRIBE, LIST_SUBSCRIPTIONS, AUTH) and unhandled methods
+        // are subject to per-connection rate limiting to prevent arbitrary flood attacks (ADR 0023)
+        if (!rateLimiter.tryAcquire(sessionId)) {
+            log.warn("Rate limit exceeded for session {}", sessionId);
+            if (isNotification) {
+                return null;
+            }
+            return rateLimitError(id);
+        }
+
         JsonRpcResponse response =
                 switch (method) {
-                    case METHOD_PING -> handlePing(id);
                     case METHOD_SUBSCRIBE -> handleSubscribe(sessionId, rootNode, id);
                     case METHOD_UNSUBSCRIBE -> handleUnsubscribe(sessionId, rootNode, id);
                     case METHOD_LIST_SUBSCRIPTIONS -> handleListSubscriptions(sessionId, id);
