@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.cryptoexchange.common.enums.OrderSide;
+import com.cryptoexchange.common.enums.OrderStatus;
 import com.cryptoexchange.common.model.Symbol;
 import com.cryptoexchange.common.util.FixedPoint;
 import java.lang.reflect.Field;
@@ -459,8 +460,7 @@ class PriceBucketTest {
             assertThat(o1.getRemainingQuantity())
                     .isEqualTo(FixedPoint.SCALE + FixedPoint.SCALE / 2);
             assertThat(o1.getFilledQuantity()).isEqualTo(FixedPoint.SCALE / 2);
-            assertThat(o1.getStatus())
-                    .isEqualTo(com.cryptoexchange.common.enums.OrderStatus.PARTIALLY_FILLED);
+            assertThat(o1.getStatus()).isEqualTo(OrderStatus.PARTIALLY_FILLED);
             assertThat(bucket.getTotalVolume())
                     .isEqualTo(4 * FixedPoint.SCALE + FixedPoint.SCALE / 2);
             assertThat(bucket.getOrderCount()).isEqualTo(2);

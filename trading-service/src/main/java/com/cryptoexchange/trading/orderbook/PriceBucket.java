@@ -1,5 +1,7 @@
 package com.cryptoexchange.trading.orderbook;
 
+import com.cryptoexchange.common.enums.OrderStatus;
+
 /**
  * An intrusive doubly linked list representing a single price level in the order book. Maintains
  * FIFO time priority without wrapper node allocations and tracks aggregate volume.
@@ -140,7 +142,7 @@ final class PriceBucket {
         }
 
         order.reduceRemainingQuantity(filledQuantity);
-        order.setStatus(com.cryptoexchange.common.enums.OrderStatus.PARTIALLY_FILLED);
+        order.setStatus(OrderStatus.PARTIALLY_FILLED);
         this.totalVolume = newTotalVolume;
     }
 
