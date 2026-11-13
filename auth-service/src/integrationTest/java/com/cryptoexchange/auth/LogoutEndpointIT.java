@@ -75,7 +75,7 @@ class LogoutEndpointIT {
     @Autowired private UserRepository userRepository;
     @Autowired private RefreshTokenRepository refreshTokenRepository;
     @Autowired private JwtTokenProvider jwtTokenProvider;
-    @Autowired private com.cryptoexchange.auth.config.JwtProperties jwtProperties;
+    @Autowired private JwtProperties jwtProperties;
 
     @BeforeEach
     void cleanDatabase() {

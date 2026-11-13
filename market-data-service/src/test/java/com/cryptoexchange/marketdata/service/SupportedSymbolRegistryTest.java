@@ -8,6 +8,7 @@ import com.cryptoexchange.common.enums.ErrorCode;
 import com.cryptoexchange.common.exception.ResourceNotFoundException;
 import com.cryptoexchange.common.model.Symbol;
 import com.cryptoexchange.marketdata.client.binance.config.BinanceProperties;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
@@ -69,7 +70,7 @@ class SupportedSymbolRegistryTest {
     void constructor_malformedSymbols_filteredOutWithWarning() {
         when(binanceProperties.getSymbols())
                 .thenReturn(
-                        java.util.Arrays.asList(
+                        Arrays.asList(
                                 null,
                                 "",
                                 "   ",

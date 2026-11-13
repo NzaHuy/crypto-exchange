@@ -7,6 +7,7 @@ import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -73,8 +74,7 @@ public class TradeRepository {
             }
             OrderSide makerSide = OrderSide.valueOf(rawMakerSide.trim().toUpperCase(Locale.ROOT));
 
-            java.time.OffsetDateTime executedAtOdt =
-                    rs.getObject("executed_at", java.time.OffsetDateTime.class);
+            OffsetDateTime executedAtOdt = rs.getObject("executed_at", OffsetDateTime.class);
             if (executedAtOdt == null) {
                 throw new SQLException("trades table column 'executed_at' must not be null");
             }

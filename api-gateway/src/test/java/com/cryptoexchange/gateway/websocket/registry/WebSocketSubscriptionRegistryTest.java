@@ -15,6 +15,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.reactivestreams.Subscription;
+import reactor.core.publisher.BaseSubscriber;
 import reactor.core.publisher.Sinks;
 
 class WebSocketSubscriptionRegistryTest {
@@ -383,10 +385,9 @@ class WebSocketSubscriptionRegistryTest {
         Sinks.Many<String> slowSink = Sinks.many().multicast().onBackpressureBuffer(1, false);
         slowSink.asFlux()
                 .subscribe(
-                        new reactor.core.publisher.BaseSubscriber<>() {
+                        new BaseSubscriber<>() {
                             @Override
-                            protected void hookOnSubscribe(
-                                    org.reactivestreams.Subscription subscription) {
+                            protected void hookOnSubscribe(Subscription subscription) {
                                 // Request 0 items to simulate an unresponsive consumer
                             }
                         });
@@ -614,10 +615,9 @@ class WebSocketSubscriptionRegistryTest {
         Sinks.Many<String> sink = Sinks.many().multicast().onBackpressureBuffer(1, false);
         sink.asFlux()
                 .subscribe(
-                        new reactor.core.publisher.BaseSubscriber<>() {
+                        new BaseSubscriber<>() {
                             @Override
-                            protected void hookOnSubscribe(
-                                    org.reactivestreams.Subscription subscription) {
+                            protected void hookOnSubscribe(Subscription subscription) {
                                 // Request 0 items to simulate an unresponsive consumer
                             }
                         });

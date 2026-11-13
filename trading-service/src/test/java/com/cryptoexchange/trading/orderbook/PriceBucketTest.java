@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.cryptoexchange.common.enums.OrderSide;
 import com.cryptoexchange.common.model.Symbol;
 import com.cryptoexchange.common.util.FixedPoint;
+import java.lang.reflect.Field;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -358,7 +359,7 @@ class PriceBucketTest {
             bucket.append(o1);
 
             // Artificially corrupt totalVolume to be less than order quantity
-            java.lang.reflect.Field field = PriceBucket.class.getDeclaredField("totalVolume");
+            Field field = PriceBucket.class.getDeclaredField("totalVolume");
             field.setAccessible(true);
             field.setLong(bucket, FixedPoint.SCALE / 2);
 
@@ -374,7 +375,7 @@ class PriceBucketTest {
             bucket.append(o1);
 
             // Corrupt totalVolume to be greater than order quantity
-            java.lang.reflect.Field volField = PriceBucket.class.getDeclaredField("totalVolume");
+            Field volField = PriceBucket.class.getDeclaredField("totalVolume");
             volField.setAccessible(true);
             volField.setLong(bucket, 2 * FixedPoint.SCALE);
 
@@ -386,10 +387,10 @@ class PriceBucketTest {
         @Test
         @DisplayName("validateInvariants catches negative counts, volumes, and count mismatches")
         void validateInvariantsCatchesMiscellaneousCorruptions() throws Exception {
-            java.lang.reflect.Field countField = PriceBucket.class.getDeclaredField("orderCount");
+            Field countField = PriceBucket.class.getDeclaredField("orderCount");
             countField.setAccessible(true);
 
-            java.lang.reflect.Field volField = PriceBucket.class.getDeclaredField("totalVolume");
+            Field volField = PriceBucket.class.getDeclaredField("totalVolume");
             volField.setAccessible(true);
 
             // Negative order count

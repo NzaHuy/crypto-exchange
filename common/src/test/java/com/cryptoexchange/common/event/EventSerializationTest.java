@@ -7,6 +7,8 @@ import com.cryptoexchange.common.command.CancelOrderCommand;
 import com.cryptoexchange.common.command.OrderCommand;
 import com.cryptoexchange.common.command.PlaceOrderCommand;
 import com.cryptoexchange.common.enums.CancellationReason;
+import com.cryptoexchange.common.enums.CandleInterval;
+import com.cryptoexchange.common.enums.ErrorCode;
 import com.cryptoexchange.common.enums.OrderSide;
 import com.cryptoexchange.common.enums.OrderStatus;
 import com.cryptoexchange.common.enums.OrderType;
@@ -278,15 +280,14 @@ class EventSerializationTest {
                         new BigDecimal("70000.00000000"),
                         new BigDecimal("1.50000000"),
                         new BigDecimal("105000.00000000"),
-                        com.cryptoexchange.common.enums.ErrorCode.CIRCUIT_BREAKER_TRIGGERED,
+                        ErrorCode.CIRCUIT_BREAKER_TRIGGERED,
                         "Price deviated by 12%");
 
         assertThat(event.side()).isEqualTo(OrderSide.BUY);
         assertThat(event.price()).isEqualTo(new BigDecimal("70000.00000000"));
         assertThat(event.remainingQuantity()).isEqualTo(new BigDecimal("1.50000000"));
         assertThat(event.quoteAmount()).isEqualTo(new BigDecimal("105000.00000000"));
-        assertThat(event.reasonCode())
-                .isEqualTo(com.cryptoexchange.common.enums.ErrorCode.CIRCUIT_BREAKER_TRIGGERED);
+        assertThat(event.reasonCode()).isEqualTo(ErrorCode.CIRCUIT_BREAKER_TRIGGERED);
         assertThat(event.reasonMessage()).isEqualTo("Price deviated by 12%");
 
         String json = objectMapper.writeValueAsString(event);
@@ -327,7 +328,7 @@ class EventSerializationTest {
                         Instant.now(),
                         "trace-candle",
                         "BTC_USDT",
-                        com.cryptoexchange.common.enums.CandleInterval.ONE_MINUTE,
+                        CandleInterval.ONE_MINUTE,
                         Instant.parse("2026-09-22T10:00:00Z"),
                         Instant.parse("2026-09-22T10:01:00Z"),
                         new BigDecimal("64900.00000000"),
@@ -347,8 +348,7 @@ class EventSerializationTest {
         CandleUpdateEvent deserializedCandle =
                 objectMapper.readValue(candleJson, CandleUpdateEvent.class);
         assertThat(deserializedCandle.isClosed()).isTrue();
-        assertThat(deserializedCandle.interval())
-                .isEqualTo(com.cryptoexchange.common.enums.CandleInterval.ONE_MINUTE);
+        assertThat(deserializedCandle.interval()).isEqualTo(CandleInterval.ONE_MINUTE);
     }
 
     @Test
