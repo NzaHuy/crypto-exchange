@@ -5,6 +5,7 @@ import java.util.ArrayDeque;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.atomic.AtomicLong;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -27,8 +28,7 @@ public class DefaultWebSocketRateLimiter implements WebSocketRateLimiter {
     private final int maxMessagesPerSecond;
     private final ConcurrentMap<String, SlidingWindowState> sessionLimits =
             new ConcurrentHashMap<>();
-    private final java.util.concurrent.atomic.AtomicLong lastEvictionNano =
-            new java.util.concurrent.atomic.AtomicLong(0);
+    private final AtomicLong lastEvictionNano = new AtomicLong(0);
 
     public DefaultWebSocketRateLimiter(GatewayWebSocketProperties properties) {
         this.maxMessagesPerSecond =
