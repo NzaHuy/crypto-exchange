@@ -207,7 +207,8 @@ class OrderBookTest {
 
             assertThatThrownBy(() -> orderBook.addRestingOrder(cancelledOrder))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("Only orders with NEW status can be added");
+                    .hasMessageContaining(
+                            "Only orders with NEW or PARTIALLY_FILLED status can be added");
         }
 
         @Test
@@ -720,6 +721,103 @@ class OrderBookTest {
             assertThat(depth.symbol()).isEqualTo(SYMBOL);
             assertThat(depth.bids()).isEmpty();
             assertThat(depth.asks()).isEmpty();
+        }
+    }
+
+    @Nested
+    @DisplayName("matching engine support methods")
+    class MatchingSupportTests {
+
+        @Test
+        @DisplayName("addRestingOrder accepts PARTIALLY_FILLED order")
+        void addRestingOrderAcceptsPartiallyFilled() {
+            Order order = createBuyOrder(1L, 60_000 * FixedPoint.SCALE, 2 * FixedPoint.SCALE, 100L);
+            order.reduceRemainingQuantity(FixedPoint.SCALE);
+            order.setStatus(OrderStatus.PARTIALLY_FILLED);
+
+            orderBook.addRestingOrder(order);
+
+            assertThat(orderBook.getOrder(1L)).isSameAs(order);
+            assertThat(orderBook.getTotalBidVolume()).isEqualTo(FixedPoint.SCALE);
+            assertThat(order.getStatus()).isEqualTo(OrderStatus.PARTIALLY_FILLED);
+            orderBook.validateInvariants();
+        }
+
+        @Test
+        @DisplayName("peekBestMaker returns head order of opposite side")
+        void peekBestMakerReturnsHeadOrder() {
+            assertThat(orderBook.peekBestMaker(OrderSide.BUY)).isNull();
+            assertThat(orderBook.peekBestMaker(OrderSide.SELL)).isNull();
+
+            Order ask1 = createSellOrder(10L, 62_000 * FixedPoint.SCALE, FixedPoint.SCALE, 100L);
+            Order ask2 = createSellOrder(11L, 62_000 * FixedPoint.SCALE, FixedPoint.SCALE, 200L);
+            Order bid1 = createBuyOrder(20L, 60_000 * FixedPoint.SCALE, FixedPoint.SCALE, 300L);
+
+            orderBook.addRestingOrder(ask1);
+            orderBook.addRestingOrder(ask2);
+            orderBook.addRestingOrder(bid1);
+
+            // Taker BUY matches against asks -> peekBestMaker(BUY) should return ask1
+            assertThat(orderBook.peekBestMaker(OrderSide.BUY)).isSameAs(ask1);
+
+            // Taker SELL matches against bids -> peekBestMaker(SELL) should return bid1
+            assertThat(orderBook.peekBestMaker(OrderSide.SELL)).isSameAs(bid1);
+        }
+
+        @Test
+        @DisplayName("reduceOrderVolume updates resting order and side volume in-place")
+        void reduceOrderVolumeUpdatesSideVolume() {
+            Order ask1 =
+                    createSellOrder(10L, 62_000 * FixedPoint.SCALE, 2 * FixedPoint.SCALE, 100L);
+            orderBook.addRestingOrder(ask1);
+
+            assertThat(orderBook.getTotalAskVolume()).isEqualTo(2 * FixedPoint.SCALE);
+
+            orderBook.reduceOrderVolume(ask1, FixedPoint.SCALE / 2);
+
+            assertThat(orderBook.getTotalAskVolume())
+                    .isEqualTo(FixedPoint.SCALE + FixedPoint.SCALE / 2);
+            assertThat(ask1.getRemainingQuantity())
+                    .isEqualTo(FixedPoint.SCALE + FixedPoint.SCALE / 2);
+            assertThat(ask1.getStatus()).isEqualTo(OrderStatus.PARTIALLY_FILLED);
+            orderBook.validateInvariants();
+        }
+
+        @Test
+        @DisplayName("removeMaker removes maker, updates status to FILLED, and cleans empty level")
+        void removeMakerRemovesOrderAndCleansBucket() {
+            Order ask1 = createSellOrder(10L, 62_000 * FixedPoint.SCALE, FixedPoint.SCALE, 100L);
+            orderBook.addRestingOrder(ask1);
+
+            assertThat(orderBook.askLevelsCount()).isEqualTo(1);
+            assertThat(orderBook.totalOrdersCount()).isEqualTo(1);
+
+            orderBook.removeMaker(ask1);
+
+            assertThat(ask1.getStatus()).isEqualTo(OrderStatus.FILLED);
+            assertThat(orderBook.askLevelsCount()).isEqualTo(0);
+            assertThat(orderBook.totalOrdersCount()).isEqualTo(0);
+            assertThat(orderBook.getTotalAskVolume()).isEqualTo(0L);
+            assertThat(orderBook.getOrder(10L)).isNull();
+            orderBook.validateInvariants();
+        }
+
+        @Test
+        @DisplayName("reduceOrderVolume and removeMaker throw on invalid inputs")
+        void errorValidations() {
+            assertThatThrownBy(() -> orderBook.reduceOrderVolume(null, 100L))
+                    .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> orderBook.removeMaker(null))
+                    .isInstanceOf(IllegalArgumentException.class);
+
+            Order unregistered =
+                    createBuyOrder(999L, 50_000 * FixedPoint.SCALE, FixedPoint.SCALE, 100L);
+            assertThatThrownBy(() -> orderBook.reduceOrderVolume(unregistered, 100L))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("not in the order book");
+            assertThatThrownBy(() -> orderBook.removeMaker(unregistered))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("not in the order book");
         }
     }
 }

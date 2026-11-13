@@ -104,6 +104,47 @@ final class PriceBucket {
     }
 
     /**
+     * Reduces the volume of a resting order in-place upon a partial match, preserving FIFO time
+     * priority at this price level without wrapper node allocations or pointer unlinking.
+     *
+     * @param order the resting order to reduce
+     * @param filledQuantity the quantity matched in this execution
+     * @throws IllegalArgumentException if order is null, does not belong to this bucket,
+     *     filledQuantity <= 0, or filledQuantity >= remainingQuantity (full fill should use remove)
+     */
+    public void reduceOrderVolume(Order order, long filledQuantity) {
+        if (order == null) {
+            throw new IllegalArgumentException("order must not be null");
+        }
+        if (order.parentBucket != this) {
+            throw new IllegalArgumentException("Order does not belong to this PriceBucket");
+        }
+        if (filledQuantity <= 0) {
+            throw new IllegalArgumentException(
+                    "filledQuantity must be strictly positive: " + filledQuantity);
+        }
+        if (filledQuantity >= order.getRemainingQuantity()) {
+            throw new IllegalArgumentException(
+                    "filledQuantity "
+                            + filledQuantity
+                            + " must be strictly less than remainingQuantity "
+                            + order.getRemainingQuantity()
+                            + " (use remove for complete fill)");
+        }
+
+        long newTotalVolume = Math.subtractExact(this.totalVolume, filledQuantity);
+        if (newTotalVolume <= 0) {
+            throw new IllegalStateException(
+                    "Bucket totalVolume cannot become non-positive on partial fill: "
+                            + newTotalVolume);
+        }
+
+        order.reduceRemainingQuantity(filledQuantity);
+        order.setStatus(com.cryptoexchange.common.enums.OrderStatus.PARTIALLY_FILLED);
+        this.totalVolume = newTotalVolume;
+    }
+
+    /**
      * Validates structural and mathematical invariants of this bucket. Package-private for testing
      * and invariant assertion without exposing mutable internals.
      */
