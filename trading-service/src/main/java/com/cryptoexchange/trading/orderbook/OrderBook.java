@@ -81,9 +81,10 @@ public class OrderBook {
             throw new IllegalArgumentException(
                     "Only GTC limit orders are supported for resting book");
         }
-        if (order.getStatus() != OrderStatus.NEW) {
+        if (order.getStatus() != OrderStatus.NEW
+                && order.getStatus() != OrderStatus.PARTIALLY_FILLED) {
             throw new IllegalArgumentException(
-                    "Only orders with NEW status can be added to the resting book");
+                    "Only orders with NEW or PARTIALLY_FILLED status can be added to the resting book");
         }
         if (ordersById.containsKey(order.getOrderId())) {
             throw new IllegalArgumentException("Duplicate orderId: " + order.getOrderId());
@@ -179,6 +180,103 @@ public class OrderBook {
 
         order.setStatus(OrderStatus.CANCELLED);
         return order;
+    }
+
+    /**
+     * Reduces the volume of a resting maker order in-place upon a partial match, preserving FIFO
+     * time priority and updating aggregate side volume.
+     *
+     * @param order the resting maker order
+     * @param filledQuantity the matched volume
+     */
+    public void reduceOrderVolume(Order order, long filledQuantity) {
+        if (order == null) {
+            throw new IllegalArgumentException("order must not be null");
+        }
+        if (!ordersById.containsKey(order.getOrderId())) {
+            throw new IllegalArgumentException(
+                    "Order " + order.getOrderId() + " is not in the order book");
+        }
+        PriceBucket bucket = order.parentBucket;
+        if (bucket == null) {
+            throw new IllegalStateException(
+                    "Order " + order.getOrderId() + " has no parent bucket");
+        }
+
+        long currentSideVolume =
+                (order.getSide() == OrderSide.BUY) ? this.totalBidVolume : this.totalAskVolume;
+        long newTotalSideVolume = Math.subtractExact(currentSideVolume, filledQuantity);
+        if (newTotalSideVolume <= 0) {
+            throw new IllegalStateException(
+                    "Side volume cannot become non-positive on partial fill");
+        }
+
+        bucket.reduceOrderVolume(order, filledQuantity);
+
+        if (order.getSide() == OrderSide.BUY) {
+            this.totalBidVolume = newTotalSideVolume;
+        } else {
+            this.totalAskVolume = newTotalSideVolume;
+        }
+    }
+
+    /**
+     * Removes a fully filled resting maker order from the order book.
+     *
+     * @param order the maker order to remove
+     */
+    public void removeMaker(Order order) {
+        if (order == null) {
+            throw new IllegalArgumentException("order must not be null");
+        }
+        if (!ordersById.containsKey(order.getOrderId())) {
+            throw new IllegalArgumentException(
+                    "Order " + order.getOrderId() + " is not in the order book");
+        }
+
+        long currentSideVolume =
+                (order.getSide() == OrderSide.BUY) ? this.totalBidVolume : this.totalAskVolume;
+        long newTotalSideVolume =
+                Math.subtractExact(currentSideVolume, order.getRemainingQuantity());
+        if (newTotalSideVolume < 0) {
+            throw new IllegalStateException("Side volume cannot become negative");
+        }
+
+        PriceBucket bucket = order.parentBucket;
+        if (bucket != null) {
+            bucket.remove(order);
+            if (bucket.isEmpty()) {
+                bookSide(order.getSide()).remove(bucket.getPrice());
+            }
+        }
+        ordersById.remove(order.getOrderId());
+
+        if (order.getSide() == OrderSide.BUY) {
+            this.totalBidVolume = newTotalSideVolume;
+        } else {
+            this.totalAskVolume = newTotalSideVolume;
+        }
+
+        if (order.getRemainingQuantity() > 0) {
+            order.reduceRemainingQuantity(order.getRemainingQuantity());
+        }
+        order.setStatus(OrderStatus.FILLED);
+    }
+
+    /**
+     * Peeks at the best resting maker order on the opposing book side without removing it.
+     *
+     * @param takerSide the side of the incoming taker order
+     * @return the head Order at the best opposing price level, or null if the opposing side is
+     *     empty
+     */
+    public Order peekBestMaker(OrderSide takerSide) {
+        Long2ObjectRBTreeMap<PriceBucket> opposingSide = (takerSide == OrderSide.BUY) ? asks : bids;
+        if (opposingSide.isEmpty()) {
+            return null;
+        }
+        PriceBucket bestBucket = opposingSide.get(opposingSide.firstLongKey());
+        return (bestBucket != null) ? bestBucket.getHead() : null;
     }
 
     /**

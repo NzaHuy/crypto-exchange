@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<FindBugsFilter>
+    <!-- MatchResult encapsulates the active Order domain entity per ADR 0011 & ADR 0013 -->
+    <Match>
+        <Class name="com.cryptoexchange.trading.engine.MatchResult"/>
+        <Bug pattern="EI_EXPOSE_REP,EI_EXPOSE_REP2"/>
+    </Match>
+</FindBugsFilter>

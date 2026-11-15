@@ -139,11 +139,29 @@ public final class Order {
         return timestamp;
     }
 
+    public long getFilledQuantity() {
+        return initialQuantity - remainingQuantity;
+    }
+
+    public void reduceRemainingQuantity(long quantity) {
+        if (quantity <= 0) {
+            throw new IllegalArgumentException("quantity to reduce must be positive: " + quantity);
+        }
+        if (quantity > this.remainingQuantity) {
+            throw new IllegalArgumentException(
+                    "Cannot reduce quantity "
+                            + quantity
+                            + " which exceeds remainingQuantity "
+                            + this.remainingQuantity);
+        }
+        this.remainingQuantity -= quantity;
+    }
+
     PriceBucket getParentBucket() {
         return parentBucket;
     }
 
-    void setStatus(OrderStatus status) {
-        this.status = status;
+    public void setStatus(OrderStatus status) {
+        this.status = Objects.requireNonNull(status, "status must not be null");
     }
 }

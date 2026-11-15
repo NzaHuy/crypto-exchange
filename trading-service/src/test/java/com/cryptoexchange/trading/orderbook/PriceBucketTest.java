@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.cryptoexchange.common.enums.OrderSide;
+import com.cryptoexchange.common.enums.OrderStatus;
 import com.cryptoexchange.common.model.Symbol;
 import com.cryptoexchange.common.util.FixedPoint;
 import java.lang.reflect.Field;
@@ -434,6 +435,77 @@ class PriceBucketTest {
 
             // Reset and verify clean
             bucket.validateInvariants();
+        }
+    }
+
+    @Nested
+    @DisplayName("reduce order volume (partial fill)")
+    class ReduceOrderVolumeTests {
+
+        @Test
+        @DisplayName(
+                "partial volume reduction updates remaining quantity and total volume in-place")
+        void partialVolumeReductionUpdatesInPlace() {
+            Order o1 = createOrder(1L, 2 * FixedPoint.SCALE, 1000L);
+            Order o2 = createOrder(2L, 3 * FixedPoint.SCALE, 2000L);
+            bucket.append(o1);
+            bucket.append(o2);
+
+            assertThat(bucket.getTotalVolume()).isEqualTo(5 * FixedPoint.SCALE);
+            assertThat(bucket.getOrderCount()).isEqualTo(2);
+
+            // Reduce o1 by 0.5 SCALE
+            bucket.reduceOrderVolume(o1, FixedPoint.SCALE / 2);
+
+            assertThat(o1.getRemainingQuantity())
+                    .isEqualTo(FixedPoint.SCALE + FixedPoint.SCALE / 2);
+            assertThat(o1.getFilledQuantity()).isEqualTo(FixedPoint.SCALE / 2);
+            assertThat(o1.getStatus()).isEqualTo(OrderStatus.PARTIALLY_FILLED);
+            assertThat(bucket.getTotalVolume())
+                    .isEqualTo(4 * FixedPoint.SCALE + FixedPoint.SCALE / 2);
+            assertThat(bucket.getOrderCount()).isEqualTo(2);
+            assertThat(bucket.getHead()).isSameAs(o1);
+            assertThat(bucket.getTail()).isSameAs(o2);
+            assertThat(o1.next).isSameAs(o2);
+            assertThat(o2.prev).isSameAs(o1);
+
+            bucket.validateInvariants();
+        }
+
+        @Test
+        @DisplayName("reduceOrderVolume throws on invalid arguments")
+        void reduceOrderVolumeThrowsOnInvalidArguments() {
+            Order o1 = createOrder(1L, FixedPoint.SCALE, 1000L);
+            bucket.append(o1);
+
+            // Null order
+            assertThatThrownBy(() -> bucket.reduceOrderVolume(null, 100L))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("order must not be null");
+
+            // Order belonging to another bucket
+            PriceBucket otherBucket = new PriceBucket(PRICE);
+            Order o2 = createOrder(2L, FixedPoint.SCALE, 2000L);
+            otherBucket.append(o2);
+            assertThatThrownBy(() -> bucket.reduceOrderVolume(o2, 100L))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("does not belong to this PriceBucket");
+
+            // Zero or negative filledQuantity
+            assertThatThrownBy(() -> bucket.reduceOrderVolume(o1, 0L))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("must be strictly positive");
+            assertThatThrownBy(() -> bucket.reduceOrderVolume(o1, -10L))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("must be strictly positive");
+
+            // filledQuantity >= remainingQuantity
+            assertThatThrownBy(() -> bucket.reduceOrderVolume(o1, FixedPoint.SCALE))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("strictly less than remainingQuantity");
+            assertThatThrownBy(() -> bucket.reduceOrderVolume(o1, FixedPoint.SCALE + 1L))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("strictly less than remainingQuantity");
         }
     }
 }
