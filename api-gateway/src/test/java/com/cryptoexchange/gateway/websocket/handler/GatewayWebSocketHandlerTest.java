@@ -7,9 +7,9 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.cryptoexchange.gateway.security.GatewayJwtValidator;
 import com.cryptoexchange.gateway.websocket.auth.DefaultWebSocketTokenValidator;
 import com.cryptoexchange.gateway.websocket.auth.WebSocketTokenValidator;
-import com.cryptoexchange.gateway.websocket.config.GatewayJwtProperties;
 import com.cryptoexchange.gateway.websocket.config.GatewayWebSocketProperties;
 import com.cryptoexchange.gateway.websocket.registry.DefaultWebSocketSubscriptionRegistry;
 import com.cryptoexchange.gateway.websocket.registry.WebSocketSubscriptionRegistry;
@@ -38,7 +38,7 @@ class GatewayWebSocketHandlerTest {
         GatewayWebSocketProperties properties = GatewayWebSocketProperties.DEFAULT;
         registry = new DefaultWebSocketSubscriptionRegistry(objectMapper, properties);
         WebSocketTokenValidator tokenValidator =
-                new DefaultWebSocketTokenValidator((GatewayJwtProperties) null);
+                new DefaultWebSocketTokenValidator(new GatewayJwtValidator(null));
         rateLimiter = new DefaultWebSocketRateLimiter(properties);
         protocolHandler =
                 new JsonRpcProtocolHandler(

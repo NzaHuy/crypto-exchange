@@ -8,7 +8,7 @@ import org.springframework.context.annotation.Configuration;
 
 /** Spring Cloud Gateway route definitions using RouteLocatorBuilder Java DSL. */
 @Configuration
-@EnableConfigurationProperties(GatewayRoutesProperties.class)
+@EnableConfigurationProperties({GatewayRoutesProperties.class, GatewaySecurityProperties.class})
 public class GatewayRouteConfiguration {
 
     private final GatewayRoutesProperties properties;

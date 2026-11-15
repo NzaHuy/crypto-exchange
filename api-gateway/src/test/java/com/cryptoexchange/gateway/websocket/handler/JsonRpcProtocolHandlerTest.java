@@ -2,6 +2,7 @@ package com.cryptoexchange.gateway.websocket.handler;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.cryptoexchange.gateway.security.GatewayJwtValidator;
 import com.cryptoexchange.gateway.websocket.auth.DefaultWebSocketTokenValidator;
 import com.cryptoexchange.gateway.websocket.auth.WebSocketTokenValidator;
 import com.cryptoexchange.gateway.websocket.config.GatewayJwtProperties;
@@ -50,7 +51,8 @@ class JsonRpcProtocolHandlerTest {
 
         GatewayJwtProperties jwtProperties =
                 new GatewayJwtProperties(toPem(keyPair.getPublic()), "crypto-exchange");
-        WebSocketTokenValidator tokenValidator = new DefaultWebSocketTokenValidator(jwtProperties);
+        WebSocketTokenValidator tokenValidator =
+                new DefaultWebSocketTokenValidator(new GatewayJwtValidator(jwtProperties));
         WebSocketRateLimiter rateLimiter = new DefaultWebSocketRateLimiter(properties);
         handler =
                 new JsonRpcProtocolHandler(
