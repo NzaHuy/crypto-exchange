@@ -400,17 +400,17 @@ class JsonRpcProtocolHandlerTest {
     }
 
     @Test
-    @DisplayName("Should reject requests exceeding rate limit (5 msg/s)")
+    @DisplayName("Should reject control requests exceeding rate limit (5 msg/s)")
     void shouldRejectRequestsExceedingRateLimit() throws Exception {
-        String pingPayload = "{\"method\":\"PING\",\"id\":1}";
+        String listPayload = "{\"method\":\"LIST_SUBSCRIPTIONS\",\"id\":1}";
         for (int i = 0; i < 5; i++) {
-            String resp = handler.handle("session-rate-limit", pingPayload);
+            String resp = handler.handle("session-rate-limit", listPayload);
             JsonNode node = objectMapper.readTree(resp);
             assertThat(node.has("error")).isFalse();
         }
 
         // 6th message in same second should trigger rate limit error and preserve id
-        String rateLimitedResp = handler.handle("session-rate-limit", pingPayload);
+        String rateLimitedResp = handler.handle("session-rate-limit", listPayload);
         JsonNode node = objectMapper.readTree(rateLimitedResp);
         assertThat(node.get("error").get("code").asInt())
                 .isEqualTo(JsonRpcError.RATE_LIMIT_EXCEEDED);
@@ -419,19 +419,63 @@ class JsonRpcProtocolHandlerTest {
     }
 
     @Test
-    @DisplayName("Should rate limit malformed payloads before JSON parsing")
-    void shouldRateLimitMalformedPayloadsBeforeParsing() throws Exception {
+    @DisplayName(
+            "Should return parse error for malformed payloads without consuming control message"
+                    + " quota")
+    void shouldReturnParseErrorForMalformedPayloadsWithoutConsumingQuota() throws Exception {
         String malformedPayload = "{unclosed json...";
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < 6; i++) {
             String resp = handler.handle("session-rate-limit-malformed", malformedPayload);
             JsonNode node = objectMapper.readTree(resp);
             assertThat(node.get("error").get("code").asInt()).isEqualTo(JsonRpcError.PARSE_ERROR);
         }
 
-        // 6th malformed message should trigger RATE_LIMIT_EXCEEDED before parser runs
-        String rateLimitedResp = handler.handle("session-rate-limit-malformed", malformedPayload);
+        // Control message quota remains available
+        String controlPayload = "{\"method\":\"LIST_SUBSCRIPTIONS\",\"id\":10}";
+        String controlResp = handler.handle("session-rate-limit-malformed", controlPayload);
+        JsonNode controlNode = objectMapper.readTree(controlResp);
+        assertThat(controlNode.has("error")).isFalse();
+    }
+
+    @Test
+    @DisplayName("Should reject UNSUBSCRIBE requests exceeding rate limit (5 msg/s)")
+    void shouldRejectUnsubscribeRequestsExceedingRateLimit() throws Exception {
+        registry.registerSession("session-rate-unsub");
+        registry.subscribe("session-rate-unsub", List.of("btcusdt@trade"));
+        String unsubPayload =
+                "{\"method\":\"UNSUBSCRIBE\",\"params\":[\"btcusdt@trade\"],\"id\":1}";
+        for (int i = 0; i < 5; i++) {
+            String resp = handler.handle("session-rate-unsub", unsubPayload);
+            JsonNode node = objectMapper.readTree(resp);
+            assertThat(node.has("error")).isFalse();
+        }
+
+        // 6th UNSUBSCRIBE message must be throttled
+        String rateLimitedResp = handler.handle("session-rate-unsub", unsubPayload);
         JsonNode node = objectMapper.readTree(rateLimitedResp);
         assertThat(node.get("error").get("code").asInt())
+                .isEqualTo(JsonRpcError.RATE_LIMIT_EXCEEDED);
+        assertThat(node.get("error").get("message").asText()).contains("Rate limit exceeded");
+        assertThat(node.get("id").asLong()).isEqualTo(1L);
+    }
+
+    @Test
+    @DisplayName(
+            "Should throttle unhandled methods exceeding rate limit to prevent flood attacks (ADR"
+                    + " 0023)")
+    void shouldThrottleUnhandledMethodsExceedingRateLimit() throws Exception {
+        String unknownPayload = "{\"method\":\"UNKNOWN\",\"id\":99}";
+        for (int i = 0; i < 5; i++) {
+            String resp = handler.handle("session-unknown-method", unknownPayload);
+            JsonNode node = objectMapper.readTree(resp);
+            assertThat(node.get("error").get("code").asInt())
+                    .isEqualTo(JsonRpcError.METHOD_NOT_FOUND);
+        }
+
+        // 6th unknown method exceeds rate limit and must return -32000 RATE_LIMIT_EXCEEDED
+        String throttledResp = handler.handle("session-unknown-method", unknownPayload);
+        JsonNode throttledNode = objectMapper.readTree(throttledResp);
+        assertThat(throttledNode.get("error").get("code").asInt())
                 .isEqualTo(JsonRpcError.RATE_LIMIT_EXCEEDED);
     }
 
@@ -507,34 +551,31 @@ class JsonRpcProtocolHandlerTest {
     }
 
     @Test
-    @DisplayName(
-            "Should rate limit PONG control messages without emitting error responses when"
-                    + " throttled")
-    void shouldRateLimitPongControlMessagesWithoutEmittingErrorWhenThrottled() throws Exception {
-        String pongPayloadWithId = "{\"method\":\"PONG\",\"id\":99}";
-        String pongPayloadNotification = "{\"method\":\"PONG\"}";
-        String listSubPayload = "{\"method\":\"LIST_SUBSCRIPTIONS\",\"id\":1}";
+    @DisplayName("Should bypass rate limiting for keepalive PING and PONG frames")
+    void shouldBypassRateLimitingForKeepaliveFrames() throws Exception {
+        String pingPayload = "{\"method\":\"PING\",\"id\":1}";
+        String pongPayload = "{\"method\":\"PONG\"}";
 
-        // Send 5 PONGs (consuming the 5/sec control message rate limit quota)
-        for (int i = 0; i < 5; i++) {
-            String resp = handler.handle("session-pong-test", pongPayloadWithId);
+        // Send 10 PINGs in rapid succession -> all must succeed without throttling
+        for (int i = 0; i < 10; i++) {
+            String resp = handler.handle("session-keepalive-test", pingPayload);
+            assertThat(resp).isNotNull();
+            JsonNode node = objectMapper.readTree(resp);
+            assertThat(node.get("result").asText()).isEqualTo("PONG");
+        }
+
+        // Send 10 PONGs in rapid succession -> all return null without error
+        for (int i = 0; i < 10; i++) {
+            String resp = handler.handle("session-keepalive-test", pongPayload);
             assertThat(resp).isNull();
         }
 
-        // 6th control message is a regular request: MUST be rate-limited (verifying PONG counts
-        // toward quota)
-        String rateLimited = handler.handle("session-pong-test", listSubPayload);
-        JsonNode rateLimitedNode = objectMapper.readTree(rateLimited);
-        assertThat(rateLimitedNode.get("error").get("code").asInt())
-                .isEqualTo(JsonRpcError.RATE_LIMIT_EXCEEDED);
-
-        // Keepalive PONG sent while session is throttled MUST return null (never emit -32000 error
-        // response)
-        String throttledPongResp = handler.handle("session-pong-test", pongPayloadWithId);
-        assertThat(throttledPongResp).isNull();
-
-        String throttledPongNotifResp =
-                handler.handle("session-pong-test", pongPayloadNotification);
-        assertThat(throttledPongNotifResp).isNull();
+        // Control message quota remains untouched (first 5 succeed)
+        for (int i = 0; i < 5; i++) {
+            String controlPayload = "{\"method\":\"LIST_SUBSCRIPTIONS\",\"id\":" + (i + 10) + "}";
+            String controlResp = handler.handle("session-keepalive-test", controlPayload);
+            JsonNode controlNode = objectMapper.readTree(controlResp);
+            assertThat(controlNode.has("error")).isFalse();
+        }
     }
 }

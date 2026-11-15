@@ -18,6 +18,7 @@ import com.cryptoexchange.auth.service.AuthService;
 import com.cryptoexchange.common.constant.HeaderConstants;
 import com.cryptoexchange.common.enums.ErrorCode;
 import com.cryptoexchange.common.exception.DuplicateResourceException;
+import com.cryptoexchange.common.exception.UnauthorizedException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
 import java.util.UUID;
@@ -190,7 +191,7 @@ class AuthControllerTest {
 
         when(authService.login(any(LoginRequest.class), any(), any()))
                 .thenThrow(
-                        new com.cryptoexchange.common.exception.UnauthorizedException(
+                        new UnauthorizedException(
                                 ErrorCode.INVALID_CREDENTIALS, "Invalid email or password"));
 
         mockMvc.perform(

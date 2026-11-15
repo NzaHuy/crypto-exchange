@@ -2,6 +2,7 @@ package com.cryptoexchange.marketdata.controller;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -106,7 +107,7 @@ class TradeControllerTest {
         mockMvc.perform(get("/trades/btc_usdt").accept(MediaType.APPLICATION_JSON))
                 .andExpect(status().isOk());
 
-        verify(tradeQueryService, org.mockito.Mockito.times(2)).getRecentTrades(eq(symbol), eq(50));
+        verify(tradeQueryService, times(2)).getRecentTrades(eq(symbol), eq(50));
     }
 
     @Test

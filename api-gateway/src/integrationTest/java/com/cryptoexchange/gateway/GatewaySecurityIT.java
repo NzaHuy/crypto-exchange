@@ -176,9 +176,9 @@ class GatewaySecurityIT {
     @DisplayName("Should saturate and throttle WebSocket control message flood (>5 msg/s)")
     void shouldThrottleWebSocketRateLimitSaturation() throws Exception {
         try (TestWebSocketClientSession ws = new TestWebSocketClientSession(wsClient, wsUri)) {
-            String pingMessage = "{\"method\":\"PING\",\"id\":1}";
+            String controlMessage = "{\"method\":\"LIST_SUBSCRIPTIONS\",\"id\":1}";
             for (int i = 0; i < 5; i++) {
-                ws.send(pingMessage);
+                ws.send(controlMessage);
                 String resp = ws.receive(5);
                 assertThat(resp).isNotNull();
                 JsonNode node = objectMapper.readTree(resp);
@@ -186,7 +186,7 @@ class GatewaySecurityIT {
             }
 
             // 6th message exceeding rate limit (5 msgs/s)
-            ws.send(pingMessage);
+            ws.send(controlMessage);
             String throttledResp = ws.receive(5);
             assertThat(throttledResp).isNotNull();
             JsonNode throttledNode = objectMapper.readTree(throttledResp);

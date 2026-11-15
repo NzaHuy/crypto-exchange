@@ -59,4 +59,51 @@ class DefaultWebSocketRateLimiterTest {
     void shouldReturnFalseForNullSessionId() {
         assertThat(rateLimiter.tryAcquire(null)).isFalse();
     }
+
+    @Test
+    @DisplayName("Should replenish quota once sliding window duration elapses")
+    void slidingWindowState_shouldReplenishQuotaAfterWindowExpires() {
+        long windowSizeNs = DefaultWebSocketRateLimiter.WINDOW_SIZE_NS;
+        DefaultWebSocketRateLimiter.SlidingWindowState state =
+                new DefaultWebSocketRateLimiter.SlidingWindowState(1_000L);
+
+        long t0 = 10_000_000_000L;
+        for (int i = 0; i < 5; i++) {
+            assertThat(state.tryAcquire(t0 + i * 100_000L, 5, windowSizeNs)).isTrue();
+        }
+        // 6th within the same 1-second window must be rejected
+        assertThat(state.tryAcquire(t0 + 500_000_000L, 5, windowSizeNs)).isFalse();
+
+        // After window duration passes, earlier timestamps slide out
+        long t1 = t0 + windowSizeNs + 1L;
+        assertThat(state.tryAcquire(t1, 5, windowSizeNs)).isTrue();
+    }
+
+    @Test
+    @DisplayName("Should evict idle sessions during passive sweep")
+    void shouldEvictIdleSessions() {
+        rateLimiter.tryAcquire("session-idle");
+        assertThat(rateLimiter.getTrackedSessionCount()).isEqualTo(1);
+
+        long now = System.nanoTime();
+        // Sweep with current time -> not evicted
+        rateLimiter.evictStaleSessions(now);
+        assertThat(rateLimiter.getTrackedSessionCount()).isEqualTo(1);
+
+        // Sweep with time beyond 10-minute idle threshold -> evicted
+        long tStale =
+                now + DefaultWebSocketRateLimiter.IDLE_EVICTION_THRESHOLD_NS + 10_000_000_000L;
+        rateLimiter.evictStaleSessions(tStale);
+        assertThat(rateLimiter.getTrackedSessionCount()).isZero();
+    }
+
+    @Test
+    @DisplayName("Should fall back to default properties when properties argument is null")
+    void shouldFallbackWhenPropertiesNull() {
+        DefaultWebSocketRateLimiter limiter = new DefaultWebSocketRateLimiter(null);
+        for (int i = 0; i < 5; i++) {
+            assertThat(limiter.tryAcquire("test-null-prop")).isTrue();
+        }
+        assertThat(limiter.tryAcquire("test-null-prop")).isFalse();
+    }
 }

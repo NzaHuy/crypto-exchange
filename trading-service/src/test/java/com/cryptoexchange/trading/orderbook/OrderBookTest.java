@@ -9,6 +9,7 @@ import com.cryptoexchange.common.enums.OrderType;
 import com.cryptoexchange.common.enums.TimeInForce;
 import com.cryptoexchange.common.model.Symbol;
 import com.cryptoexchange.common.util.FixedPoint;
+import java.lang.reflect.Field;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -486,8 +487,7 @@ class OrderBookTest {
             orderBook.addRestingOrder(buyOrder);
 
             // Corrupt totalBidVolume to be less than order quantity
-            java.lang.reflect.Field bidVolField =
-                    OrderBook.class.getDeclaredField("totalBidVolume");
+            Field bidVolField = OrderBook.class.getDeclaredField("totalBidVolume");
             bidVolField.setAccessible(true);
             bidVolField.setLong(orderBook, FixedPoint.SCALE / 2);
 
@@ -507,8 +507,7 @@ class OrderBookTest {
             orderBook.addRestingOrder(buy);
             orderBook.validateInvariants();
 
-            java.lang.reflect.Field bidVolField =
-                    OrderBook.class.getDeclaredField("totalBidVolume");
+            Field bidVolField = OrderBook.class.getDeclaredField("totalBidVolume");
             bidVolField.setAccessible(true);
 
             // Mismatched bid volume
@@ -523,8 +522,7 @@ class OrderBookTest {
             orderBook.addRestingOrder(sell);
             orderBook.validateInvariants();
 
-            java.lang.reflect.Field askVolField =
-                    OrderBook.class.getDeclaredField("totalAskVolume");
+            Field askVolField = OrderBook.class.getDeclaredField("totalAskVolume");
             askVolField.setAccessible(true);
             askVolField.setLong(orderBook, 2 * FixedPoint.SCALE);
             assertThatThrownBy(() -> orderBook.validateInvariants())
