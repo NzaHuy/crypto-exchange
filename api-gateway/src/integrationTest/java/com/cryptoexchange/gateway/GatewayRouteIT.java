@@ -187,6 +187,34 @@ class GatewayRouteIT {
 
     @Test
     @DisplayName(
+            "Should rewrite unnormalized symbol path /api/v1/trading/pairs/btc-usdt and forward to trading-service")
+    void tradingPairSingleRoute_shouldRewriteUnnormalizedSymbolPathAndForward() {
+        wireMockServer.stubFor(
+                get(urlEqualTo("/pairs/btc-usdt"))
+                        .willReturn(
+                                aResponse()
+                                        .withStatus(200)
+                                        .withBody(
+                                                "{\"data\":{\"symbol\":\"BTC_USDT\",\"status\":\"TRADING\"}}")
+                                        .withHeader("Content-Type", "application/json")));
+
+        webTestClient
+                .get()
+                .uri("/api/v1/trading/pairs/btc-usdt")
+                .exchange()
+                .expectStatus()
+                .isOk()
+                .expectBody()
+                .jsonPath("$.data.symbol")
+                .isEqualTo("BTC_USDT")
+                .jsonPath("$.data.status")
+                .isEqualTo("TRADING");
+
+        wireMockServer.verify(getRequestedFor(urlEqualTo("/pairs/btc-usdt")));
+    }
+
+    @Test
+    @DisplayName(
             "Should forward 404 RFC 7807 problem details when pair not found on trading-service")
     void tradingPairSingleRoute_shouldForward404WhenNotFound() {
         wireMockServer.stubFor(

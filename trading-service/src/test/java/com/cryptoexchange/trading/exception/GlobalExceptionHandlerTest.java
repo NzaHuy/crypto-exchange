@@ -170,6 +170,9 @@ class GlobalExceptionHandlerTest {
         ApiErrorResponse body = Objects.requireNonNull(response.getBody());
         assertThat(body.code()).isEqualTo(ErrorCode.INTERNAL_SERVER_ERROR.name());
         assertThat(body.message()).isEqualTo("An internal server error occurred");
+        assertThat(body.traceId())
+                .isNotBlank()
+                .isEqualTo(request.getAttribute(HeaderConstants.X_TRACE_ID));
     }
 
     @Test
@@ -229,5 +232,22 @@ class GlobalExceptionHandlerTest {
 
         ApiErrorResponse body = Objects.requireNonNull(response.getBody());
         assertThat(body.traceId()).isNotBlank().hasSize(32);
+        assertThat(body.traceId()).isEqualTo(request.getAttribute(HeaderConstants.X_TRACE_ID));
+    }
+
+    @Test
+    @DisplayName("resolveTraceId reuses cached traceId from request attribute across invocations")
+    void shouldReuseCachedTraceIdFromRequestAttribute() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setRequestURI("/pairs/BTC_USDT");
+        request.setAttribute(HeaderConstants.X_TRACE_ID, "cached-trace-999");
+
+        BusinessException ex = new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR, "err");
+
+        ResponseEntity<ApiErrorResponse> response =
+                exceptionHandler.handleBusinessException(ex, request);
+
+        ApiErrorResponse body = Objects.requireNonNull(response.getBody());
+        assertThat(body.traceId()).isEqualTo("cached-trace-999");
     }
 }

@@ -36,25 +36,7 @@ class TradingPairControllerTest {
             "GET /pairs returns 200 OK with ApiResponse envelope and string-formatted BigDecimals")
     void shouldReturnActiveTradingPairsOnGetPairs() throws Exception {
         UUID btcId = UUID.fromString("01930000-0000-7000-8000-000000000001");
-        TradingPairResponse btcResponse =
-                new TradingPairResponse(
-                        btcId,
-                        "BTC_USDT",
-                        "BTC/USDT",
-                        "BTC",
-                        "USDT",
-                        TradingPairStatus.TRADING,
-                        2,
-                        5,
-                        new BigDecimal("0.01000000"),
-                        new BigDecimal("0.00001000"),
-                        new BigDecimal("0.00001000"),
-                        new BigDecimal("100.00000000"),
-                        new BigDecimal("1000.00000000"),
-                        new BigDecimal("1000000.00000000"),
-                        new BigDecimal("5.00000000"),
-                        new BigDecimal("0.001000"),
-                        new BigDecimal("0.001000"));
+        TradingPairResponse btcResponse = createBtcResponse(btcId);
 
         when(tradingPairService.getActiveTradingPairs()).thenReturn(List.of(btcResponse));
 
@@ -101,25 +83,7 @@ class TradingPairControllerTest {
     @DisplayName("GET /pairs/{symbol} returns 200 OK with single pair in ApiResponse envelope")
     void shouldReturnSingleTradingPairOnGetPairBySymbol() throws Exception {
         UUID btcId = UUID.fromString("01930000-0000-7000-8000-000000000001");
-        TradingPairResponse btcResponse =
-                new TradingPairResponse(
-                        btcId,
-                        "BTC_USDT",
-                        "BTC/USDT",
-                        "BTC",
-                        "USDT",
-                        TradingPairStatus.TRADING,
-                        2,
-                        5,
-                        new BigDecimal("0.01000000"),
-                        new BigDecimal("0.00001000"),
-                        new BigDecimal("0.00001000"),
-                        new BigDecimal("100.00000000"),
-                        new BigDecimal("1000.00000000"),
-                        new BigDecimal("1000000.00000000"),
-                        new BigDecimal("5.00000000"),
-                        new BigDecimal("0.001000"),
-                        new BigDecimal("0.001000"));
+        TradingPairResponse btcResponse = createBtcResponse(btcId);
 
         when(tradingPairService.getTradingPairBySymbol("BTC_USDT")).thenReturn(btcResponse);
 
@@ -145,6 +109,42 @@ class TradingPairControllerTest {
                 .andExpect(jsonPath("$.data.takerFeeRate").value("0.001000"));
 
         verify(tradingPairService).getTradingPairBySymbol("BTC_USDT");
+    }
+
+    @Test
+    @DisplayName("GET /pairs/{symbol} delegates unnormalized symbol directly to query service")
+    void shouldDelegateUnnormalizedSymbolToService() throws Exception {
+        UUID btcId = UUID.fromString("01930000-0000-7000-8000-000000000001");
+        TradingPairResponse btcResponse = createBtcResponse(btcId);
+
+        when(tradingPairService.getTradingPairBySymbol("btc-usdt")).thenReturn(btcResponse);
+
+        mockMvc.perform(get("/pairs/btc-usdt").accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.symbol").value("BTC_USDT"));
+
+        verify(tradingPairService).getTradingPairBySymbol("btc-usdt");
+    }
+
+    private TradingPairResponse createBtcResponse(UUID id) {
+        return new TradingPairResponse(
+                id,
+                "BTC_USDT",
+                "BTC/USDT",
+                "BTC",
+                "USDT",
+                TradingPairStatus.TRADING,
+                2,
+                5,
+                new BigDecimal("0.01000000"),
+                new BigDecimal("0.00001000"),
+                new BigDecimal("0.00001000"),
+                new BigDecimal("100.00000000"),
+                new BigDecimal("1000.00000000"),
+                new BigDecimal("1000000.00000000"),
+                new BigDecimal("5.00000000"),
+                new BigDecimal("0.001000"),
+                new BigDecimal("0.001000"));
     }
 
     @Test

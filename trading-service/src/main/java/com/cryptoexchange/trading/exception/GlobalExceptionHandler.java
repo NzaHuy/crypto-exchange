@@ -129,7 +129,8 @@ public class GlobalExceptionHandler {
                 ErrorCode.INTERNAL_SERVER_ERROR,
                 "An internal server error occurred",
                 request,
-                List.of());
+                List.of(),
+                traceId);
     }
 
     private ResponseEntity<ApiErrorResponse> buildErrorResponse(
@@ -138,7 +139,17 @@ public class GlobalExceptionHandler {
             String message,
             HttpServletRequest request,
             List<ValidationError> errors) {
-        String traceId = resolveTraceId(request);
+        return buildErrorResponse(
+                status, errorCode, message, request, errors, resolveTraceId(request));
+    }
+
+    private ResponseEntity<ApiErrorResponse> buildErrorResponse(
+            HttpStatus status,
+            ErrorCode errorCode,
+            String message,
+            HttpServletRequest request,
+            List<ValidationError> errors,
+            String traceId) {
         ApiErrorResponse body =
                 ApiErrorResponse.of(
                         status.value(),
@@ -151,22 +162,33 @@ public class GlobalExceptionHandler {
     }
 
     private String resolveTraceId(HttpServletRequest request) {
+        Object cachedTraceId = request.getAttribute(HeaderConstants.X_TRACE_ID);
+        if (cachedTraceId instanceof String s && !s.isBlank()) {
+            return s;
+        }
+
         String incomingTrace = request.getHeader(HeaderConstants.X_TRACE_ID);
         if (incomingTrace != null && !incomingTrace.isBlank()) {
             String trimmed = incomingTrace.trim();
             if (SAFE_TRACE_ID_PATTERN.matcher(trimmed).matches()) {
+                request.setAttribute(HeaderConstants.X_TRACE_ID, trimmed);
                 return trimmed;
             }
         }
         String spanTraceId = extractSpanTraceId();
         if (spanTraceId != null) {
+            request.setAttribute(HeaderConstants.X_TRACE_ID, spanTraceId);
             return spanTraceId;
         }
         String traceparent = request.getHeader(HeaderConstants.TRACEPARENT);
         if (traceparent != null && traceparent.startsWith("00-") && traceparent.length() >= 35) {
-            return traceparent.substring(3, 35);
+            String extracted = traceparent.substring(3, 35);
+            request.setAttribute(HeaderConstants.X_TRACE_ID, extracted);
+            return extracted;
         }
-        return UUID.randomUUID().toString().replace("-", "");
+        String fallback = UUID.randomUUID().toString().replace("-", "");
+        request.setAttribute(HeaderConstants.X_TRACE_ID, fallback);
+        return fallback;
     }
 
     private String extractSpanTraceId() {
