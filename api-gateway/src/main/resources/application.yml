@@ -25,18 +25,29 @@ spring:
               - X-RateLimit-Limit
               - X-RateLimit-Remaining
               - X-RateLimit-Reset
+              - Retry-After
               - X-Trace-Id
             allow-credentials: true
             max-age: 3600
+  data:
+    redis:
+      host: ${SPRING_DATA_REDIS_HOST:localhost}
+      port: ${SPRING_DATA_REDIS_PORT:6379}
+      timeout: 2000ms
 
 server:
+
   port: 8080
 
 management:
+  health:
+    redis:
+      enabled: false
   endpoints:
     web:
       exposure:
         include: health,info,prometheus,metrics
+
   endpoint:
     health:
       show-details: when_authorized
@@ -64,7 +75,9 @@ gateway:
   security:
     public-endpoints:
       - /api/v1/auth/login
+      - /api/v1/auth/login/
       - /api/v1/auth/register
+      - /api/v1/auth/register/
       - /api/v1/auth/refresh
       - /register
       - /refresh
@@ -72,7 +85,21 @@ gateway:
       - /api/v1/trading/pairs/**
       - /ws
       - /actuator/**
+  rate-limit:
+    enabled: ${RATE_LIMIT_ENABLED:true}
+    auth:
+      login:
+        limit: ${RATE_LIMIT_AUTH_LOGIN_LIMIT:5}
+        window-seconds: ${RATE_LIMIT_AUTH_LOGIN_WINDOW_SECONDS:60}
+      register:
+        limit: ${RATE_LIMIT_AUTH_REGISTER_LIMIT:3}
+        window-seconds: ${RATE_LIMIT_AUTH_REGISTER_WINDOW_SECONDS:60}
+    trusted-proxies:
+      - 127.0.0.1
+      - "::1"
+      - "0:0:0:0:0:0:0:1"
 
 jwt:
+
   public-key: ${AUTH_JWT_PUBLIC_KEY:}
   issuer: ${JWT_ISSUER:crypto-exchange}
