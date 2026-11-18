@@ -11,7 +11,9 @@ import java.util.regex.Pattern;
  */
 public final class SymbolNormalizer {
 
-    private static final Pattern VALID_SYMBOL_PATTERN = Pattern.compile("^[A-Z0-9_]{3,20}$");
+    private static final Pattern VALID_SYMBOL_PATTERN =
+            Pattern.compile("^[A-Z0-9]{1,10}_[A-Z0-9]{1,10}$");
+    private static final int MAX_SYMBOL_LENGTH = 20;
 
     private SymbolNormalizer() {
         // Utility class: suppress default constructor
@@ -29,17 +31,19 @@ public final class SymbolNormalizer {
      */
     public static String normalize(String rawSymbol) {
         if (rawSymbol == null || rawSymbol.isBlank()) {
+            String sanitized = (rawSymbol == null) ? "null" : rawSymbol.trim();
             throw new ResourceNotFoundException(
-                    ErrorCode.TRADING_PAIR_NOT_FOUND, "Trading pair not found: " + rawSymbol);
+                    ErrorCode.TRADING_PAIR_NOT_FOUND, "Trading pair not found: " + sanitized);
         }
 
         String trimmed = rawSymbol.trim();
         String replaced = trimmed.replace('-', '_');
         String normalized = replaced.toUpperCase(Locale.ROOT);
 
-        if (!VALID_SYMBOL_PATTERN.matcher(normalized).matches()) {
+        if (normalized.length() > MAX_SYMBOL_LENGTH
+                || !VALID_SYMBOL_PATTERN.matcher(normalized).matches()) {
             throw new ResourceNotFoundException(
-                    ErrorCode.TRADING_PAIR_NOT_FOUND, "Trading pair not found: " + rawSymbol);
+                    ErrorCode.TRADING_PAIR_NOT_FOUND, "Trading pair not found: " + trimmed);
         }
 
         return normalized;

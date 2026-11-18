@@ -135,27 +135,8 @@ class TradingPairServiceTest {
     @DisplayName("getTradingPairBySymbol returns response when pair exists")
     void shouldReturnTradingPairBySymbol() {
         UUID btcId = UUID.fromString("01930000-0000-7000-8000-000000000001");
-        Instant now = Instant.parse("2026-11-12T00:00:00Z");
         TradingPair btcPair =
-                new TradingPair(
-                        btcId,
-                        "BTC_USDT",
-                        "BTC",
-                        "USDT",
-                        TradingPairStatus.TRADING,
-                        2,
-                        5,
-                        new BigDecimal("0.01000000"),
-                        new BigDecimal("0.00001000"),
-                        new BigDecimal("0.00001000"),
-                        new BigDecimal("100.00000000"),
-                        new BigDecimal("1000.00000000"),
-                        new BigDecimal("1000000.00000000"),
-                        new BigDecimal("5.00000000"),
-                        new BigDecimal("0.001000"),
-                        new BigDecimal("0.001000"),
-                        now,
-                        now);
+                createTradingPair(btcId, "BTC_USDT", "BTC", "USDT", TradingPairStatus.TRADING);
 
         when(tradingPairRepository.findBySymbol("BTC_USDT")).thenReturn(Optional.of(btcPair));
 
@@ -172,27 +153,8 @@ class TradingPairServiceTest {
     @DisplayName("getTradingPairBySymbol normalizes lowercase and hyphenated symbol input")
     void shouldNormalizeSymbolBeforeQueryingRepository() {
         UUID btcId = UUID.fromString("01930000-0000-7000-8000-000000000001");
-        Instant now = Instant.parse("2026-11-12T00:00:00Z");
         TradingPair btcPair =
-                new TradingPair(
-                        btcId,
-                        "BTC_USDT",
-                        "BTC",
-                        "USDT",
-                        TradingPairStatus.TRADING,
-                        2,
-                        5,
-                        new BigDecimal("0.01000000"),
-                        new BigDecimal("0.00001000"),
-                        new BigDecimal("0.00001000"),
-                        new BigDecimal("100.00000000"),
-                        new BigDecimal("1000.00000000"),
-                        new BigDecimal("1000000.00000000"),
-                        new BigDecimal("5.00000000"),
-                        new BigDecimal("0.001000"),
-                        new BigDecimal("0.001000"),
-                        now,
-                        now);
+                createTradingPair(btcId, "BTC_USDT", "BTC", "USDT", TradingPairStatus.TRADING);
 
         when(tradingPairRepository.findBySymbol("BTC_USDT")).thenReturn(Optional.of(btcPair));
 
@@ -206,27 +168,8 @@ class TradingPairServiceTest {
     @DisplayName("getTradingPairBySymbol returns HALTED pair with status HALTED")
     void shouldReturnHaltedTradingPair() {
         UUID haltedId = UUID.fromString("01930000-0000-7000-8000-000000000099");
-        Instant now = Instant.parse("2026-11-12T00:00:00Z");
         TradingPair haltedPair =
-                new TradingPair(
-                        haltedId,
-                        "ADA_USDT",
-                        "ADA",
-                        "USDT",
-                        TradingPairStatus.HALTED,
-                        4,
-                        2,
-                        new BigDecimal("0.00010000"),
-                        new BigDecimal("0.01000000"),
-                        new BigDecimal("0.01000000"),
-                        new BigDecimal("10000.00000000"),
-                        new BigDecimal("0.10000000"),
-                        new BigDecimal("100.00000000"),
-                        new BigDecimal("5.00000000"),
-                        new BigDecimal("0.001000"),
-                        new BigDecimal("0.001000"),
-                        now,
-                        now);
+                createTradingPair(haltedId, "ADA_USDT", "ADA", "USDT", TradingPairStatus.HALTED);
 
         when(tradingPairRepository.findBySymbol("ADA_USDT")).thenReturn(Optional.of(haltedPair));
 
@@ -239,11 +182,11 @@ class TradingPairServiceTest {
 
     @Test
     @DisplayName(
-            "getTradingPairBySymbol throws ResourceNotFoundException when symbol not in repository")
-    void shouldThrowNotFoundWhenSymbolNotInRepository() {
+            "getTradingPairBySymbol throws ResourceNotFoundException with normalized symbol when not in repository")
+    void shouldThrowNotFoundWithNormalizedSymbolWhenNotInRepository() {
         when(tradingPairRepository.findBySymbol("UNKNOWN_USDT")).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> tradingPairService.getTradingPairBySymbol("UNKNOWN_USDT"))
+        assertThatThrownBy(() -> tradingPairService.getTradingPairBySymbol("  unknown-usdt  "))
                 .isInstanceOf(ResourceNotFoundException.class)
                 .satisfies(
                         ex -> {
@@ -251,9 +194,33 @@ class TradingPairServiceTest {
                             assertThat(rnf.getErrorCode())
                                     .isEqualTo(ErrorCode.TRADING_PAIR_NOT_FOUND);
                             assertThat(rnf.getMessage())
-                                    .contains("Trading pair not found: UNKNOWN_USDT");
+                                    .isEqualTo("Trading pair not found: UNKNOWN_USDT");
                         });
 
         verify(tradingPairRepository).findBySymbol("UNKNOWN_USDT");
+    }
+
+    private TradingPair createTradingPair(
+            UUID id, String symbol, String base, String quote, TradingPairStatus status) {
+        Instant now = Instant.parse("2026-11-12T00:00:00Z");
+        return new TradingPair(
+                id,
+                symbol,
+                base,
+                quote,
+                status,
+                2,
+                5,
+                new BigDecimal("0.01000000"),
+                new BigDecimal("0.00001000"),
+                new BigDecimal("0.00001000"),
+                new BigDecimal("100.00000000"),
+                new BigDecimal("1000.00000000"),
+                new BigDecimal("1000000.00000000"),
+                new BigDecimal("5.00000000"),
+                new BigDecimal("0.001000"),
+                new BigDecimal("0.001000"),
+                now,
+                now);
     }
 }

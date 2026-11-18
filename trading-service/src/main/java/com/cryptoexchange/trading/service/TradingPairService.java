@@ -59,6 +59,6 @@ public class TradingPairService {
                         () ->
                                 new ResourceNotFoundException(
                                         ErrorCode.TRADING_PAIR_NOT_FOUND,
-                                        "Trading pair not found: " + rawSymbol));
+                                        "Trading pair not found: " + normalizedSymbol));
     }
 }

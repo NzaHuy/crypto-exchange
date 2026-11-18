@@ -68,13 +68,19 @@ class SymbolNormalizerTest {
                             ResourceNotFoundException rnf = (ResourceNotFoundException) ex;
                             assertThat(rnf.getErrorCode())
                                     .isEqualTo(ErrorCode.TRADING_PAIR_NOT_FOUND);
+                            assertThat(rnf.getMessage()).doesNotContain("   ");
                         });
     }
 
     @ParameterizedTest
     @ValueSource(
             strings = {
-                "AB", // Too short (< 3)
+                "AB", // Too short (no delimiter)
+                "BTCUSDT", // Missing delimiter
+                "BTC__USDT", // Double underscore delimiter
+                "___", // Only underscores
+                "_USDT", // Missing base asset
+                "BTC_", // Missing quote asset
                 "TOOLONGSYMBOLNAMETHATEXCEEDSTWENTYCHARACTERS_USDT", // Too long (> 20)
                 "BTC/USDT", // Path slash
                 "BTC@USDT", // Special char @
@@ -92,6 +98,8 @@ class SymbolNormalizerTest {
                             ResourceNotFoundException rnf = (ResourceNotFoundException) ex;
                             assertThat(rnf.getErrorCode())
                                     .isEqualTo(ErrorCode.TRADING_PAIR_NOT_FOUND);
+                            assertThat(rnf.getMessage())
+                                    .isEqualTo("Trading pair not found: " + malformedSymbol.trim());
                         });
     }
 }
