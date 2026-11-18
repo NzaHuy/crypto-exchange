@@ -7,6 +7,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.cryptoexchange.common.enums.ErrorCode;
+import com.cryptoexchange.common.exception.ResourceNotFoundException;
 import com.cryptoexchange.trading.domain.TradingPairStatus;
 import com.cryptoexchange.trading.dto.TradingPairResponse;
 import com.cryptoexchange.trading.service.TradingPairService;
@@ -93,5 +95,77 @@ class TradingPairControllerTest {
                 .andExpect(jsonPath("$.data").isEmpty());
 
         verify(tradingPairService).getActiveTradingPairs();
+    }
+
+    @Test
+    @DisplayName("GET /pairs/{symbol} returns 200 OK with single pair in ApiResponse envelope")
+    void shouldReturnSingleTradingPairOnGetPairBySymbol() throws Exception {
+        UUID btcId = UUID.fromString("01930000-0000-7000-8000-000000000001");
+        TradingPairResponse btcResponse =
+                new TradingPairResponse(
+                        btcId,
+                        "BTC_USDT",
+                        "BTC/USDT",
+                        "BTC",
+                        "USDT",
+                        TradingPairStatus.TRADING,
+                        2,
+                        5,
+                        new BigDecimal("0.01000000"),
+                        new BigDecimal("0.00001000"),
+                        new BigDecimal("0.00001000"),
+                        new BigDecimal("100.00000000"),
+                        new BigDecimal("1000.00000000"),
+                        new BigDecimal("1000000.00000000"),
+                        new BigDecimal("5.00000000"),
+                        new BigDecimal("0.001000"),
+                        new BigDecimal("0.001000"));
+
+        when(tradingPairService.getTradingPairBySymbol("BTC_USDT")).thenReturn(btcResponse);
+
+        mockMvc.perform(get("/pairs/BTC_USDT").accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.data.id").value(btcId.toString()))
+                .andExpect(jsonPath("$.data.symbol").value("BTC_USDT"))
+                .andExpect(jsonPath("$.data.displaySymbol").value("BTC/USDT"))
+                .andExpect(jsonPath("$.data.baseAsset").value("BTC"))
+                .andExpect(jsonPath("$.data.quoteAsset").value("USDT"))
+                .andExpect(jsonPath("$.data.status").value("TRADING"))
+                .andExpect(jsonPath("$.data.pricePrecision").value(2))
+                .andExpect(jsonPath("$.data.quantityPrecision").value(5))
+                .andExpect(jsonPath("$.data.tickSize").value("0.01000000"))
+                .andExpect(jsonPath("$.data.stepSize").value("0.00001000"))
+                .andExpect(jsonPath("$.data.minQuantity").value("0.00001000"))
+                .andExpect(jsonPath("$.data.maxQuantity").value("100.00000000"))
+                .andExpect(jsonPath("$.data.minPrice").value("1000.00000000"))
+                .andExpect(jsonPath("$.data.maxPrice").value("1000000.00000000"))
+                .andExpect(jsonPath("$.data.minNotional").value("5.00000000"))
+                .andExpect(jsonPath("$.data.makerFeeRate").value("0.001000"))
+                .andExpect(jsonPath("$.data.takerFeeRate").value("0.001000"));
+
+        verify(tradingPairService).getTradingPairBySymbol("BTC_USDT");
+    }
+
+    @Test
+    @DisplayName(
+            "GET /pairs/{symbol} returns 404 with RFC 7807 problem details when pair not found")
+    void shouldReturn404ProblemDetailsWhenPairNotFound() throws Exception {
+        when(tradingPairService.getTradingPairBySymbol("UNKNOWN_PAIR"))
+                .thenThrow(
+                        new ResourceNotFoundException(
+                                ErrorCode.TRADING_PAIR_NOT_FOUND,
+                                "Trading pair not found: UNKNOWN_PAIR"));
+
+        mockMvc.perform(get("/pairs/UNKNOWN_PAIR").accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isNotFound())
+                .andExpect(content().contentType(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.status").value(404))
+                .andExpect(jsonPath("$.code").value("TRADING_PAIR_NOT_FOUND"))
+                .andExpect(jsonPath("$.message").value("Trading pair not found: UNKNOWN_PAIR"))
+                .andExpect(jsonPath("$.path").value("/pairs/UNKNOWN_PAIR"))
+                .andExpect(jsonPath("$.traceId").isNotEmpty());
+
+        verify(tradingPairService).getTradingPairBySymbol("UNKNOWN_PAIR");
     }
 }

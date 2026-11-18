@@ -104,4 +104,81 @@ class TradingPairIT extends AbstractTradingIT {
             jdbcTemplate.update("DELETE FROM trading_pairs WHERE id = ?", haltedId);
         }
     }
+
+    @Test
+    @DisplayName("GET /pairs/{symbol} returns 200 OK with single pair configuration")
+    void shouldReturnSinglePairOnGetPairBySymbol() throws Exception {
+        mockMvc.perform(get("/pairs/BTC_USDT").accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.data.id").value("01930000-0000-7000-8000-000000000001"))
+                .andExpect(jsonPath("$.data.symbol").value("BTC_USDT"))
+                .andExpect(jsonPath("$.data.displaySymbol").value("BTC/USDT"))
+                .andExpect(jsonPath("$.data.baseAsset").value("BTC"))
+                .andExpect(jsonPath("$.data.quoteAsset").value("USDT"))
+                .andExpect(jsonPath("$.data.status").value("TRADING"))
+                .andExpect(jsonPath("$.data.pricePrecision").value(2))
+                .andExpect(jsonPath("$.data.quantityPrecision").value(5))
+                .andExpect(jsonPath("$.data.tickSize").value("0.01000000"))
+                .andExpect(jsonPath("$.data.stepSize").value("0.00001000"))
+                .andExpect(jsonPath("$.data.minQuantity").value("0.00001000"))
+                .andExpect(jsonPath("$.data.maxQuantity").value("100.00000000"))
+                .andExpect(jsonPath("$.data.minPrice").value("1000.00000000"))
+                .andExpect(jsonPath("$.data.maxPrice").value("1000000.00000000"))
+                .andExpect(jsonPath("$.data.minNotional").value("5.00000000"))
+                .andExpect(jsonPath("$.data.makerFeeRate").value("0.001000"))
+                .andExpect(jsonPath("$.data.takerFeeRate").value("0.001000"));
+    }
+
+    @Test
+    @DisplayName(
+            "GET /pairs/{symbol} normalizes lowercase and hyphenated symbol (btc-usdt -> BTC_USDT)")
+    void shouldNormalizeSymbolOnGetPairBySymbol() throws Exception {
+        mockMvc.perform(get("/pairs/btc-usdt").accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.data.symbol").value("BTC_USDT"))
+                .andExpect(jsonPath("$.data.displaySymbol").value("BTC/USDT"));
+    }
+
+    @Test
+    @DisplayName("GET /pairs/{symbol} returns 200 OK for HALTED trading pair")
+    void shouldReturnHaltedTradingPairOnGetPairBySymbol() throws Exception {
+        UUID haltedId = UUID.fromString("01930000-0000-7000-8000-000000000098");
+        jdbcTemplate.update(
+                """
+                INSERT INTO trading_pairs (
+                    id, symbol, base_asset, quote_asset, status, price_precision, quantity_precision,
+                    tick_size, step_size, min_quantity, min_notional, maker_fee_rate, taker_fee_rate,
+                    created_at, updated_at
+                ) VALUES (?, 'DOT_USDT', 'DOT', 'USDT', 'HALTED', 4, 2, 0.00010000, 0.01000000, 0.01000000, 5.00000000, 0.001000, 0.001000, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                ON CONFLICT (symbol) DO NOTHING
+                """,
+                haltedId);
+
+        try {
+            mockMvc.perform(get("/pairs/dot-usdt").accept(MediaType.APPLICATION_JSON))
+                    .andExpect(status().isOk())
+                    .andExpect(content().contentType(MediaType.APPLICATION_JSON))
+                    .andExpect(jsonPath("$.data.symbol").value("DOT_USDT"))
+                    .andExpect(jsonPath("$.data.displaySymbol").value("DOT/USDT"))
+                    .andExpect(jsonPath("$.data.status").value("HALTED"));
+        } finally {
+            jdbcTemplate.update("DELETE FROM trading_pairs WHERE id = ?", haltedId);
+        }
+    }
+
+    @Test
+    @DisplayName("GET /pairs/{symbol} returns standardized RFC 7807 404 for unknown symbol")
+    void shouldReturnStandardizedRfc7807NotFoundForUnknownSymbol() throws Exception {
+        mockMvc.perform(get("/pairs/UNKNOWN_PAIR").accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isNotFound())
+                .andExpect(content().contentType(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.status").value(404))
+                .andExpect(jsonPath("$.code").value("TRADING_PAIR_NOT_FOUND"))
+                .andExpect(jsonPath("$.message").value("Trading pair not found: UNKNOWN_PAIR"))
+                .andExpect(jsonPath("$.path").value("/pairs/UNKNOWN_PAIR"))
+                .andExpect(jsonPath("$.traceId").isNotEmpty())
+                .andExpect(jsonPath("$.timestamp").isNumber());
+    }
 }

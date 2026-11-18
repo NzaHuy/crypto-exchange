@@ -8,6 +8,7 @@ import static org.mockito.Mockito.when;
 import com.cryptoexchange.trading.domain.TradingPair;
 import com.cryptoexchange.trading.domain.TradingPairStatus;
 import java.util.List;
+import java.util.Optional;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -36,5 +37,26 @@ class TradingPairRepositoryTest {
 
         assertThat(activePairs).containsExactly(pair);
         verify(repository).findByStatusOrderBySymbolAsc(TradingPairStatus.TRADING);
+    }
+
+    @Test
+    @DisplayName("TradingPairRepository interface contract declares findBySymbol")
+    void shouldDeclareFindBySymbolMethod() throws NoSuchMethodException {
+        var method = TradingPairRepository.class.getMethod("findBySymbol", String.class);
+        assertThat(method).isNotNull();
+        assertThat(method.getReturnType()).isEqualTo(Optional.class);
+    }
+
+    @Test
+    @DisplayName("TradingPairRepository mock verifies findBySymbol invocation")
+    void shouldQueryBySymbol() {
+        TradingPairRepository repository = mock(TradingPairRepository.class);
+        TradingPair pair = mock(TradingPair.class);
+        when(repository.findBySymbol("BTC_USDT")).thenReturn(Optional.of(pair));
+
+        var result = repository.findBySymbol("BTC_USDT");
+
+        assertThat(result).contains(pair);
+        verify(repository).findBySymbol("BTC_USDT");
     }
 }
