@@ -32,13 +32,15 @@ public class WalletController {
      *
      * @param userId authenticated user identifier extracted from security context
      * @param request validated deposit request payload
-     * @return 201 Created with transaction record wrapped in ApiResponse envelope
+     * @return 201 Created on fresh deposit, or 200 OK on idempotent replay with transaction
+     *     envelope
      */
     @PostMapping({"/api/v1/wallet/deposit", "/deposit"})
     public ResponseEntity<ApiResponse<DepositResponse>> deposit(
             @AuthenticationPrincipal UUID userId, @Valid @RequestBody DepositRequest request) {
         DepositResult result = walletService.deposit(userId, request);
-        return ResponseEntity.status(HttpStatus.CREATED)
+        HttpStatus status = result.newlyCreated() ? HttpStatus.CREATED : HttpStatus.OK;
+        return ResponseEntity.status(status)
                 .body(ApiResponse.ok(new DepositResponse(result.transaction())));
     }
 }

@@ -10,12 +10,12 @@ import java.util.UUID;
  * @param id primary key identifier (UUID v7)
  * @param userId owner user identifier
  * @param asset asset currency code
- * @param entryType ledger entry classification (e.g. DEPOSIT, WITHDRAWAL)
+ * @param entryType ledger entry classification
  * @param amount positive transaction magnitude
  * @param direction financial flow direction (CREDIT or DEBIT)
  * @param balanceAfter available balance snapshot immediately following the entry
  * @param lockedAfter locked balance snapshot immediately following the entry
- * @param sourceType originating entity classification (e.g. TRANSACTION, ORDER)
+ * @param sourceType originating entity classification
  * @param sourceId originating entity identifier for full 1-to-1 audit trail
  * @param description optional human-readable operational description
  * @param createdAt creation timestamp
@@ -24,12 +24,12 @@ public record LedgerEntry(
         UUID id,
         UUID userId,
         String asset,
-        String entryType,
+        LedgerEntryType entryType,
         BigDecimal amount,
-        String direction,
+        LedgerDirection direction,
         BigDecimal balanceAfter,
         BigDecimal lockedAfter,
-        String sourceType,
+        LedgerSourceType sourceType,
         String sourceId,
         String description,
         Instant createdAt) {}

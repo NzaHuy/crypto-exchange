@@ -8,8 +8,13 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.cryptoexchange.wallet.domain.Balance;
+import com.cryptoexchange.wallet.domain.LedgerDirection;
 import com.cryptoexchange.wallet.domain.LedgerEntry;
+import com.cryptoexchange.wallet.domain.LedgerEntryType;
+import com.cryptoexchange.wallet.domain.LedgerSourceType;
 import com.cryptoexchange.wallet.domain.Transaction;
+import com.cryptoexchange.wallet.domain.TransactionStatus;
+import com.cryptoexchange.wallet.domain.TransactionType;
 import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -117,12 +122,12 @@ class WalletRepositoryTest {
                         id,
                         userId,
                         "USDT",
-                        "DEPOSIT",
+                        LedgerEntryType.DEPOSIT,
                         new BigDecimal("500"),
-                        "CREDIT",
+                        LedgerDirection.CREDIT,
                         new BigDecimal("500"),
                         BigDecimal.ZERO,
-                        "TRANSACTION",
+                        LedgerSourceType.TRANSACTION,
                         "tx-123",
                         "Test description",
                         now);
@@ -157,11 +162,11 @@ class WalletRepositoryTest {
                 new Transaction(
                         id,
                         userId,
-                        "DEPOSIT",
+                        TransactionType.DEPOSIT,
                         "ETH",
                         new BigDecimal("2.5"),
                         BigDecimal.ZERO,
-                        "COMPLETED",
+                        TransactionStatus.COMPLETED,
                         "tx-eth-1",
                         now,
                         now);
@@ -193,19 +198,19 @@ class WalletRepositoryTest {
                 new Transaction(
                         UUID.randomUUID(),
                         userId,
-                        "DEPOSIT",
+                        TransactionType.DEPOSIT,
                         "USDT",
                         new BigDecimal("100"),
                         BigDecimal.ZERO,
-                        "COMPLETED",
+                        TransactionStatus.COMPLETED,
                         txHash,
                         Instant.now(),
                         Instant.now());
 
-        when(jdbcTemplate.query(anyString(), any(RowMapper.class), eq(userId), eq(txHash)))
+        when(jdbcTemplate.query(anyString(), any(RowMapper.class), eq(txHash)))
                 .thenReturn(List.of(tx));
 
-        Optional<Transaction> result = repository.findCompletedTransactionByTxHash(userId, txHash);
+        Optional<Transaction> result = repository.findCompletedTransactionByTxHash(txHash);
 
         assertThat(result).contains(tx);
     }
@@ -214,13 +219,12 @@ class WalletRepositoryTest {
     @DisplayName("findCompletedTransactionByTxHash should return empty Optional if not found")
     @SuppressWarnings("unchecked")
     void findCompletedTransactionByTxHash_empty() {
-        UUID userId = UUID.randomUUID();
         String txHash = "non-existent";
 
-        when(jdbcTemplate.query(anyString(), any(RowMapper.class), eq(userId), eq(txHash)))
+        when(jdbcTemplate.query(anyString(), any(RowMapper.class), eq(txHash)))
                 .thenReturn(List.of());
 
-        Optional<Transaction> result = repository.findCompletedTransactionByTxHash(userId, txHash);
+        Optional<Transaction> result = repository.findCompletedTransactionByTxHash(txHash);
 
         assertThat(result).isEmpty();
     }
@@ -254,9 +258,9 @@ class WalletRepositoryTest {
         assertThat(balance.available()).isEqualByComparingTo("100.00000000");
 
         // Now test transaction row mapper
-        repository.findCompletedTransactionByTxHash(userId, "hash-1");
+        repository.findCompletedTransactionByTxHash("hash-1");
         ArgumentCaptor<RowMapper<Transaction>> txCaptor = ArgumentCaptor.forClass(RowMapper.class);
-        verify(jdbcTemplate).query(anyString(), txCaptor.capture(), eq(userId), eq("hash-1"));
+        verify(jdbcTemplate).query(anyString(), txCaptor.capture(), eq("hash-1"));
 
         UUID txId = UUID.randomUUID();
         when(resultSet.getObject("id", UUID.class)).thenReturn(txId);
@@ -269,7 +273,7 @@ class WalletRepositoryTest {
         Transaction transaction = txCaptor.getValue().mapRow(resultSet, 1);
         assertThat(transaction).isNotNull();
         assertThat(transaction.id()).isEqualTo(txId);
-        assertThat(transaction.type()).isEqualTo("DEPOSIT");
-        assertThat(transaction.status()).isEqualTo("COMPLETED");
+        assertThat(transaction.type()).isEqualTo(TransactionType.DEPOSIT);
+        assertThat(transaction.status()).isEqualTo(TransactionStatus.COMPLETED);
     }
 }

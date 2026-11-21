@@ -18,7 +18,6 @@ import com.cryptoexchange.wallet.repository.WalletRepository;
 import com.github.f4b6a3.uuid.UuidCreator;
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -60,13 +59,14 @@ public class WalletService {
         Objects.requireNonNull(userId, "userId must not be null");
         Objects.requireNonNull(request, "request must not be null");
 
-        String rawAsset =
-                request.asset() != null ? request.asset().trim().toUpperCase(Locale.ROOT) : "";
-        if (!SupportedAsset.isSupported(rawAsset)) {
-            throw new BusinessException(
-                    ErrorCode.INVALID_INPUT, "Unsupported asset: " + request.asset());
-        }
-        String asset = SupportedAsset.fromString(rawAsset).orElseThrow().name();
+        SupportedAsset supportedAsset =
+                SupportedAsset.fromString(request.asset())
+                        .orElseThrow(
+                                () ->
+                                        new BusinessException(
+                                                ErrorCode.INVALID_INPUT,
+                                                "Unsupported asset: " + request.asset()));
+        String asset = supportedAsset.name();
 
         BigDecimal amount = request.amount();
         if (amount.compareTo(BigDecimal.ZERO) <= 0) {
@@ -88,13 +88,19 @@ public class WalletService {
         // presented
         if (txHash != null) {
             Optional<Transaction> existing =
-                    walletRepository.findCompletedTransactionByTxHash(userId, txHash);
+                    walletRepository.findCompletedTransactionByTxHash(txHash);
             if (existing.isPresent()) {
+                Transaction existingTx = existing.get();
+                if (!existingTx.userId().equals(userId)) {
+                    throw new BusinessException(
+                            ErrorCode.DUPLICATE_RESOURCE,
+                            "Transaction hash already processed for another account");
+                }
                 log.info(
                         "Idempotent deposit request detected for user {} and txHash {}. Returning existing record.",
                         userId,
                         txHash);
-                return new DepositResult(toTransactionResponse(existing.get()), false);
+                return new DepositResult(toTransactionResponse(existingTx), false);
             }
         }
 
@@ -106,11 +112,11 @@ public class WalletService {
                 new Transaction(
                         transactionId,
                         userId,
-                        TransactionType.DEPOSIT.name(),
+                        TransactionType.DEPOSIT,
                         asset,
                         amount,
                         ZERO_FEE,
-                        TransactionStatus.COMPLETED.name(),
+                        TransactionStatus.COMPLETED,
                         txHash,
                         now,
                         now);
@@ -128,12 +134,12 @@ public class WalletService {
                         ledgerEntryId,
                         userId,
                         asset,
-                        LedgerEntryType.DEPOSIT.name(),
+                        LedgerEntryType.DEPOSIT,
                         amount,
-                        LedgerDirection.CREDIT.name(),
+                        LedgerDirection.CREDIT,
                         updatedBalance.available(),
                         updatedBalance.locked(),
-                        LedgerSourceType.TRANSACTION.name(),
+                        LedgerSourceType.TRANSACTION,
                         transactionId.toString(),
                         "Deposit credited to available balance",
                         now);
@@ -154,11 +160,11 @@ public class WalletService {
         return new TransactionResponse(
                 transaction.id(),
                 transaction.userId(),
-                transaction.type(),
+                transaction.type().name(),
                 transaction.asset(),
                 transaction.amount(),
                 transaction.fee(),
-                transaction.status(),
+                transaction.status().name(),
                 transaction.txHash(),
                 transaction.createdAt(),
                 transaction.updatedAt());

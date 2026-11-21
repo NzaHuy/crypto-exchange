@@ -3,12 +3,15 @@ package com.cryptoexchange.wallet.repository;
 import com.cryptoexchange.wallet.domain.Balance;
 import com.cryptoexchange.wallet.domain.LedgerEntry;
 import com.cryptoexchange.wallet.domain.Transaction;
+import com.cryptoexchange.wallet.domain.TransactionStatus;
+import com.cryptoexchange.wallet.domain.TransactionType;
 import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.dao.EmptyResultDataAccessException;
@@ -17,8 +20,8 @@ import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
 
 /**
- * Data access repository for balances, append-only financial ledger entries, and user transactions.
- * Uses atomic SQL constructs to guarantee race-condition-free financial operations.
+ * Data access repository managing balances, append-only financial ledger entries, and user
+ * transactions via atomic PostgreSQL queries.
  */
 @Repository
 public class WalletRepository {
@@ -61,7 +64,7 @@ public class WalletRepository {
             """
             SELECT id, user_id, type, asset, amount, fee, status, tx_hash, created_at, updated_at
             FROM transactions
-            WHERE user_id = ? AND tx_hash = ? AND status = 'COMPLETED'
+            WHERE tx_hash = ? AND status = 'COMPLETED'
             LIMIT 1
             """;
 
@@ -72,30 +75,32 @@ public class WalletRepository {
     private final JdbcTemplate jdbcTemplate;
 
     public WalletRepository(JdbcTemplate jdbcTemplate) {
-        this.jdbcTemplate = jdbcTemplate;
+        this.jdbcTemplate = Objects.requireNonNull(jdbcTemplate, "jdbcTemplate must not be null");
     }
 
     /**
-     * Atomically creates or increments a user's asset balance using PostgreSQL native ON CONFLICT
-     * upsert.
+     * Executes an atomic PostgreSQL native upsert on the balances table.
      *
-     * @param id default balance ID if a new balance row is inserted (UUID v7)
-     * @param userId owner user identifier
+     * <p>If a row for {@code (user_id, asset)} does not exist, inserts a new row. If it already
+     * exists, increments {@code available} by {@code amount} and bumps {@code version}.
+     *
+     * @param defaultId UUID identifier for the row if newly inserted
+     * @param userId user identifier
      * @param asset asset currency code
-     * @param amount amount to add to available balance
-     * @return updated Balance snapshot returned directly from the atomic operation
+     * @param amount positive amount to credit
+     * @return updated or inserted Balance record
      */
-    public Balance upsertBalance(UUID id, UUID userId, String asset, BigDecimal amount) {
+    public Balance upsertBalance(UUID defaultId, UUID userId, String asset, BigDecimal amount) {
         return jdbcTemplate.queryForObject(
-                UPSERT_BALANCE_SQL, BALANCE_ROW_MAPPER, id, userId, asset, amount);
+                UPSERT_BALANCE_SQL, BALANCE_ROW_MAPPER, defaultId, userId, asset, amount);
     }
 
     /**
-     * Retrieves the current balance for a user and asset, if present.
+     * Finds balance for a specific user and asset.
      *
-     * @param userId owner user identifier
+     * @param userId user identifier
      * @param asset asset currency code
-     * @return Optional containing the Balance if found, or empty
+     * @return Optional containing Balance if present, or empty
      */
     public Optional<Balance> findBalance(UUID userId, String asset) {
         try {
@@ -119,12 +124,12 @@ public class WalletRepository {
                 entry.id(),
                 entry.userId(),
                 entry.asset(),
-                entry.entryType(),
+                entry.entryType().name(),
                 entry.amount(),
-                entry.direction(),
+                entry.direction().name(),
                 entry.balanceAfter(),
                 entry.lockedAfter(),
-                entry.sourceType(),
+                entry.sourceType().name(),
                 entry.sourceId(),
                 entry.description(),
                 Timestamp.from(entry.createdAt()));
@@ -140,30 +145,26 @@ public class WalletRepository {
                 INSERT_TRANSACTION_SQL,
                 transaction.id(),
                 transaction.userId(),
-                transaction.type(),
+                transaction.type().name(),
                 transaction.asset(),
                 transaction.amount(),
                 transaction.fee(),
-                transaction.status(),
+                transaction.status().name(),
                 transaction.txHash(),
                 Timestamp.from(transaction.createdAt()),
                 Timestamp.from(transaction.updatedAt()));
     }
 
     /**
-     * Finds an existing completed transaction by user ID and external txHash for idempotency.
+     * Finds an existing completed transaction globally by external txHash for idempotency.
      *
-     * @param userId owner user identifier
      * @param txHash external transaction hash or client idempotency reference
      * @return Optional containing Transaction if found, or empty
      */
-    public Optional<Transaction> findCompletedTransactionByTxHash(UUID userId, String txHash) {
+    public Optional<Transaction> findCompletedTransactionByTxHash(String txHash) {
         List<Transaction> transactions =
                 jdbcTemplate.query(
-                        FIND_COMPLETED_TRANSACTION_BY_TX_HASH_SQL,
-                        TRANSACTION_ROW_MAPPER,
-                        userId,
-                        txHash);
+                        FIND_COMPLETED_TRANSACTION_BY_TX_HASH_SQL, TRANSACTION_ROW_MAPPER, txHash);
         return transactions.isEmpty() ? Optional.empty() : Optional.of(transactions.getFirst());
     }
 
@@ -183,11 +184,11 @@ public class WalletRepository {
         return new Transaction(
                 rs.getObject("id", UUID.class),
                 rs.getObject("user_id", UUID.class),
-                rs.getString("type"),
+                TransactionType.valueOf(rs.getString("type")),
                 rs.getString("asset"),
                 rs.getBigDecimal("amount"),
                 rs.getBigDecimal("fee"),
-                rs.getString("status"),
+                TransactionStatus.valueOf(rs.getString("status")),
                 rs.getString("tx_hash"),
                 toInstant(rs.getTimestamp("created_at")),
                 toInstant(rs.getTimestamp("updated_at")));

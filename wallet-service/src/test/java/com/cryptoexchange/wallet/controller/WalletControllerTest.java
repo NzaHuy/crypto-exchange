@@ -68,17 +68,7 @@ class WalletControllerTest {
         DepositRequest request =
                 new DepositRequest("USDT", new BigDecimal("10000.00000000"), "tx-hash-1");
         TransactionResponse txResponse =
-                new TransactionResponse(
-                        UUID.randomUUID(),
-                        testUserId,
-                        "DEPOSIT",
-                        "USDT",
-                        new BigDecimal("10000.00000000"),
-                        BigDecimal.ZERO,
-                        "COMPLETED",
-                        "tx-hash-1",
-                        Instant.now(),
-                        Instant.now());
+                buildTransactionResponse("USDT", new BigDecimal("10000.00000000"), "tx-hash-1");
 
         when(walletService.deposit(eq(testUserId), any(DepositRequest.class)))
                 .thenReturn(new DepositResult(txResponse, true));
@@ -101,22 +91,12 @@ class WalletControllerTest {
     }
 
     @Test
-    @DisplayName("POST /deposit should return 201 Created on idempotent replay")
-    void deposit_idempotentReplay_returns201Created() throws Exception {
+    @DisplayName("POST /deposit should return 200 OK on idempotent replay")
+    void deposit_idempotentReplay_returns200Ok() throws Exception {
         DepositRequest request =
                 new DepositRequest("USDT", new BigDecimal("10000.00000000"), "tx-hash-1");
         TransactionResponse txResponse =
-                new TransactionResponse(
-                        UUID.randomUUID(),
-                        testUserId,
-                        "DEPOSIT",
-                        "USDT",
-                        new BigDecimal("10000.00000000"),
-                        BigDecimal.ZERO,
-                        "COMPLETED",
-                        "tx-hash-1",
-                        Instant.now(),
-                        Instant.now());
+                buildTransactionResponse("USDT", new BigDecimal("10000.00000000"), "tx-hash-1");
 
         when(walletService.deposit(eq(testUserId), any(DepositRequest.class)))
                 .thenReturn(new DepositResult(txResponse, false));
@@ -126,7 +106,7 @@ class WalletControllerTest {
                                 .header(HeaderConstants.X_USER_ID, testUserId.toString())
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(objectMapper.writeValueAsString(request)))
-                .andExpect(status().isCreated())
+                .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.transaction.id").value(txResponse.id().toString()))
                 .andExpect(jsonPath("$.data.transaction.status").value("COMPLETED"));
     }
@@ -136,17 +116,7 @@ class WalletControllerTest {
     void deposit_directPath_returns201Created() throws Exception {
         DepositRequest request = new DepositRequest("BTC", new BigDecimal("0.50000000"), null);
         TransactionResponse txResponse =
-                new TransactionResponse(
-                        UUID.randomUUID(),
-                        testUserId,
-                        "DEPOSIT",
-                        "BTC",
-                        new BigDecimal("0.50000000"),
-                        BigDecimal.ZERO,
-                        "COMPLETED",
-                        null,
-                        Instant.now(),
-                        Instant.now());
+                buildTransactionResponse("BTC", new BigDecimal("0.50000000"), null);
 
         when(walletService.deposit(eq(testUserId), any(DepositRequest.class)))
                 .thenReturn(new DepositResult(txResponse, true));
@@ -189,5 +159,20 @@ class WalletControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
                 .andExpect(jsonPath("$.errors[0].field").value("amount"));
+    }
+
+    private TransactionResponse buildTransactionResponse(
+            String asset, BigDecimal amount, String txHash) {
+        return new TransactionResponse(
+                UUID.randomUUID(),
+                testUserId,
+                "DEPOSIT",
+                asset,
+                amount,
+                BigDecimal.ZERO,
+                "COMPLETED",
+                txHash,
+                Instant.now(),
+                Instant.now());
     }
 }

@@ -9,11 +9,11 @@ import java.util.UUID;
  *
  * @param id primary key identifier (UUID v7)
  * @param userId owner user identifier
- * @param type transaction classification (e.g. DEPOSIT, WITHDRAWAL)
+ * @param type transaction classification
  * @param asset asset currency code
  * @param amount positive transaction quantity
  * @param fee transaction fee deducted
- * @param status transaction lifecycle status (e.g. COMPLETED, PENDING, FAILED, CANCELLED)
+ * @param status transaction lifecycle status
  * @param txHash optional external blockchain hash or client reference
  * @param createdAt creation timestamp
  * @param updatedAt last update timestamp
@@ -21,11 +21,11 @@ import java.util.UUID;
 public record Transaction(
         UUID id,
         UUID userId,
-        String type,
+        TransactionType type,
         String asset,
         BigDecimal amount,
         BigDecimal fee,
-        String status,
+        TransactionStatus status,
         String txHash,
         Instant createdAt,
         Instant updatedAt) {}

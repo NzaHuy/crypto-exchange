@@ -11,8 +11,13 @@ import static org.mockito.Mockito.when;
 import com.cryptoexchange.common.enums.ErrorCode;
 import com.cryptoexchange.common.exception.BusinessException;
 import com.cryptoexchange.wallet.domain.Balance;
+import com.cryptoexchange.wallet.domain.LedgerDirection;
 import com.cryptoexchange.wallet.domain.LedgerEntry;
+import com.cryptoexchange.wallet.domain.LedgerEntryType;
+import com.cryptoexchange.wallet.domain.LedgerSourceType;
 import com.cryptoexchange.wallet.domain.Transaction;
+import com.cryptoexchange.wallet.domain.TransactionStatus;
+import com.cryptoexchange.wallet.domain.TransactionType;
 import com.cryptoexchange.wallet.dto.DepositRequest;
 import com.cryptoexchange.wallet.dto.DepositResult;
 import com.cryptoexchange.wallet.dto.TransactionResponse;
@@ -49,7 +54,7 @@ class WalletServiceTest {
         DepositRequest request =
                 new DepositRequest("USDT", new BigDecimal("10000.00000000"), "tx-hash-123");
 
-        when(walletRepository.findCompletedTransactionByTxHash(userId, "tx-hash-123"))
+        when(walletRepository.findCompletedTransactionByTxHash("tx-hash-123"))
                 .thenReturn(Optional.empty());
 
         Balance balanceSnapshot =
@@ -88,7 +93,7 @@ class WalletServiceTest {
         verify(walletRepository).insertTransaction(txCaptor.capture());
         Transaction savedTx = txCaptor.getValue();
         assertThat(savedTx.userId()).isEqualTo(userId);
-        assertThat(savedTx.type()).isEqualTo("DEPOSIT");
+        assertThat(savedTx.type()).isEqualTo(TransactionType.DEPOSIT);
         assertThat(savedTx.amount()).isEqualByComparingTo("10000.00000000");
 
         // Verify ledger entry was recorded
@@ -96,12 +101,12 @@ class WalletServiceTest {
         verify(walletRepository).insertLedgerEntry(ledgerCaptor.capture());
         LedgerEntry savedLedger = ledgerCaptor.getValue();
         assertThat(savedLedger.userId()).isEqualTo(userId);
-        assertThat(savedLedger.entryType()).isEqualTo("DEPOSIT");
-        assertThat(savedLedger.direction()).isEqualTo("CREDIT");
+        assertThat(savedLedger.entryType()).isEqualTo(LedgerEntryType.DEPOSIT);
+        assertThat(savedLedger.direction()).isEqualTo(LedgerDirection.CREDIT);
         assertThat(savedLedger.amount()).isEqualByComparingTo("10000.00000000");
         assertThat(savedLedger.balanceAfter()).isEqualByComparingTo("10000.00000000");
         assertThat(savedLedger.lockedAfter()).isEqualByComparingTo("0.00000000");
-        assertThat(savedLedger.sourceType()).isEqualTo("TRANSACTION");
+        assertThat(savedLedger.sourceType()).isEqualTo(LedgerSourceType.TRANSACTION);
         assertThat(savedLedger.sourceId()).isEqualTo(savedTx.id().toString());
     }
 
@@ -130,7 +135,7 @@ class WalletServiceTest {
 
         assertThat(result.newlyCreated()).isTrue();
         assertThat(result.transaction().txHash()).isNull();
-        verify(walletRepository, never()).findCompletedTransactionByTxHash(any(), any());
+        verify(walletRepository, never()).findCompletedTransactionByTxHash(any());
     }
 
     @Test
@@ -144,16 +149,16 @@ class WalletServiceTest {
                 new Transaction(
                         UUID.randomUUID(),
                         userId,
-                        "DEPOSIT",
+                        TransactionType.DEPOSIT,
                         "USDT",
                         new BigDecimal("500.00000000"),
                         BigDecimal.ZERO,
-                        "COMPLETED",
+                        TransactionStatus.COMPLETED,
                         txHash,
                         Instant.now().minusSeconds(60),
                         Instant.now().minusSeconds(60));
 
-        when(walletRepository.findCompletedTransactionByTxHash(userId, txHash))
+        when(walletRepository.findCompletedTransactionByTxHash(txHash))
                 .thenReturn(Optional.of(existingTx));
 
         DepositResult result = walletService.deposit(userId, request);
@@ -162,6 +167,43 @@ class WalletServiceTest {
         TransactionResponse response = result.transaction();
         assertThat(response.id()).isEqualTo(existingTx.id());
         assertThat(response.txHash()).isEqualTo(txHash);
+        verify(walletRepository, never()).insertTransaction(any());
+        verify(walletRepository, never()).upsertBalance(any(), any(), any(), any());
+        verify(walletRepository, never()).insertLedgerEntry(any());
+    }
+
+    @Test
+    @DisplayName("Should reject idempotent request when txHash was processed for a different user")
+    void deposit_idempotentReplay_differentUser_throwsDuplicateResource() {
+        UUID userId = UUID.randomUUID();
+        UUID otherUserId = UUID.randomUUID();
+        String txHash = "0xalreadyprocessedbyother";
+        DepositRequest request = new DepositRequest("USDT", new BigDecimal("500.00000000"), txHash);
+
+        Transaction existingTx =
+                new Transaction(
+                        UUID.randomUUID(),
+                        otherUserId,
+                        TransactionType.DEPOSIT,
+                        "USDT",
+                        new BigDecimal("500.00000000"),
+                        BigDecimal.ZERO,
+                        TransactionStatus.COMPLETED,
+                        txHash,
+                        Instant.now().minusSeconds(60),
+                        Instant.now().minusSeconds(60));
+
+        when(walletRepository.findCompletedTransactionByTxHash(txHash))
+                .thenReturn(Optional.of(existingTx));
+
+        assertThatThrownBy(() -> walletService.deposit(userId, request))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("Transaction hash already processed for another account")
+                .satisfies(
+                        ex ->
+                                assertThat(((BusinessException) ex).getErrorCode())
+                                        .isEqualTo(ErrorCode.DUPLICATE_RESOURCE));
+
         verify(walletRepository, never()).insertTransaction(any());
         verify(walletRepository, never()).upsertBalance(any(), any(), any(), any());
         verify(walletRepository, never()).insertLedgerEntry(any());

@@ -1,6 +1,7 @@
 package com.cryptoexchange.wallet;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -43,8 +44,7 @@ class WalletDepositIT extends AbstractWalletIT {
             "IT-01: Deposit 10,000 USDT creates balance, ledger CREDIT entry, and transaction row")
     void it01_deposit10000Usdt_createsBalanceAndLedgerEntry() throws Exception {
         UUID userId = UUID.randomUUID();
-        DepositRequest request =
-                new DepositRequest(USDT, new BigDecimal("10000.00000000"), "0xtx-hash-initial");
+        DepositRequest request = new DepositRequest(USDT, new BigDecimal("10000.00000000"), null);
 
         MvcResult result =
                 mockMvc.perform(
@@ -59,7 +59,7 @@ class WalletDepositIT extends AbstractWalletIT {
                         .andExpect(jsonPath("$.data.transaction.amount").value("10000.00000000"))
                         .andExpect(jsonPath("$.data.transaction.fee").value("0.00000000"))
                         .andExpect(jsonPath("$.data.transaction.status").value("COMPLETED"))
-                        .andExpect(jsonPath("$.data.transaction.txHash").value("0xtx-hash-initial"))
+                        .andExpect(jsonPath("$.data.transaction.txHash").value(nullValue()))
                         .andReturn();
 
         JsonNode root = objectMapper.readTree(result.getResponse().getContentAsString());
@@ -101,7 +101,7 @@ class WalletDepositIT extends AbstractWalletIT {
         assertThat((BigDecimal) txRow.get("amount")).isEqualByComparingTo("10000.00000000");
         assertThat((BigDecimal) txRow.get("fee")).isEqualByComparingTo("0.00000000");
         assertThat(txRow.get("status")).isEqualTo("COMPLETED");
-        assertThat(txRow.get("tx_hash")).isEqualTo("0xtx-hash-initial");
+        assertThat(txRow.get("tx_hash")).isNull();
     }
 
     @Test
@@ -188,7 +188,7 @@ class WalletDepositIT extends AbstractWalletIT {
                                         .header(HeaderConstants.X_USER_ID, userId.toString())
                                         .contentType(MediaType.APPLICATION_JSON)
                                         .content(objectMapper.writeValueAsString(request)))
-                        .andExpect(status().isCreated())
+                        .andExpect(status().isOk())
                         .andReturn();
 
         JsonNode firstNode = objectMapper.readTree(firstResult.getResponse().getContentAsString());
@@ -333,5 +333,41 @@ class WalletDepositIT extends AbstractWalletIT {
                                 .content(objectMapper.writeValueAsString(req2)))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_AMOUNT"));
+    }
+
+    @Test
+    @DisplayName(
+            "IT-07: Deposit with txHash already processed for another account returns HTTP 409 Conflict")
+    void it07_duplicateTxHashDifferentUser_returns409Conflict() throws Exception {
+        UUID user1 = UUID.randomUUID();
+        UUID user2 = UUID.randomUUID();
+        String sharedTxHash = "0xblockchain-shared-txhash-12345";
+        DepositRequest req1 =
+                new DepositRequest(USDT, new BigDecimal("100.00000000"), sharedTxHash);
+        DepositRequest req2 =
+                new DepositRequest(USDT, new BigDecimal("200.00000000"), sharedTxHash);
+
+        // User 1 deposits successfully -> 201 Created
+        mockMvc.perform(
+                        post("/deposit")
+                                .header(HeaderConstants.X_USER_ID, user1.toString())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(req1)))
+                .andExpect(status().isCreated());
+
+        // User 2 tries to reuse the same txHash -> 409 Conflict
+        mockMvc.perform(
+                        post("/deposit")
+                                .header(HeaderConstants.X_USER_ID, user2.toString())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(req2)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("DUPLICATE_RESOURCE"));
+
+        // Verify user 2 has no balance record
+        Integer user2BalanceCount =
+                jdbcTemplate.queryForObject(
+                        "SELECT count(*) FROM balances WHERE user_id = ?", Integer.class, user2);
+        assertThat(user2BalanceCount).isEqualTo(0);
     }
 }
