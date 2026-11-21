@@ -12,6 +12,7 @@ import it.unimi.dsi.fastutil.longs.LongComparator;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.UUID;
 
 /**
  * In-memory order book for a single trading pair using FastUtil primitive collections. Uses
@@ -277,6 +278,56 @@ public class OrderBook {
         }
         PriceBucket bestBucket = opposingSide.get(opposingSide.firstLongKey());
         return (bestBucket != null) ? bestBucket.getHead() : null;
+    }
+
+    /**
+     * Inspects whether there is sufficient resting volume on the opposing book side to completely
+     * fill an incoming taker order at or better than its limit price, excluding resting orders
+     * belonging to the same user (Self-Trade Prevention).
+     *
+     * <p>Executes in zero-GC mode by directly traversing intrusive PriceBucket nodes and
+     * short-circuiting as soon as accumulated volume satisfies requiredQuantity.
+     *
+     * @param takerSide side of the incoming taker order (BUY or SELL)
+     * @param takerPrice limit price of the incoming taker order
+     * @param requiredQuantity total quantity needed to fill the order
+     * @param takerUserId user ID of the taker order to exclude from liquidity count (STP)
+     * @return true if opposing liquidity at acceptable prices >= requiredQuantity, false otherwise
+     */
+    public boolean hasSufficientLiquidity(
+            OrderSide takerSide, long takerPrice, long requiredQuantity, UUID takerUserId) {
+        if (requiredQuantity <= 0) {
+            return true;
+        }
+        Long2ObjectRBTreeMap<PriceBucket> opposingSide = (takerSide == OrderSide.BUY) ? asks : bids;
+        if (opposingSide.isEmpty()) {
+            return false;
+        }
+
+        long accumulatedVolume = 0L;
+        for (Long2ObjectMap.Entry<PriceBucket> entry : opposingSide.long2ObjectEntrySet()) {
+            long price = entry.getLongKey();
+            if (takerSide == OrderSide.BUY && price > takerPrice) {
+                break;
+            }
+            if (takerSide == OrderSide.SELL && price < takerPrice) {
+                break;
+            }
+
+            PriceBucket bucket = entry.getValue();
+            Order node = bucket.head;
+            while (node != null) {
+                if (takerUserId == null || !takerUserId.equals(node.getUserId())) {
+                    if (requiredQuantity - accumulatedVolume <= node.getRemainingQuantity()) {
+                        return true;
+                    }
+                    accumulatedVolume += node.getRemainingQuantity();
+                }
+                node = node.next;
+            }
+        }
+
+        return false;
     }
 
     /**

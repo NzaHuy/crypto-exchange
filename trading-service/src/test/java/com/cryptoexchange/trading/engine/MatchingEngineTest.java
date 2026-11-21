@@ -588,4 +588,387 @@ class MatchingEngineTest {
             assertThat(orderBook.getBestAsk()).isEqualTo(62_000 * FixedPoint.SCALE);
         }
     }
+
+    @Nested
+    @DisplayName("time in force policies (IOC and FOK)")
+    class TimeInForceTests {
+
+        @Test
+        @DisplayName("IOC with full liquidity fully fills with FILLED status without resting")
+        void takerIocFullFill() {
+            UUID maker = UUID.randomUUID();
+            UUID taker = UUID.randomUUID();
+            long price = 60_000 * FixedPoint.SCALE;
+            long qty = 2 * FixedPoint.SCALE;
+
+            createRestingAsk(1L, maker, price, qty, 100L);
+            Order takerBuy =
+                    createOrder(
+                            2L,
+                            taker,
+                            OrderSide.BUY,
+                            price,
+                            qty,
+                            TimeInForce.IOC,
+                            OrderStatus.NEW,
+                            200L);
+
+            MatchResult result = engine.processOrder(takerBuy);
+
+            assertThat(result.trades()).hasSize(1);
+            assertThat(result.restedOnBook()).isFalse();
+            assertThat(takerBuy.getStatus()).isEqualTo(OrderStatus.FILLED);
+            assertThat(takerBuy.getFilledQuantity()).isEqualTo(qty);
+            assertThat(takerBuy.getRemainingQuantity()).isEqualTo(0L);
+            assertThat(orderBook.totalOrdersCount()).isEqualTo(0);
+        }
+
+        @Test
+        @DisplayName("IOC with empty book expires with 0 trades and untouched remainder")
+        void takerIocZeroFillEmptyBook() {
+            UUID taker = UUID.randomUUID();
+            long price = 60_000 * FixedPoint.SCALE;
+            long qty = FixedPoint.SCALE;
+
+            Order takerBuy =
+                    createOrder(
+                            1L,
+                            taker,
+                            OrderSide.BUY,
+                            price,
+                            qty,
+                            TimeInForce.IOC,
+                            OrderStatus.NEW,
+                            100L);
+
+            MatchResult result = engine.processOrder(takerBuy);
+
+            assertThat(result.trades()).isEmpty();
+            assertThat(result.cancelledMakers()).isEmpty();
+            assertThat(result.restedOnBook()).isFalse();
+            assertThat(takerBuy.getStatus()).isEqualTo(OrderStatus.EXPIRED);
+            assertThat(takerBuy.getFilledQuantity()).isEqualTo(0L);
+            assertThat(takerBuy.getRemainingQuantity()).isEqualTo(qty);
+            assertThat(orderBook.totalOrdersCount()).isEqualTo(0);
+        }
+
+        @Test
+        @DisplayName("IOC with price mismatch expires with 0 trades without resting on book")
+        void takerIocZeroFillPriceMismatched() {
+            UUID maker = UUID.randomUUID();
+            UUID taker = UUID.randomUUID();
+
+            createRestingAsk(1L, maker, 62_000 * FixedPoint.SCALE, FixedPoint.SCALE, 100L);
+            Order takerBuy =
+                    createOrder(
+                            2L,
+                            taker,
+                            OrderSide.BUY,
+                            60_000 * FixedPoint.SCALE,
+                            FixedPoint.SCALE,
+                            TimeInForce.IOC,
+                            OrderStatus.NEW,
+                            200L);
+
+            MatchResult result = engine.processOrder(takerBuy);
+
+            assertThat(result.trades()).isEmpty();
+            assertThat(result.restedOnBook()).isFalse();
+            assertThat(takerBuy.getStatus()).isEqualTo(OrderStatus.EXPIRED);
+            assertThat(takerBuy.getFilledQuantity()).isEqualTo(0L);
+            assertThat(takerBuy.getRemainingQuantity()).isEqualTo(FixedPoint.SCALE);
+            assertThat(orderBook.totalOrdersCount()).isEqualTo(1);
+        }
+
+        @Test
+        @DisplayName("IOC cancels maker on STP and matches remaining liquidity, remainder expires")
+        void takerIocWithStp() {
+            UUID sameUser = UUID.randomUUID();
+            UUID otherUser = UUID.randomUUID();
+            long price = 60_000 * FixedPoint.SCALE;
+
+            createRestingAsk(1L, sameUser, price, FixedPoint.SCALE, 100L);
+            createRestingAsk(2L, otherUser, price, 2 * FixedPoint.SCALE, 200L);
+
+            Order takerBuy =
+                    createOrder(
+                            3L,
+                            sameUser,
+                            OrderSide.BUY,
+                            price,
+                            4 * FixedPoint.SCALE,
+                            TimeInForce.IOC,
+                            OrderStatus.NEW,
+                            300L);
+
+            MatchResult result = engine.processOrder(takerBuy);
+
+            assertThat(result.cancelledMakers()).hasSize(1);
+            assertThat(result.cancelledMakers().get(0).getOrderId()).isEqualTo(1L);
+            assertThat(result.trades()).hasSize(1);
+            assertThat(result.trades().get(0).quantity()).isEqualByComparingTo("2.00000000");
+            assertThat(result.restedOnBook()).isFalse();
+            assertThat(takerBuy.getStatus()).isEqualTo(OrderStatus.EXPIRED);
+            assertThat(takerBuy.getFilledQuantity()).isEqualTo(2 * FixedPoint.SCALE);
+            assertThat(takerBuy.getRemainingQuantity()).isEqualTo(2 * FixedPoint.SCALE);
+            assertThat(orderBook.totalOrdersCount()).isEqualTo(0);
+        }
+
+        @Test
+        @DisplayName("FOK with sufficient liquidity on single level fully fills")
+        void takerFokFullFillSingleLevel() {
+            UUID maker = UUID.randomUUID();
+            UUID taker = UUID.randomUUID();
+            long price = 60_000 * FixedPoint.SCALE;
+
+            createRestingAsk(1L, maker, price, 5 * FixedPoint.SCALE, 100L);
+            Order takerBuy =
+                    createOrder(
+                            2L,
+                            taker,
+                            OrderSide.BUY,
+                            price,
+                            3 * FixedPoint.SCALE,
+                            TimeInForce.FOK,
+                            OrderStatus.NEW,
+                            200L);
+
+            MatchResult result = engine.processOrder(takerBuy);
+
+            assertThat(result.trades()).hasSize(1);
+            assertThat(result.restedOnBook()).isFalse();
+            assertThat(takerBuy.getStatus()).isEqualTo(OrderStatus.FILLED);
+            assertThat(takerBuy.getFilledQuantity()).isEqualTo(3 * FixedPoint.SCALE);
+            assertThat(takerBuy.getRemainingQuantity()).isEqualTo(0L);
+
+            Order remainingMaker = orderBook.getOrder(1L);
+            assertThat(remainingMaker.getRemainingQuantity()).isEqualTo(2 * FixedPoint.SCALE);
+            assertThat(remainingMaker.getStatus()).isEqualTo(OrderStatus.PARTIALLY_FILLED);
+        }
+
+        @Test
+        @DisplayName(
+                "FOK with multi-level crossing liquidity sweeps all levels and fills with price improvement")
+        void takerFokFullFillMultiLevel() {
+            UUID maker1 = UUID.randomUUID();
+            UUID maker2 = UUID.randomUUID();
+            UUID maker3 = UUID.randomUUID();
+            UUID taker = UUID.randomUUID();
+
+            createRestingAsk(1L, maker1, 59_000 * FixedPoint.SCALE, 2 * FixedPoint.SCALE, 100L);
+            createRestingAsk(2L, maker2, 60_000 * FixedPoint.SCALE, 3 * FixedPoint.SCALE, 200L);
+            createRestingAsk(3L, maker3, 61_000 * FixedPoint.SCALE, 4 * FixedPoint.SCALE, 300L);
+
+            Order takerBuy =
+                    createOrder(
+                            4L,
+                            taker,
+                            OrderSide.BUY,
+                            61_000 * FixedPoint.SCALE,
+                            7 * FixedPoint.SCALE,
+                            TimeInForce.FOK,
+                            OrderStatus.NEW,
+                            400L);
+
+            MatchResult result = engine.processOrder(takerBuy);
+
+            assertThat(result.trades()).hasSize(3);
+            assertThat(result.restedOnBook()).isFalse();
+            assertThat(takerBuy.getStatus()).isEqualTo(OrderStatus.FILLED);
+            assertThat(takerBuy.getFilledQuantity()).isEqualTo(7 * FixedPoint.SCALE);
+            assertThat(takerBuy.getRemainingQuantity()).isEqualTo(0L);
+
+            // Verify price improvement on cheaper levels
+            TradeExecutedEvent trade1 = result.trades().get(0);
+            assertThat(trade1.price()).isEqualByComparingTo("59000.00000000");
+            assertThat(trade1.taker().releasedQuoteAmount()).isNotNull();
+
+            TradeExecutedEvent trade2 = result.trades().get(1);
+            assertThat(trade2.price()).isEqualByComparingTo("60000.00000000");
+            assertThat(trade2.taker().releasedQuoteAmount()).isNotNull();
+
+            Order ask3 = orderBook.getOrder(3L);
+            assertThat(ask3.getRemainingQuantity()).isEqualTo(2 * FixedPoint.SCALE);
+            assertThat(orderBook.totalOrdersCount()).isEqualTo(1);
+        }
+
+        @Test
+        @DisplayName("FOK with insufficient liquidity is REJECTED with 0 trades and book untouched")
+        void takerFokInsufficientLiquidityRejectsWithoutTrades() {
+            UUID maker = UUID.randomUUID();
+            UUID taker = UUID.randomUUID();
+            long price = 60_000 * FixedPoint.SCALE;
+
+            createRestingAsk(1L, maker, price, 2 * FixedPoint.SCALE, 100L);
+            Order takerBuy =
+                    createOrder(
+                            2L,
+                            taker,
+                            OrderSide.BUY,
+                            price,
+                            5 * FixedPoint.SCALE,
+                            TimeInForce.FOK,
+                            OrderStatus.NEW,
+                            200L);
+
+            MatchResult result = engine.processOrder(takerBuy);
+
+            assertThat(result.trades()).isEmpty();
+            assertThat(result.cancelledMakers()).isEmpty();
+            assertThat(result.restedOnBook()).isFalse();
+            assertThat(takerBuy.getStatus()).isEqualTo(OrderStatus.REJECTED);
+            assertThat(takerBuy.getFilledQuantity()).isEqualTo(0L);
+            assertThat(takerBuy.getRemainingQuantity()).isEqualTo(5 * FixedPoint.SCALE);
+
+            // Maker on book remains untouched
+            Order restingMaker = orderBook.getOrder(1L);
+            assertThat(restingMaker.getRemainingQuantity()).isEqualTo(2 * FixedPoint.SCALE);
+            assertThat(restingMaker.getStatus()).isEqualTo(OrderStatus.NEW);
+            assertThat(orderBook.totalOrdersCount()).isEqualTo(1);
+        }
+
+        @Test
+        @DisplayName("FOK on empty book is REJECTED immediately")
+        void takerFokEmptyBookRejects() {
+            UUID taker = UUID.randomUUID();
+            Order takerBuy =
+                    createOrder(
+                            1L,
+                            taker,
+                            OrderSide.BUY,
+                            60_000 * FixedPoint.SCALE,
+                            FixedPoint.SCALE,
+                            TimeInForce.FOK,
+                            OrderStatus.NEW,
+                            100L);
+
+            MatchResult result = engine.processOrder(takerBuy);
+
+            assertThat(result.trades()).isEmpty();
+            assertThat(result.restedOnBook()).isFalse();
+            assertThat(takerBuy.getStatus()).isEqualTo(OrderStatus.REJECTED);
+            assertThat(takerBuy.getFilledQuantity()).isEqualTo(0L);
+            assertThat(takerBuy.getRemainingQuantity()).isEqualTo(FixedPoint.SCALE);
+        }
+
+        @Test
+        @DisplayName(
+                "FOK with same-user makers excludes self-maker: if total non-self is insufficient, REJECTS and leaves self-maker untouched")
+        void takerFokWithSelfMakersInsufficientLiquidity() {
+            UUID userA = UUID.randomUUID();
+            UUID userB = UUID.randomUUID();
+            long price = 60_000 * FixedPoint.SCALE;
+
+            createRestingAsk(1L, userA, price, 3 * FixedPoint.SCALE, 100L);
+            createRestingAsk(2L, userB, price, 2 * FixedPoint.SCALE, 200L);
+
+            // User A requests 4 BTC. Total on book is 5 BTC, but non-self is only 2 BTC ->
+            // Insufficient!
+            Order takerBuy =
+                    createOrder(
+                            3L,
+                            userA,
+                            OrderSide.BUY,
+                            price,
+                            4 * FixedPoint.SCALE,
+                            TimeInForce.FOK,
+                            OrderStatus.NEW,
+                            300L);
+
+            MatchResult result = engine.processOrder(takerBuy);
+
+            assertThat(result.trades()).isEmpty();
+            assertThat(result.cancelledMakers()).isEmpty();
+            assertThat(result.restedOnBook()).isFalse();
+            assertThat(takerBuy.getStatus()).isEqualTo(OrderStatus.REJECTED);
+            assertThat(takerBuy.getFilledQuantity()).isEqualTo(0L);
+
+            // BOTH makers remain on the book completely untouched!
+            assertThat(orderBook.totalOrdersCount()).isEqualTo(2);
+            assertThat(orderBook.getOrder(1L).getStatus()).isEqualTo(OrderStatus.NEW);
+            assertThat(orderBook.getOrder(2L).getStatus()).isEqualTo(OrderStatus.NEW);
+        }
+
+        @Test
+        @DisplayName(
+                "FOK with same-user makers: if non-self liquidity is sufficient, cancels self-maker via STP and fills against others")
+        void takerFokWithSelfMakersSufficientLiquidity() {
+            UUID userA = UUID.randomUUID();
+            UUID userB = UUID.randomUUID();
+            long price = 60_000 * FixedPoint.SCALE;
+
+            createRestingAsk(1L, userA, price, 2 * FixedPoint.SCALE, 100L);
+            createRestingAsk(2L, userB, price, 5 * FixedPoint.SCALE, 200L);
+
+            // User A requests 4 BTC. Non-self is 5 BTC -> Sufficient!
+            Order takerBuy =
+                    createOrder(
+                            3L,
+                            userA,
+                            OrderSide.BUY,
+                            price,
+                            4 * FixedPoint.SCALE,
+                            TimeInForce.FOK,
+                            OrderStatus.NEW,
+                            300L);
+
+            MatchResult result = engine.processOrder(takerBuy);
+
+            assertThat(result.cancelledMakers()).hasSize(1);
+            assertThat(result.cancelledMakers().get(0).getOrderId()).isEqualTo(1L);
+            assertThat(result.trades()).hasSize(1);
+            assertThat(result.trades().get(0).quantity()).isEqualByComparingTo("4.00000000");
+            assertThat(result.restedOnBook()).isFalse();
+            assertThat(takerBuy.getStatus()).isEqualTo(OrderStatus.FILLED);
+            assertThat(takerBuy.getFilledQuantity()).isEqualTo(4 * FixedPoint.SCALE);
+            assertThat(takerBuy.getRemainingQuantity()).isEqualTo(0L);
+
+            Order remainingAsk = orderBook.getOrder(2L);
+            assertThat(remainingAsk.getRemainingQuantity()).isEqualTo(FixedPoint.SCALE);
+        }
+
+        @Test
+        @DisplayName("SELL FOK matches bids when sufficient and rejects when insufficient")
+        void sellTakerFokExecutionAndRejection() {
+            UUID maker = UUID.randomUUID();
+            UUID taker = UUID.randomUUID();
+            long price = 60_000 * FixedPoint.SCALE;
+
+            createRestingBid(1L, maker, price, 3 * FixedPoint.SCALE, 100L);
+
+            // Insufficient SELL FOK: asks for 4 BTC, only 3 available
+            Order takerSellInsufficient =
+                    createOrder(
+                            2L,
+                            taker,
+                            OrderSide.SELL,
+                            price,
+                            4 * FixedPoint.SCALE,
+                            TimeInForce.FOK,
+                            OrderStatus.NEW,
+                            200L);
+
+            MatchResult rejResult = engine.processOrder(takerSellInsufficient);
+            assertThat(rejResult.trades()).isEmpty();
+            assertThat(takerSellInsufficient.getStatus()).isEqualTo(OrderStatus.REJECTED);
+            assertThat(orderBook.getOrder(1L).getStatus()).isEqualTo(OrderStatus.NEW);
+
+            // Sufficient SELL FOK: asks for 3 BTC, exactly 3 available
+            Order takerSellSufficient =
+                    createOrder(
+                            3L,
+                            taker,
+                            OrderSide.SELL,
+                            price,
+                            3 * FixedPoint.SCALE,
+                            TimeInForce.FOK,
+                            OrderStatus.NEW,
+                            300L);
+
+            MatchResult fillResult = engine.processOrder(takerSellSufficient);
+            assertThat(fillResult.trades()).hasSize(1);
+            assertThat(takerSellSufficient.getStatus()).isEqualTo(OrderStatus.FILLED);
+            assertThat(orderBook.totalOrdersCount()).isEqualTo(0);
+        }
+    }
 }

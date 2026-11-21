@@ -108,6 +108,21 @@ public final class MatchingEngine {
                             + takerOrder.getStatus());
         }
 
+        // FOK (Fill-Or-Kill) Two-Phase Pre-Check: reject upfront if opposing liquidity is
+        // insufficient
+        if (takerOrder.getTimeInForce() == TimeInForce.FOK) {
+            boolean hasLiquidity =
+                    orderBook.hasSufficientLiquidity(
+                            takerOrder.getSide(),
+                            takerOrder.getPrice(),
+                            takerOrder.getRemainingQuantity(),
+                            takerOrder.getUserId());
+            if (!hasLiquidity) {
+                takerOrder.setStatus(OrderStatus.REJECTED);
+                return new MatchResult(takerOrder, List.of(), List.of(), false);
+            }
+        }
+
         List<TradeExecutedEvent> trades = new ArrayList<>();
         List<Order> cancelledMakers = new ArrayList<>();
 
