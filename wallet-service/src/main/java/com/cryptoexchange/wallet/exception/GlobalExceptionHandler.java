@@ -1,17 +1,14 @@
 package com.cryptoexchange.wallet.exception;
 
-import com.cryptoexchange.common.constant.HeaderConstants;
 import com.cryptoexchange.common.enums.ErrorCode;
 import com.cryptoexchange.common.exception.BusinessException;
 import com.cryptoexchange.common.response.ApiErrorResponse;
 import com.cryptoexchange.common.response.ValidationError;
-import io.micrometer.tracing.Span;
+import com.cryptoexchange.wallet.security.TraceIdResolver;
 import io.micrometer.tracing.Tracer;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.UUID;
-import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -32,7 +29,6 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 public class GlobalExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
-    private static final Pattern SAFE_TRACE_ID_PATTERN = Pattern.compile("^[a-zA-Z0-9_-]{1,64}$");
 
     private final ObjectProvider<Tracer> tracerProvider;
 
@@ -179,20 +175,6 @@ public class GlobalExceptionHandler {
     }
 
     private String resolveTraceId(HttpServletRequest request) {
-        String incomingTrace = request.getHeader(HeaderConstants.X_TRACE_ID);
-        if (incomingTrace != null && !incomingTrace.isBlank()) {
-            String trimmed = incomingTrace.trim();
-            if (SAFE_TRACE_ID_PATTERN.matcher(trimmed).matches()) {
-                return trimmed;
-            }
-        }
-        Tracer tracer = tracerProvider.getIfAvailable();
-        if (tracer != null) {
-            Span currentSpan = tracer.currentSpan();
-            if (currentSpan != null) {
-                return currentSpan.context().traceId();
-            }
-        }
-        return UUID.randomUUID().toString().replace("-", "");
+        return TraceIdResolver.resolveTraceId(request, tracerProvider);
     }
 }

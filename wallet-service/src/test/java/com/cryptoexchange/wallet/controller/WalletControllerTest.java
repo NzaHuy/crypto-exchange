@@ -101,8 +101,8 @@ class WalletControllerTest {
     }
 
     @Test
-    @DisplayName("POST /deposit should return 200 OK on idempotent replay")
-    void deposit_idempotentReplay_returns200Ok() throws Exception {
+    @DisplayName("POST /deposit should return 201 Created on idempotent replay")
+    void deposit_idempotentReplay_returns201Created() throws Exception {
         DepositRequest request =
                 new DepositRequest("USDT", new BigDecimal("10000.00000000"), "tx-hash-1");
         TransactionResponse txResponse =
@@ -126,7 +126,7 @@ class WalletControllerTest {
                                 .header(HeaderConstants.X_USER_ID, testUserId.toString())
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(objectMapper.writeValueAsString(request)))
-                .andExpect(status().isOk())
+                .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.data.transaction.id").value(txResponse.id().toString()))
                 .andExpect(jsonPath("$.data.transaction.status").value("COMPLETED"));
     }

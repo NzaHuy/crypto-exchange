@@ -3,8 +3,14 @@ package com.cryptoexchange.wallet.service;
 import com.cryptoexchange.common.enums.ErrorCode;
 import com.cryptoexchange.common.exception.BusinessException;
 import com.cryptoexchange.wallet.domain.Balance;
+import com.cryptoexchange.wallet.domain.LedgerDirection;
 import com.cryptoexchange.wallet.domain.LedgerEntry;
+import com.cryptoexchange.wallet.domain.LedgerEntryType;
+import com.cryptoexchange.wallet.domain.LedgerSourceType;
+import com.cryptoexchange.wallet.domain.SupportedAsset;
 import com.cryptoexchange.wallet.domain.Transaction;
+import com.cryptoexchange.wallet.domain.TransactionStatus;
+import com.cryptoexchange.wallet.domain.TransactionType;
 import com.cryptoexchange.wallet.dto.DepositRequest;
 import com.cryptoexchange.wallet.dto.DepositResult;
 import com.cryptoexchange.wallet.dto.TransactionResponse;
@@ -15,7 +21,6 @@ import java.time.Instant;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -30,12 +35,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class WalletService {
 
     private static final Logger log = LoggerFactory.getLogger(WalletService.class);
-    private static final Set<String> SUPPORTED_ASSETS = Set.of("BTC", "ETH", "SOL", "USDT");
     private static final int MAX_SCALE = 8;
-    private static final String TYPE_DEPOSIT = "DEPOSIT";
-    private static final String DIRECTION_CREDIT = "CREDIT";
-    private static final String SOURCE_TRANSACTION = "TRANSACTION";
-    private static final String STATUS_COMPLETED = "COMPLETED";
     private static final BigDecimal ZERO_FEE = new BigDecimal("0.00000000");
 
     private final WalletRepository walletRepository;
@@ -60,10 +60,13 @@ public class WalletService {
         Objects.requireNonNull(userId, "userId must not be null");
         Objects.requireNonNull(request, "request must not be null");
 
-        String asset = request.asset().trim().toUpperCase(Locale.ROOT);
-        if (!SUPPORTED_ASSETS.contains(asset)) {
-            throw new BusinessException(ErrorCode.INVALID_INPUT, "Unsupported asset: " + asset);
+        String rawAsset =
+                request.asset() != null ? request.asset().trim().toUpperCase(Locale.ROOT) : "";
+        if (!SupportedAsset.isSupported(rawAsset)) {
+            throw new BusinessException(
+                    ErrorCode.INVALID_INPUT, "Unsupported asset: " + request.asset());
         }
+        String asset = SupportedAsset.fromString(rawAsset).orElseThrow().name();
 
         BigDecimal amount = request.amount();
         if (amount.compareTo(BigDecimal.ZERO) <= 0) {
@@ -103,11 +106,11 @@ public class WalletService {
                 new Transaction(
                         transactionId,
                         userId,
-                        TYPE_DEPOSIT,
+                        TransactionType.DEPOSIT.name(),
                         asset,
                         amount,
                         ZERO_FEE,
-                        STATUS_COMPLETED,
+                        TransactionStatus.COMPLETED.name(),
                         txHash,
                         now,
                         now);
@@ -125,12 +128,12 @@ public class WalletService {
                         ledgerEntryId,
                         userId,
                         asset,
-                        TYPE_DEPOSIT,
+                        LedgerEntryType.DEPOSIT.name(),
                         amount,
-                        DIRECTION_CREDIT,
+                        LedgerDirection.CREDIT.name(),
                         updatedBalance.available(),
                         updatedBalance.locked(),
-                        SOURCE_TRANSACTION,
+                        LedgerSourceType.TRANSACTION.name(),
                         transactionId.toString(),
                         "Deposit credited to available balance",
                         now);

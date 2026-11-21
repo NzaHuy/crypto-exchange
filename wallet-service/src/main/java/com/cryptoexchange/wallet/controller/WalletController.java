@@ -28,19 +28,17 @@ public class WalletController {
      * Processes an account deposit, crediting the user's available balance and appending to the
      * financial ledger journal.
      *
-     * <p>Mapped to /deposit (rewritten by API Gateway from /api/v1/wallet/deposit) and
-     * /api/v1/wallet/deposit directly.
+     * <p>Mapped to /api/v1/wallet/deposit (spec canonical) and /deposit (rewritten by API Gateway).
      *
      * @param userId authenticated user identifier extracted from security context
      * @param request validated deposit request payload
-     * @return 201 Created on new deposit, or 200 OK on idempotent replay with transaction envelope
+     * @return 201 Created with transaction record wrapped in ApiResponse envelope
      */
-    @PostMapping({"/deposit", "/api/v1/wallet/deposit"})
+    @PostMapping({"/api/v1/wallet/deposit", "/deposit"})
     public ResponseEntity<ApiResponse<DepositResponse>> deposit(
             @AuthenticationPrincipal UUID userId, @Valid @RequestBody DepositRequest request) {
         DepositResult result = walletService.deposit(userId, request);
-        HttpStatus status = result.newlyCreated() ? HttpStatus.CREATED : HttpStatus.OK;
-        return ResponseEntity.status(status)
+        return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.ok(new DepositResponse(result.transaction())));
     }
 }

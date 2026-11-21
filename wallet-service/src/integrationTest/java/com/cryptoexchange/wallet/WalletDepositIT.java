@@ -188,7 +188,7 @@ class WalletDepositIT extends AbstractWalletIT {
                                         .header(HeaderConstants.X_USER_ID, userId.toString())
                                         .contentType(MediaType.APPLICATION_JSON)
                                         .content(objectMapper.writeValueAsString(request)))
-                        .andExpect(status().isOk())
+                        .andExpect(status().isCreated())
                         .andReturn();
 
         JsonNode firstNode = objectMapper.readTree(firstResult.getResponse().getContentAsString());
