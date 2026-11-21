@@ -48,6 +48,12 @@ class OrderBookTest {
         return createOrder(orderId, OrderSide.SELL, price, quantity, timestamp);
     }
 
+    private Order createOrderWithUser(
+            long orderId, UUID userId, OrderSide side, long price, long quantity, long timestamp) {
+        return new Order(
+                orderId, UUID.randomUUID(), userId, SYMBOL, side, price, quantity, timestamp);
+    }
+
     @Nested
     @DisplayName("add resting limit order")
     class AddOrderTests {
@@ -814,6 +820,221 @@ class OrderBookTest {
             assertThatThrownBy(() -> orderBook.removeMaker(unregistered))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("not in the order book");
+        }
+    }
+
+    @Nested
+    @DisplayName("liquidity pre-check (FOK support)")
+    class LiquidityPreCheckTests {
+
+        @Test
+        @DisplayName("zero or negative required quantity returns true immediately")
+        void zeroOrNegativeQuantityReturnsTrue() {
+            assertThat(
+                            orderBook.hasSufficientLiquidity(
+                                    OrderSide.BUY,
+                                    60_000 * FixedPoint.SCALE,
+                                    0L,
+                                    UUID.randomUUID()))
+                    .isTrue();
+            assertThat(
+                            orderBook.hasSufficientLiquidity(
+                                    OrderSide.SELL,
+                                    60_000 * FixedPoint.SCALE,
+                                    -100L,
+                                    UUID.randomUUID()))
+                    .isTrue();
+        }
+
+        @Test
+        @DisplayName("hasSufficientLiquidity(Order) evaluates order and throws on null")
+        void orderObjectLiquidityCheck() {
+            assertThatThrownBy(() -> orderBook.hasSufficientLiquidity(null))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("takerOrder must not be null");
+
+            orderBook.addRestingOrder(
+                    createSellOrder(1L, 60_000 * FixedPoint.SCALE, FixedPoint.SCALE, 100L));
+            Order takerBuy = createBuyOrder(2L, 60_000 * FixedPoint.SCALE, FixedPoint.SCALE, 200L);
+            assertThat(orderBook.hasSufficientLiquidity(takerBuy)).isTrue();
+        }
+
+        @Test
+        @DisplayName("empty book returns false")
+        void emptyBookReturnsFalse() {
+            assertThat(
+                            orderBook.hasSufficientLiquidity(
+                                    OrderSide.BUY,
+                                    60_000 * FixedPoint.SCALE,
+                                    FixedPoint.SCALE,
+                                    UUID.randomUUID()))
+                    .isFalse();
+            assertThat(
+                            orderBook.hasSufficientLiquidity(
+                                    OrderSide.SELL,
+                                    60_000 * FixedPoint.SCALE,
+                                    FixedPoint.SCALE,
+                                    UUID.randomUUID()))
+                    .isFalse();
+        }
+
+        @Test
+        @DisplayName("BUY taker checks asks ascending and respects taker limit price")
+        void buyTakerChecksAsks() {
+            orderBook.addRestingOrder(
+                    createSellOrder(1L, 60_000 * FixedPoint.SCALE, FixedPoint.SCALE, 100L));
+            orderBook.addRestingOrder(
+                    createSellOrder(2L, 61_000 * FixedPoint.SCALE, 2 * FixedPoint.SCALE, 200L));
+
+            UUID takerUser = UUID.randomUUID();
+
+            // At price 61_000, both levels qualify (1 + 2 = 3 BTC)
+            assertThat(
+                            orderBook.hasSufficientLiquidity(
+                                    OrderSide.BUY,
+                                    61_000 * FixedPoint.SCALE,
+                                    3 * FixedPoint.SCALE,
+                                    takerUser))
+                    .isTrue();
+
+            // At price 60_000, only first level qualifies (1 BTC available)
+            assertThat(
+                            orderBook.hasSufficientLiquidity(
+                                    OrderSide.BUY,
+                                    60_000 * FixedPoint.SCALE,
+                                    FixedPoint.SCALE,
+                                    takerUser))
+                    .isTrue();
+            assertThat(
+                            orderBook.hasSufficientLiquidity(
+                                    OrderSide.BUY,
+                                    60_000 * FixedPoint.SCALE,
+                                    FixedPoint.SCALE + 1,
+                                    takerUser))
+                    .isFalse();
+
+            // At price 59_000, no ask qualifies
+            assertThat(
+                            orderBook.hasSufficientLiquidity(
+                                    OrderSide.BUY, 59_000 * FixedPoint.SCALE, 1L, takerUser))
+                    .isFalse();
+        }
+
+        @Test
+        @DisplayName("SELL taker checks bids descending and respects taker limit price")
+        void sellTakerChecksBids() {
+            orderBook.addRestingOrder(
+                    createBuyOrder(1L, 60_000 * FixedPoint.SCALE, 2 * FixedPoint.SCALE, 100L));
+            orderBook.addRestingOrder(
+                    createBuyOrder(2L, 59_000 * FixedPoint.SCALE, 3 * FixedPoint.SCALE, 200L));
+
+            UUID takerUser = UUID.randomUUID();
+
+            // At price 59_000, both levels qualify (2 + 3 = 5 BTC)
+            assertThat(
+                            orderBook.hasSufficientLiquidity(
+                                    OrderSide.SELL,
+                                    59_000 * FixedPoint.SCALE,
+                                    5 * FixedPoint.SCALE,
+                                    takerUser))
+                    .isTrue();
+
+            // At price 60_000, only first level qualifies (2 BTC available)
+            assertThat(
+                            orderBook.hasSufficientLiquidity(
+                                    OrderSide.SELL,
+                                    60_000 * FixedPoint.SCALE,
+                                    2 * FixedPoint.SCALE,
+                                    takerUser))
+                    .isTrue();
+            assertThat(
+                            orderBook.hasSufficientLiquidity(
+                                    OrderSide.SELL,
+                                    60_000 * FixedPoint.SCALE,
+                                    2 * FixedPoint.SCALE + 1,
+                                    takerUser))
+                    .isFalse();
+
+            // At price 61_000, no bid qualifies
+            assertThat(
+                            orderBook.hasSufficientLiquidity(
+                                    OrderSide.SELL, 61_000 * FixedPoint.SCALE, 1L, takerUser))
+                    .isFalse();
+        }
+
+        @Test
+        @DisplayName("excludes same user maker orders from liquidity count for STP")
+        void excludesSameUserMakerOrders() {
+            UUID userA = UUID.randomUUID();
+            UUID userB = UUID.randomUUID();
+
+            orderBook.addRestingOrder(
+                    createOrderWithUser(
+                            1L,
+                            userA,
+                            OrderSide.SELL,
+                            60_000 * FixedPoint.SCALE,
+                            3 * FixedPoint.SCALE,
+                            100L));
+            orderBook.addRestingOrder(
+                    createOrderWithUser(
+                            2L,
+                            userB,
+                            OrderSide.SELL,
+                            60_000 * FixedPoint.SCALE,
+                            2 * FixedPoint.SCALE,
+                            200L));
+
+            // User A checking: User A's 3 BTC excluded, only User B's 2 BTC counts
+            assertThat(
+                            orderBook.hasSufficientLiquidity(
+                                    OrderSide.BUY,
+                                    60_000 * FixedPoint.SCALE,
+                                    2 * FixedPoint.SCALE,
+                                    userA))
+                    .isTrue();
+            assertThat(
+                            orderBook.hasSufficientLiquidity(
+                                    OrderSide.BUY,
+                                    60_000 * FixedPoint.SCALE,
+                                    2 * FixedPoint.SCALE + 1,
+                                    userA))
+                    .isFalse();
+
+            // User B checking: User B's 2 BTC excluded, only User A's 3 BTC counts
+            assertThat(
+                            orderBook.hasSufficientLiquidity(
+                                    OrderSide.BUY,
+                                    60_000 * FixedPoint.SCALE,
+                                    3 * FixedPoint.SCALE,
+                                    userB))
+                    .isTrue();
+            assertThat(
+                            orderBook.hasSufficientLiquidity(
+                                    OrderSide.BUY,
+                                    60_000 * FixedPoint.SCALE,
+                                    4 * FixedPoint.SCALE,
+                                    userB))
+                    .isFalse();
+
+            // User C (neutral) checking: all 5 BTC count
+            UUID userC = UUID.randomUUID();
+            assertThat(
+                            orderBook.hasSufficientLiquidity(
+                                    OrderSide.BUY,
+                                    60_000 * FixedPoint.SCALE,
+                                    5 * FixedPoint.SCALE,
+                                    userC))
+                    .isTrue();
+
+            // Null takerUserId checking: all 5 BTC count
+            assertThat(
+                            orderBook.hasSufficientLiquidity(
+                                    OrderSide.BUY,
+                                    60_000 * FixedPoint.SCALE,
+                                    5 * FixedPoint.SCALE,
+                                    null))
+                    .isTrue();
         }
     }
 }

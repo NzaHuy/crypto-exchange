@@ -141,6 +141,14 @@ public final class MatchingEngine {
                             + takerOrder.getStatus());
         }
 
+        // FOK (Fill-Or-Kill) Two-Phase Pre-Check: reject upfront if opposing liquidity is
+        // insufficient
+        if (takerOrder.getTimeInForce() == TimeInForce.FOK
+                && !orderBook.hasSufficientLiquidity(takerOrder)) {
+            takerOrder.setStatus(OrderStatus.REJECTED);
+            return new MatchResult(takerOrder, List.of(), List.of(), false);
+        }
+
         long effectiveLimitPrice;
         if (takerOrder.isMarket()) {
             Order bestOpposingMaker = orderBook.peekBestMaker(takerOrder.getSide());
@@ -285,25 +293,38 @@ public final class MatchingEngine {
             trades.add(tradeEvent);
         }
 
-        boolean restedOnBook = false;
-        if (takerOrder.getRemainingQuantity() > 0) {
-            if (takerOrder.isMarket()) {
-                if (takerOrder.getFilledQuantity() == 0L) {
-                    takerOrder.setStatus(OrderStatus.REJECTED);
-                } else {
-                    takerOrder.setStatus(OrderStatus.EXPIRED);
-                }
-            } else if (takerOrder.getTimeInForce() == TimeInForce.GTC) {
+        boolean restedOnBook = handlePostMatchRemainder(takerOrder);
+        return new MatchResult(takerOrder, trades, cancelledMakers, restedOnBook);
+    }
+
+    private boolean handlePostMatchRemainder(Order takerOrder) {
+        if (takerOrder.getRemainingQuantity() <= 0) {
+            return false;
+        }
+        if (takerOrder.isMarket()) {
+            if (takerOrder.getFilledQuantity() == 0L) {
+                takerOrder.setStatus(OrderStatus.REJECTED);
+            } else {
+                takerOrder.setStatus(OrderStatus.EXPIRED);
+            }
+            return false;
+        }
+        return switch (takerOrder.getTimeInForce()) {
+            case GTC -> {
                 if (takerOrder.getStatus() == OrderStatus.PENDING_NEW) {
                     takerOrder.setStatus(OrderStatus.NEW);
                 }
                 orderBook.addRestingOrder(takerOrder);
-                restedOnBook = true;
-            } else if (takerOrder.getTimeInForce() == TimeInForce.IOC) {
-                takerOrder.setStatus(OrderStatus.EXPIRED);
+                yield true;
             }
-        }
-
-        return new MatchResult(takerOrder, trades, cancelledMakers, restedOnBook);
+            case IOC -> {
+                takerOrder.setStatus(OrderStatus.EXPIRED);
+                yield false;
+            }
+            case FOK ->
+                    throw new IllegalStateException(
+                            "FOK order cannot have unfulfilled remainder after matching: "
+                                    + takerOrder.getOrderId());
+        };
     }
 }

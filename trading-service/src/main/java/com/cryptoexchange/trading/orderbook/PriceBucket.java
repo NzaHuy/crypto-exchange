@@ -1,6 +1,7 @@
 package com.cryptoexchange.trading.orderbook;
 
 import com.cryptoexchange.common.enums.OrderStatus;
+import java.util.UUID;
 
 /**
  * An intrusive doubly linked list representing a single price level in the order book. Maintains
@@ -144,6 +145,33 @@ final class PriceBucket {
         order.reduceRemainingQuantity(filledQuantity);
         order.setStatus(OrderStatus.PARTIALLY_FILLED);
         this.totalVolume = newTotalVolume;
+    }
+
+    /**
+     * Calculates the fillable volume in this bucket up to requiredQuantity, strictly excluding
+     * orders belonging to takerUserId for Self-Trade Prevention (STP).
+     *
+     * @param maxNeeded maximum volume needed from this bucket
+     * @param takerUserId user ID to exclude from fillable volume count (STP)
+     * @return fillable volume available in this bucket (<= maxNeeded)
+     */
+    long calculateFillableVolume(long maxNeeded, UUID takerUserId) {
+        if (maxNeeded <= 0 || this.head == null) {
+            return 0L;
+        }
+        long fillable = 0L;
+        Order node = this.head;
+        while (node != null) {
+            if (takerUserId == null || !takerUserId.equals(node.getUserId())) {
+                long remaining = node.getRemainingQuantity();
+                if (maxNeeded - fillable <= remaining) {
+                    return maxNeeded;
+                }
+                fillable += remaining;
+            }
+            node = node.next;
+        }
+        return fillable;
     }
 
     /**
