@@ -2,6 +2,9 @@ package com.cryptoexchange.trading.engine;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.cryptoexchange.common.enums.OrderSide;
 import com.cryptoexchange.common.enums.OrderStatus;
@@ -969,6 +972,54 @@ class MatchingEngineTest {
             assertThat(fillResult.trades()).hasSize(1);
             assertThat(takerSellSufficient.getStatus()).isEqualTo(OrderStatus.FILLED);
             assertThat(orderBook.totalOrdersCount()).isEqualTo(0);
+        }
+
+        @Test
+        @DisplayName("GTC order with PENDING_NEW transitions to NEW when resting on book")
+        void gtcPendingNewTransitionsToNewWhenResting() {
+            UUID taker = UUID.randomUUID();
+            Order takerBuy =
+                    createOrder(
+                            1L,
+                            taker,
+                            OrderSide.BUY,
+                            50_000 * FixedPoint.SCALE,
+                            FixedPoint.SCALE,
+                            TimeInForce.GTC,
+                            OrderStatus.PENDING_NEW,
+                            100L);
+
+            MatchResult result = engine.processOrder(takerBuy);
+            assertThat(result.trades()).isEmpty();
+            assertThat(result.restedOnBook()).isTrue();
+            assertThat(takerBuy.getStatus()).isEqualTo(OrderStatus.NEW);
+            assertThat(orderBook.getOrder(1L)).isNotNull();
+        }
+
+        @Test
+        @DisplayName("FOK order throws IllegalStateException if remainder exists after matching")
+        void fokThrowsIllegalStateExceptionIfRemainderExists() {
+            OrderBook mockBook = mock(OrderBook.class);
+            when(mockBook.getSymbol()).thenReturn(SYMBOL);
+            when(mockBook.hasSufficientLiquidity(any(Order.class))).thenReturn(true);
+            when(mockBook.peekBestMaker(any(OrderSide.class))).thenReturn(null);
+            MatchingEngine customEngine = new MatchingEngine(SYMBOL, mockBook, 100L);
+
+            Order fokOrder =
+                    createOrder(
+                            1L,
+                            UUID.randomUUID(),
+                            OrderSide.BUY,
+                            50_000 * FixedPoint.SCALE,
+                            FixedPoint.SCALE,
+                            TimeInForce.FOK,
+                            OrderStatus.NEW,
+                            100L);
+
+            assertThatThrownBy(() -> customEngine.processOrder(fokOrder))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining(
+                            "FOK order cannot have unfulfilled remainder after matching");
         }
     }
 }

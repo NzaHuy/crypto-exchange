@@ -258,11 +258,10 @@ public final class MatchingEngine {
                 takerOrder.setStatus(OrderStatus.EXPIRED);
                 yield false;
             }
-            case FOK -> {
-                // Defensive safeguard: guarantees FOK is rejected if unfulfilled
-                takerOrder.setStatus(OrderStatus.REJECTED);
-                yield false;
-            }
+            case FOK ->
+                    throw new IllegalStateException(
+                            "FOK order cannot have unfulfilled remainder after matching: "
+                                    + takerOrder.getOrderId());
         };
     }
 }
