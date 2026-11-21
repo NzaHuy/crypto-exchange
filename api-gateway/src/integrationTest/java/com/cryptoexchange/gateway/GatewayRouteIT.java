@@ -1,5 +1,6 @@
 package com.cryptoexchange.gateway;
 
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
@@ -157,6 +158,101 @@ class GatewayRouteIT {
                 .isEqualTo("BTC_USDT");
 
         wireMockServer.verify(getRequestedFor(urlEqualTo("/pairs")));
+    }
+
+    @Test
+    @DisplayName("Should rewrite /api/v1/trading/pairs/{symbol} and forward to trading-service")
+    void tradingPairSingleRoute_shouldRewritePathAndForward() {
+        wireMockServer.stubFor(
+                get(urlEqualTo("/pairs/BTC_USDT"))
+                        .willReturn(
+                                okJson(
+                                                "{\"data\":{\"symbol\":\"BTC_USDT\",\"status\":\"TRADING\"}}")
+                                        .withHeader("Content-Type", "application/json")));
+
+        webTestClient
+                .get()
+                .uri("/api/v1/trading/pairs/BTC_USDT")
+                .exchange()
+                .expectStatus()
+                .isOk()
+                .expectBody()
+                .jsonPath("$.data.symbol")
+                .isEqualTo("BTC_USDT")
+                .jsonPath("$.data.status")
+                .isEqualTo("TRADING");
+
+        wireMockServer.verify(getRequestedFor(urlEqualTo("/pairs/BTC_USDT")));
+    }
+
+    @Test
+    @DisplayName(
+            "Should rewrite unnormalized symbol path /api/v1/trading/pairs/btc-usdt and forward to trading-service")
+    void tradingPairSingleRoute_shouldRewriteUnnormalizedSymbolPathAndForward() {
+        wireMockServer.stubFor(
+                get(urlEqualTo("/pairs/btc-usdt"))
+                        .willReturn(
+                                aResponse()
+                                        .withStatus(200)
+                                        .withBody(
+                                                "{\"data\":{\"symbol\":\"BTC_USDT\",\"status\":\"TRADING\"}}")
+                                        .withHeader("Content-Type", "application/json")));
+
+        webTestClient
+                .get()
+                .uri("/api/v1/trading/pairs/btc-usdt")
+                .exchange()
+                .expectStatus()
+                .isOk()
+                .expectBody()
+                .jsonPath("$.data.symbol")
+                .isEqualTo("BTC_USDT")
+                .jsonPath("$.data.status")
+                .isEqualTo("TRADING");
+
+        wireMockServer.verify(getRequestedFor(urlEqualTo("/pairs/btc-usdt")));
+    }
+
+    @Test
+    @DisplayName(
+            "Should forward 404 RFC 7807 problem details when pair not found on trading-service")
+    void tradingPairSingleRoute_shouldForward404WhenNotFound() {
+        wireMockServer.stubFor(
+                get(urlEqualTo("/pairs/UNKNOWN_PAIR"))
+                        .willReturn(
+                                aResponse()
+                                        .withStatus(404)
+                                        .withHeader("Content-Type", "application/json")
+                                        .withBody(
+                                                """
+                                                {
+                                                  "status": 404,
+                                                  "code": "TRADING_PAIR_NOT_FOUND",
+                                                  "message": "Trading pair not found: UNKNOWN_PAIR",
+                                                  "path": "/pairs/UNKNOWN_PAIR",
+                                                  "traceId": "mock-trace-404",
+                                                  "timestamp": 1700000000000,
+                                                  "errors": []
+                                                }
+                                                """)));
+
+        webTestClient
+                .get()
+                .uri("/api/v1/trading/pairs/UNKNOWN_PAIR")
+                .exchange()
+                .expectStatus()
+                .isNotFound()
+                .expectHeader()
+                .contentType(MediaType.APPLICATION_JSON)
+                .expectBody()
+                .jsonPath("$.status")
+                .isEqualTo(404)
+                .jsonPath("$.code")
+                .isEqualTo("TRADING_PAIR_NOT_FOUND")
+                .jsonPath("$.message")
+                .isEqualTo("Trading pair not found: UNKNOWN_PAIR");
+
+        wireMockServer.verify(getRequestedFor(urlEqualTo("/pairs/UNKNOWN_PAIR")));
     }
 
     @Test
