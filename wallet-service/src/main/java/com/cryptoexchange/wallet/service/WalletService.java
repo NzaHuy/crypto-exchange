@@ -6,6 +6,7 @@ import com.cryptoexchange.wallet.domain.Balance;
 import com.cryptoexchange.wallet.domain.LedgerEntry;
 import com.cryptoexchange.wallet.domain.Transaction;
 import com.cryptoexchange.wallet.dto.DepositRequest;
+import com.cryptoexchange.wallet.dto.DepositResult;
 import com.cryptoexchange.wallet.dto.TransactionResponse;
 import com.cryptoexchange.wallet.repository.WalletRepository;
 import com.github.f4b6a3.uuid.UuidCreator;
@@ -52,10 +53,10 @@ public class WalletService {
      *
      * @param userId authenticated user identifier
      * @param request deposit request details
-     * @return transaction response record
+     * @return deposit result encapsulating transaction response record and creation state
      */
     @Transactional
-    public TransactionResponse deposit(UUID userId, DepositRequest request) {
+    public DepositResult deposit(UUID userId, DepositRequest request) {
         Objects.requireNonNull(userId, "userId must not be null");
         Objects.requireNonNull(request, "request must not be null");
 
@@ -90,13 +91,12 @@ public class WalletService {
                         "Idempotent deposit request detected for user {} and txHash {}. Returning existing record.",
                         userId,
                         txHash);
-                return toTransactionResponse(existing.get());
+                return new DepositResult(toTransactionResponse(existing.get()), false);
             }
         }
 
         UUID transactionId = UuidCreator.getTimeOrderedEpoch();
         Instant now = Instant.now();
-        String finalTxHash = (txHash != null) ? txHash : "sim-" + transactionId;
 
         // 1. Record user-facing transaction row
         Transaction transaction =
@@ -108,7 +108,7 @@ public class WalletService {
                         amount,
                         ZERO_FEE,
                         STATUS_COMPLETED,
-                        finalTxHash,
+                        txHash,
                         now,
                         now);
         walletRepository.insertTransaction(transaction);
@@ -144,7 +144,7 @@ public class WalletService {
                 updatedBalance.available(),
                 transactionId);
 
-        return toTransactionResponse(transaction);
+        return new DepositResult(toTransactionResponse(transaction), true);
     }
 
     private static TransactionResponse toTransactionResponse(Transaction transaction) {

@@ -14,6 +14,7 @@ import com.cryptoexchange.wallet.domain.Balance;
 import com.cryptoexchange.wallet.domain.LedgerEntry;
 import com.cryptoexchange.wallet.domain.Transaction;
 import com.cryptoexchange.wallet.dto.DepositRequest;
+import com.cryptoexchange.wallet.dto.DepositResult;
 import com.cryptoexchange.wallet.dto.TransactionResponse;
 import com.cryptoexchange.wallet.repository.WalletRepository;
 import java.math.BigDecimal;
@@ -69,8 +70,11 @@ class WalletServiceTest {
                         eq(new BigDecimal("10000.00000000"))))
                 .thenReturn(balanceSnapshot);
 
-        TransactionResponse response = walletService.deposit(userId, request);
+        DepositResult result = walletService.deposit(userId, request);
 
+        assertThat(result).isNotNull();
+        assertThat(result.newlyCreated()).isTrue();
+        TransactionResponse response = result.transaction();
         assertThat(response).isNotNull();
         assertThat(response.userId()).isEqualTo(userId);
         assertThat(response.asset()).isEqualTo("USDT");
@@ -102,8 +106,8 @@ class WalletServiceTest {
     }
 
     @Test
-    @DisplayName("Should generate simulated txHash when txHash is omitted in request")
-    void deposit_omittedTxHash_generatesSimHash() {
+    @DisplayName("Should preserve null txHash when txHash is omitted in request")
+    void deposit_omittedTxHash_preservesNullTxHash() {
         UUID userId = UUID.randomUUID();
         DepositRequest request = new DepositRequest("BTC", new BigDecimal("1.50000000"), null);
 
@@ -122,9 +126,10 @@ class WalletServiceTest {
                         any(UUID.class), eq(userId), eq("BTC"), eq(new BigDecimal("1.50000000"))))
                 .thenReturn(balanceSnapshot);
 
-        TransactionResponse response = walletService.deposit(userId, request);
+        DepositResult result = walletService.deposit(userId, request);
 
-        assertThat(response.txHash()).startsWith("sim-");
+        assertThat(result.newlyCreated()).isTrue();
+        assertThat(result.transaction().txHash()).isNull();
         verify(walletRepository, never()).findCompletedTransactionByTxHash(any(), any());
     }
 
@@ -151,8 +156,10 @@ class WalletServiceTest {
         when(walletRepository.findCompletedTransactionByTxHash(userId, txHash))
                 .thenReturn(Optional.of(existingTx));
 
-        TransactionResponse response = walletService.deposit(userId, request);
+        DepositResult result = walletService.deposit(userId, request);
 
+        assertThat(result.newlyCreated()).isFalse();
+        TransactionResponse response = result.transaction();
         assertThat(response.id()).isEqualTo(existingTx.id());
         assertThat(response.txHash()).isEqualTo(txHash);
         verify(walletRepository, never()).insertTransaction(any());

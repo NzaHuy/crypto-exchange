@@ -3,7 +3,7 @@ package com.cryptoexchange.wallet.controller;
 import com.cryptoexchange.common.response.ApiResponse;
 import com.cryptoexchange.wallet.dto.DepositRequest;
 import com.cryptoexchange.wallet.dto.DepositResponse;
-import com.cryptoexchange.wallet.dto.TransactionResponse;
+import com.cryptoexchange.wallet.dto.DepositResult;
 import com.cryptoexchange.wallet.service.WalletService;
 import jakarta.validation.Valid;
 import java.util.UUID;
@@ -33,13 +33,14 @@ public class WalletController {
      *
      * @param userId authenticated user identifier extracted from security context
      * @param request validated deposit request payload
-     * @return 201 Created with created transaction record wrapped in ApiResponse envelope
+     * @return 201 Created on new deposit, or 200 OK on idempotent replay with transaction envelope
      */
     @PostMapping({"/deposit", "/api/v1/wallet/deposit"})
     public ResponseEntity<ApiResponse<DepositResponse>> deposit(
             @AuthenticationPrincipal UUID userId, @Valid @RequestBody DepositRequest request) {
-        TransactionResponse transaction = walletService.deposit(userId, request);
-        return ResponseEntity.status(HttpStatus.CREATED)
-                .body(ApiResponse.ok(new DepositResponse(transaction)));
+        DepositResult result = walletService.deposit(userId, request);
+        HttpStatus status = result.newlyCreated() ? HttpStatus.CREATED : HttpStatus.OK;
+        return ResponseEntity.status(status)
+                .body(ApiResponse.ok(new DepositResponse(result.transaction())));
     }
 }

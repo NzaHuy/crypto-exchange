@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.cryptoexchange.common.constant.HeaderConstants;
 import com.cryptoexchange.wallet.dto.DepositRequest;
+import com.cryptoexchange.wallet.dto.DepositResult;
 import com.cryptoexchange.wallet.dto.TransactionResponse;
 import com.cryptoexchange.wallet.exception.GlobalExceptionHandler;
 import com.cryptoexchange.wallet.security.Http401AuthenticationEntryPoint;
@@ -80,7 +81,7 @@ class WalletControllerTest {
                         Instant.now());
 
         when(walletService.deposit(eq(testUserId), any(DepositRequest.class)))
-                .thenReturn(txResponse);
+                .thenReturn(new DepositResult(txResponse, true));
 
         mockMvc.perform(
                         post("/deposit")
@@ -100,6 +101,37 @@ class WalletControllerTest {
     }
 
     @Test
+    @DisplayName("POST /deposit should return 200 OK on idempotent replay")
+    void deposit_idempotentReplay_returns200Ok() throws Exception {
+        DepositRequest request =
+                new DepositRequest("USDT", new BigDecimal("10000.00000000"), "tx-hash-1");
+        TransactionResponse txResponse =
+                new TransactionResponse(
+                        UUID.randomUUID(),
+                        testUserId,
+                        "DEPOSIT",
+                        "USDT",
+                        new BigDecimal("10000.00000000"),
+                        BigDecimal.ZERO,
+                        "COMPLETED",
+                        "tx-hash-1",
+                        Instant.now(),
+                        Instant.now());
+
+        when(walletService.deposit(eq(testUserId), any(DepositRequest.class)))
+                .thenReturn(new DepositResult(txResponse, false));
+
+        mockMvc.perform(
+                        post("/deposit")
+                                .header(HeaderConstants.X_USER_ID, testUserId.toString())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.transaction.id").value(txResponse.id().toString()))
+                .andExpect(jsonPath("$.data.transaction.status").value("COMPLETED"));
+    }
+
+    @Test
     @DisplayName("POST /api/v1/wallet/deposit should also return 201 Created")
     void deposit_directPath_returns201Created() throws Exception {
         DepositRequest request = new DepositRequest("BTC", new BigDecimal("0.50000000"), null);
@@ -112,12 +144,12 @@ class WalletControllerTest {
                         new BigDecimal("0.50000000"),
                         BigDecimal.ZERO,
                         "COMPLETED",
-                        "sim-hash",
+                        null,
                         Instant.now(),
                         Instant.now());
 
         when(walletService.deposit(eq(testUserId), any(DepositRequest.class)))
-                .thenReturn(txResponse);
+                .thenReturn(new DepositResult(txResponse, true));
 
         mockMvc.perform(
                         post("/api/v1/wallet/deposit")
