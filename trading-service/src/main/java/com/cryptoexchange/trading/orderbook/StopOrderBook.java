@@ -216,6 +216,10 @@ public class StopOrderBook {
         return ordersById.get(orderId);
     }
 
+    public boolean isEmpty() {
+        return ordersById.isEmpty();
+    }
+
     public int totalOrdersCount() {
         return ordersById.size();
     }

@@ -233,6 +233,19 @@ public final class Order {
     }
 
     /**
+     * Evaluates whether this stop-limit order is triggered by the given Last Traded Price (LTP).
+     *
+     * @param ltp current Last Traded Price
+     * @return true if stop condition is satisfied, false otherwise
+     */
+    public boolean isTriggeredBy(long ltp) {
+        if (!isStopLimit() || ltp <= 0) {
+            return false;
+        }
+        return (side == OrderSide.BUY) ? (ltp >= stopPrice) : (ltp <= stopPrice);
+    }
+
+    /**
      * Converts a STOP_LIMIT order to an active LIMIT order upon triggering. Transitions status to
      * TRIGGERED.
      *

@@ -47,6 +47,7 @@ public final class MatchingEngine {
     private final int maxTriggerCascade;
     private long tradeSequence;
     private long lastTradedPrice;
+    private final ArrayDeque<Order> triggerQueue = new ArrayDeque<>();
 
     /**
      * Constructs a matching engine for a trading pair with initial trade sequence 0, LTP 0, and
@@ -243,23 +244,14 @@ public final class MatchingEngine {
                         "Incoming STOP_LIMIT order must have UNTRIGGERED status, got: "
                                 + takerOrder.getStatus());
             }
-            if (lastTradedPrice > 0) {
-                if (takerOrder.getSide() == OrderSide.BUY
-                        && takerOrder.getStopPrice() <= lastTradedPrice) {
-                    throw new IllegalArgumentException(
-                            "Stop-buy price "
-                                    + takerOrder.getStopPrice()
-                                    + " would trigger immediately against current LTP "
-                                    + lastTradedPrice);
-                }
-                if (takerOrder.getSide() == OrderSide.SELL
-                        && takerOrder.getStopPrice() >= lastTradedPrice) {
-                    throw new IllegalArgumentException(
-                            "Stop-sell price "
-                                    + takerOrder.getStopPrice()
-                                    + " would trigger immediately against current LTP "
-                                    + lastTradedPrice);
-                }
+            if (lastTradedPrice > 0 && takerOrder.isTriggeredBy(lastTradedPrice)) {
+                String sideStr = (takerOrder.getSide() == OrderSide.BUY) ? "Stop-buy" : "Stop-sell";
+                throw new IllegalArgumentException(
+                        sideStr
+                                + " price "
+                                + takerOrder.getStopPrice()
+                                + " would trigger immediately against current LTP "
+                                + lastTradedPrice);
             }
             stopOrderBook.addStopOrder(takerOrder);
             return new MatchResult(takerOrder, List.of(), List.of(), List.of(), false);
@@ -277,25 +269,28 @@ public final class MatchingEngine {
 
         boolean restedOnBook = matchActiveOrder(takerOrder, trades, cancelledMakers);
 
-        // Iterative trigger cascade loop if trades were generated and LTP > 0
-        if (!trades.isEmpty() && lastTradedPrice > 0) {
-            ArrayDeque<Order> triggerQueue = new ArrayDeque<>();
+        // Iterative trigger cascade loop if trades were generated, stop book is non-empty, and LTP
+        // > 0
+        if (!trades.isEmpty() && !stopOrderBook.isEmpty() && lastTradedPrice > 0) {
+            triggerQueue.clear();
             drainTriggeredOrders(triggerQueue);
 
             int cascadeCount = 0;
             while (!triggerQueue.isEmpty()) {
                 if (++cascadeCount > maxTriggerCascade) {
+                    triggerQueue.clear();
                     throw new IllegalStateException(
                             "Exceeded maximum trigger cascade depth: " + maxTriggerCascade);
                 }
                 Order triggered = triggerQueue.pollFirst();
                 triggered.convertToLimit();
-                triggeredEvents.add(createOrderTriggeredEvent(triggered));
+                Instant triggerInstant = trades.get(trades.size() - 1).timestamp();
+                triggeredEvents.add(createOrderTriggeredEvent(triggered, triggerInstant));
 
                 int tradesBefore = trades.size();
                 matchActiveOrder(triggered, trades, cancelledMakers);
 
-                if (trades.size() > tradesBefore) {
+                if (trades.size() > tradesBefore && !stopOrderBook.isEmpty()) {
                     drainTriggeredOrders(triggerQueue);
                 }
             }
@@ -325,9 +320,8 @@ public final class MatchingEngine {
         }
     }
 
-    private OrderTriggeredEvent createOrderTriggeredEvent(Order order) {
+    private OrderTriggeredEvent createOrderTriggeredEvent(Order order, Instant triggerTimestamp) {
         UUID eventId = UUID.randomUUID();
-        Instant triggerTimestamp = Instant.now();
         BigDecimal priceBd = FixedPoint.toBigDecimal(order.getPrice());
         BigDecimal quantityBd = FixedPoint.toBigDecimal(order.getInitialQuantity());
         BigDecimal stopPriceBd = FixedPoint.toBigDecimal(order.getStopPrice());
