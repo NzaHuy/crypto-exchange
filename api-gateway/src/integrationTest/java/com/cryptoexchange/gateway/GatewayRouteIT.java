@@ -456,6 +456,8 @@ class GatewayRouteIT {
         List<String> routeIds = routes.stream().map(Route::getId).toList();
         assertThat(routeIds)
                 .containsExactlyInAnyOrder(
+                        "auth-login-route",
+                        "auth-register-route",
                         "auth-service-route",
                         "trading-service-route",
                         "wallet-service-route",
