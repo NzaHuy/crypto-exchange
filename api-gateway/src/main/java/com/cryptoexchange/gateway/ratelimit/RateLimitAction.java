@@ -3,7 +3,9 @@ package com.cryptoexchange.gateway.ratelimit;
 /** Domain actions subject to API Gateway rate limiting. */
 public enum RateLimitAction {
     LOGIN("login"),
-    REGISTER("register");
+    REGISTER("register"),
+    ORDERS("orders"),
+    GENERAL("general");
 
     private final String actionKey;
 

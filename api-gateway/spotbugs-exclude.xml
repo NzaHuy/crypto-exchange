@@ -10,6 +10,10 @@
         <Bug pattern="EI_EXPOSE_REP2"/>
     </Match>
     <Match>
+        <Class name="com.cryptoexchange.gateway.ratelimit.RedisTokenBucketRateLimiter"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
         <Class name="com.cryptoexchange.gateway.ratelimit.GatewayRateLimitProperties"/>
         <Bug pattern="EI_EXPOSE_REP"/>
     </Match>

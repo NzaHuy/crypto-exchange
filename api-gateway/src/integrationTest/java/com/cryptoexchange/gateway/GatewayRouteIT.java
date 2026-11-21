@@ -15,6 +15,9 @@ import com.cryptoexchange.common.constant.HeaderConstants;
 import com.cryptoexchange.common.response.ApiErrorResponse;
 import com.cryptoexchange.gateway.websocket.TestJwtUtils;
 import com.github.tomakehurst.wiremock.WireMockServer;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.time.Instant;
@@ -34,12 +37,15 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.reactive.server.WebTestClient;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.utility.DockerImageName;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class GatewayRouteIT {
 
     private static WireMockServer wireMockServer;
     private static KeyPair testKeyPair;
+    private static GenericContainer<?> redisContainer;
 
     @LocalServerPort private int port;
 
@@ -62,6 +68,18 @@ class GatewayRouteIT {
         if (wireMockServer != null) {
             wireMockServer.stop();
         }
+        if (redisContainer != null) {
+            redisContainer.stop();
+        }
+    }
+
+    private static boolean isPortReachable(int port) {
+        try (Socket socket = new Socket()) {
+            socket.connect(new InetSocketAddress("127.0.0.1", port), 300);
+            return true;
+        } catch (IOException e) {
+            return false;
+        }
     }
 
     @DynamicPropertySource
@@ -72,6 +90,21 @@ class GatewayRouteIT {
         registry.add("gateway.routes.market-data-service-url", () -> wireMockServer.baseUrl());
         registry.add("jwt.public-key", () -> TestJwtUtils.toPem(testKeyPair.getPublic()));
         registry.add("jwt.issuer", () -> "crypto-exchange");
+
+        if (isPortReachable(6379)) {
+            registry.add("spring.data.redis.host", () -> "localhost");
+            registry.add("spring.data.redis.port", () -> 6379);
+            registry.add("spring.data.redis.timeout", () -> "2000ms");
+        } else {
+            GenericContainer<?> redis =
+                    new GenericContainer<>(DockerImageName.parse("redis:7.2-alpine"))
+                            .withExposedPorts(6379);
+            redis.start();
+            redisContainer = redis;
+            registry.add("spring.data.redis.host", redis::getHost);
+            registry.add("spring.data.redis.port", redis::getFirstMappedPort);
+            registry.add("spring.data.redis.timeout", () -> "2000ms");
+        }
     }
 
     private String createValidToken() {
@@ -459,6 +492,8 @@ class GatewayRouteIT {
                         "auth-login-route",
                         "auth-register-route",
                         "auth-service-route",
+                        "trading-order-placement-route",
+                        "trading-public-route",
                         "trading-service-route",
                         "wallet-service-route",
                         "market-data-service-route");
