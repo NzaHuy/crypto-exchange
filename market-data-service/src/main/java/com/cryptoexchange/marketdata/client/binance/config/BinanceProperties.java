@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
@@ -14,12 +15,14 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 public class BinanceProperties {
 
     private String wsBaseUrl = "wss://stream.binance.com:9443";
+    private String restBaseUrl = "https://api.binance.com";
     private List<String> symbols = List.of("BTC_USDT", "ETH_USDT");
     private List<String> streams =
             new ArrayList<>(List.of("trade", "kline_1m", "ticker", "depth20@100ms"));
     private Duration rolloverInterval = Duration.ofMinutes(1430); // 23h 50m
     private Duration watchdogTimeout = Duration.ofMinutes(3);
     private ReconnectProperties reconnect = new ReconnectProperties();
+    private SeedProperties seed = new SeedProperties();
 
     public String getWsBaseUrl() {
         return wsBaseUrl;
@@ -29,12 +32,38 @@ public class BinanceProperties {
         this.wsBaseUrl = wsBaseUrl;
     }
 
+    public String getRestBaseUrl() {
+        return restBaseUrl;
+    }
+
+    public void setRestBaseUrl(String restBaseUrl) {
+        this.restBaseUrl = restBaseUrl;
+    }
+
+    public SeedProperties getSeed() {
+        return new SeedProperties(this.seed);
+    }
+
+    public void setSeed(SeedProperties seed) {
+        this.seed = new SeedProperties(seed);
+    }
+
     public List<String> getSymbols() {
         return symbols != null ? symbols : List.of();
     }
 
     public void setSymbols(List<String> symbols) {
-        this.symbols = symbols != null ? List.copyOf(symbols) : List.of();
+        if (symbols == null) {
+            this.symbols = List.of();
+        } else {
+            List<String> list = new ArrayList<>();
+            for (String s : symbols) {
+                if (s != null) {
+                    list.add(s);
+                }
+            }
+            this.symbols = Collections.unmodifiableList(list);
+        }
     }
 
     public List<String> getStreams() {
@@ -78,6 +107,17 @@ public class BinanceProperties {
             return "";
         }
         return rawSymbol.trim().replace("_", "").toLowerCase();
+    }
+
+    /**
+     * Converts a raw or formatted symbol (e.g. "BTC_USDT" or "btcusdt") into Binance REST format
+     * (uppercase, no separator, e.g. "BTCUSDT").
+     */
+    public static String toRestSymbol(String rawSymbol) {
+        if (rawSymbol == null || rawSymbol.isBlank()) {
+            return "";
+        }
+        return rawSymbol.trim().replace("_", "").toUpperCase(Locale.ROOT);
     }
 
     private static String validateAndNormalize(String rawSymbol) {
@@ -190,6 +230,66 @@ public class BinanceProperties {
 
         public void setHealthyThreshold(Duration healthyThreshold) {
             this.healthyThreshold = healthyThreshold;
+        }
+    }
+
+    public static class SeedProperties {
+        private boolean enabled = true;
+        private int days = 30;
+        private int batchSize = 1000;
+        private Duration pacingDelay = Duration.ofMillis(100);
+        private int rateLimitWeightThreshold = 5000;
+
+        public SeedProperties() {}
+
+        public SeedProperties(SeedProperties other) {
+            if (other != null) {
+                this.enabled = other.enabled;
+                this.days = other.days;
+                this.batchSize = other.batchSize;
+                this.pacingDelay = other.pacingDelay;
+                this.rateLimitWeightThreshold = other.rateLimitWeightThreshold;
+            }
+        }
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public int getDays() {
+            return days;
+        }
+
+        public void setDays(int days) {
+            this.days = days;
+        }
+
+        public int getBatchSize() {
+            return batchSize;
+        }
+
+        public void setBatchSize(int batchSize) {
+            this.batchSize = batchSize;
+        }
+
+        public Duration getPacingDelay() {
+            return pacingDelay;
+        }
+
+        public void setPacingDelay(Duration pacingDelay) {
+            this.pacingDelay = pacingDelay;
+        }
+
+        public int getRateLimitWeightThreshold() {
+            return rateLimitWeightThreshold;
+        }
+
+        public void setRateLimitWeightThreshold(int rateLimitWeightThreshold) {
+            this.rateLimitWeightThreshold = rateLimitWeightThreshold;
         }
     }
 }

@@ -42,6 +42,7 @@ marketdata:
   provider: binance
   binance:
     ws-base-url: ${BINANCE_WS_URL:wss://stream.binance.com:9443}
+    rest-base-url: ${BINANCE_REST_URL:https://api.binance.com}
     symbols:
       - BTC_USDT
       - ETH_USDT
@@ -57,3 +58,9 @@ marketdata:
       multiplier: 2.0
       max-backoff: 30s
       healthy-threshold: 60s
+    seed:
+      enabled: ${BINANCE_SEED_ENABLED:true}
+      days: ${BINANCE_SEED_DAYS:30}
+      batch-size: 1000
+      pacing-delay: 100ms
+      rate-limit-weight-threshold: 5000
