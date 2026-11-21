@@ -1,0 +1,163 @@
+package com.cryptoexchange.wallet.service;
+
+import com.cryptoexchange.common.enums.ErrorCode;
+import com.cryptoexchange.common.exception.BusinessException;
+import com.cryptoexchange.wallet.domain.Balance;
+import com.cryptoexchange.wallet.domain.LedgerEntry;
+import com.cryptoexchange.wallet.domain.Transaction;
+import com.cryptoexchange.wallet.dto.DepositRequest;
+import com.cryptoexchange.wallet.dto.TransactionResponse;
+import com.cryptoexchange.wallet.repository.WalletRepository;
+import com.github.f4b6a3.uuid.UuidCreator;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Core business service orchestrating balance upserts, immutable financial ledger entries, and
+ * user-facing transaction history.
+ */
+@Service
+public class WalletService {
+
+    private static final Logger log = LoggerFactory.getLogger(WalletService.class);
+    private static final Set<String> SUPPORTED_ASSETS = Set.of("BTC", "ETH", "SOL", "USDT");
+    private static final int MAX_SCALE = 8;
+    private static final String TYPE_DEPOSIT = "DEPOSIT";
+    private static final String DIRECTION_CREDIT = "CREDIT";
+    private static final String SOURCE_TRANSACTION = "TRANSACTION";
+    private static final String STATUS_COMPLETED = "COMPLETED";
+    private static final BigDecimal ZERO_FEE = new BigDecimal("0.00000000");
+
+    private final WalletRepository walletRepository;
+
+    public WalletService(WalletRepository walletRepository) {
+        this.walletRepository = walletRepository;
+    }
+
+    /**
+     * Processes an asset deposit for an authenticated user.
+     *
+     * <p>Executes an atomic upsert on user balances, writes an append-only ledger entry with
+     * balance snapshot, records the transaction record, and defends against duplicate credits via
+     * idempotency.
+     *
+     * @param userId authenticated user identifier
+     * @param request deposit request details
+     * @return transaction response record
+     */
+    @Transactional
+    public TransactionResponse deposit(UUID userId, DepositRequest request) {
+        Objects.requireNonNull(userId, "userId must not be null");
+        Objects.requireNonNull(request, "request must not be null");
+
+        String asset = request.asset().trim().toUpperCase(Locale.ROOT);
+        if (!SUPPORTED_ASSETS.contains(asset)) {
+            throw new BusinessException(ErrorCode.INVALID_INPUT, "Unsupported asset: " + asset);
+        }
+
+        BigDecimal amount = request.amount();
+        if (amount.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessException(
+                    ErrorCode.INVALID_AMOUNT, "Amount must be strictly positive");
+        }
+        if (amount.scale() > MAX_SCALE) {
+            throw new BusinessException(
+                    ErrorCode.INVALID_AMOUNT,
+                    "Amount precision cannot exceed %d decimal places".formatted(MAX_SCALE));
+        }
+
+        String txHash =
+                (request.txHash() != null && !request.txHash().isBlank())
+                        ? request.txHash().trim()
+                        : null;
+
+        // Idempotency guardrail: Return existing completed transaction if matching txHash is
+        // presented
+        if (txHash != null) {
+            Optional<Transaction> existing =
+                    walletRepository.findCompletedTransactionByTxHash(userId, txHash);
+            if (existing.isPresent()) {
+                log.info(
+                        "Idempotent deposit request detected for user {} and txHash {}. Returning existing record.",
+                        userId,
+                        txHash);
+                return toTransactionResponse(existing.get());
+            }
+        }
+
+        UUID transactionId = UuidCreator.getTimeOrderedEpoch();
+        Instant now = Instant.now();
+        String finalTxHash = (txHash != null) ? txHash : "sim-" + transactionId;
+
+        // 1. Record user-facing transaction row
+        Transaction transaction =
+                new Transaction(
+                        transactionId,
+                        userId,
+                        TYPE_DEPOSIT,
+                        asset,
+                        amount,
+                        ZERO_FEE,
+                        STATUS_COMPLETED,
+                        finalTxHash,
+                        now,
+                        now);
+        walletRepository.insertTransaction(transaction);
+
+        // 2. Atomic SQL upsert on balances (creates row or increments available)
+        UUID defaultBalanceId = UuidCreator.getTimeOrderedEpoch();
+        Balance updatedBalance =
+                walletRepository.upsertBalance(defaultBalanceId, userId, asset, amount);
+
+        // 3. Record immutable ledger journal entry with 1-to-1 audit trail to transaction
+        UUID ledgerEntryId = UuidCreator.getTimeOrderedEpoch();
+        LedgerEntry ledgerEntry =
+                new LedgerEntry(
+                        ledgerEntryId,
+                        userId,
+                        asset,
+                        TYPE_DEPOSIT,
+                        amount,
+                        DIRECTION_CREDIT,
+                        updatedBalance.available(),
+                        updatedBalance.locked(),
+                        SOURCE_TRANSACTION,
+                        transactionId.toString(),
+                        "Deposit credited to available balance",
+                        now);
+        walletRepository.insertLedgerEntry(ledgerEntry);
+
+        log.info(
+                "Successfully processed deposit: user={}, asset={}, amount={}, balanceAfter={}, txId={}",
+                userId,
+                asset,
+                amount,
+                updatedBalance.available(),
+                transactionId);
+
+        return toTransactionResponse(transaction);
+    }
+
+    private static TransactionResponse toTransactionResponse(Transaction transaction) {
+        return new TransactionResponse(
+                transaction.id(),
+                transaction.userId(),
+                transaction.type(),
+                transaction.asset(),
+                transaction.amount(),
+                transaction.fee(),
+                transaction.status(),
+                transaction.txHash(),
+                transaction.createdAt(),
+                transaction.updatedAt());
+    }
+}

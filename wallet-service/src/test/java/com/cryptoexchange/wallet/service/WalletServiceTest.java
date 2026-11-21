@@ -1,0 +1,232 @@
+package com.cryptoexchange.wallet.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.cryptoexchange.common.enums.ErrorCode;
+import com.cryptoexchange.common.exception.BusinessException;
+import com.cryptoexchange.wallet.domain.Balance;
+import com.cryptoexchange.wallet.domain.LedgerEntry;
+import com.cryptoexchange.wallet.domain.Transaction;
+import com.cryptoexchange.wallet.dto.DepositRequest;
+import com.cryptoexchange.wallet.dto.TransactionResponse;
+import com.cryptoexchange.wallet.repository.WalletRepository;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.Optional;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+@ExtendWith(MockitoExtension.class)
+class WalletServiceTest {
+
+    @Mock private WalletRepository walletRepository;
+
+    private WalletService walletService;
+
+    @BeforeEach
+    void setUp() {
+        walletService = new WalletService(walletRepository);
+    }
+
+    @Test
+    @DisplayName(
+            "Should successfully process valid deposit and record transaction and ledger entry")
+    void deposit_success() {
+        UUID userId = UUID.randomUUID();
+        DepositRequest request =
+                new DepositRequest("USDT", new BigDecimal("10000.00000000"), "tx-hash-123");
+
+        when(walletRepository.findCompletedTransactionByTxHash(userId, "tx-hash-123"))
+                .thenReturn(Optional.empty());
+
+        Balance balanceSnapshot =
+                new Balance(
+                        UUID.randomUUID(),
+                        userId,
+                        "USDT",
+                        new BigDecimal("10000.00000000"),
+                        BigDecimal.ZERO,
+                        1L,
+                        Instant.now(),
+                        Instant.now());
+
+        when(walletRepository.upsertBalance(
+                        any(UUID.class),
+                        eq(userId),
+                        eq("USDT"),
+                        eq(new BigDecimal("10000.00000000"))))
+                .thenReturn(balanceSnapshot);
+
+        TransactionResponse response = walletService.deposit(userId, request);
+
+        assertThat(response).isNotNull();
+        assertThat(response.userId()).isEqualTo(userId);
+        assertThat(response.asset()).isEqualTo("USDT");
+        assertThat(response.amount()).isEqualByComparingTo("10000.00000000");
+        assertThat(response.fee()).isEqualByComparingTo("0.00000000");
+        assertThat(response.status()).isEqualTo("COMPLETED");
+        assertThat(response.txHash()).isEqualTo("tx-hash-123");
+
+        // Verify transaction was inserted
+        ArgumentCaptor<Transaction> txCaptor = ArgumentCaptor.forClass(Transaction.class);
+        verify(walletRepository).insertTransaction(txCaptor.capture());
+        Transaction savedTx = txCaptor.getValue();
+        assertThat(savedTx.userId()).isEqualTo(userId);
+        assertThat(savedTx.type()).isEqualTo("DEPOSIT");
+        assertThat(savedTx.amount()).isEqualByComparingTo("10000.00000000");
+
+        // Verify ledger entry was recorded
+        ArgumentCaptor<LedgerEntry> ledgerCaptor = ArgumentCaptor.forClass(LedgerEntry.class);
+        verify(walletRepository).insertLedgerEntry(ledgerCaptor.capture());
+        LedgerEntry savedLedger = ledgerCaptor.getValue();
+        assertThat(savedLedger.userId()).isEqualTo(userId);
+        assertThat(savedLedger.entryType()).isEqualTo("DEPOSIT");
+        assertThat(savedLedger.direction()).isEqualTo("CREDIT");
+        assertThat(savedLedger.amount()).isEqualByComparingTo("10000.00000000");
+        assertThat(savedLedger.balanceAfter()).isEqualByComparingTo("10000.00000000");
+        assertThat(savedLedger.lockedAfter()).isEqualByComparingTo("0.00000000");
+        assertThat(savedLedger.sourceType()).isEqualTo("TRANSACTION");
+        assertThat(savedLedger.sourceId()).isEqualTo(savedTx.id().toString());
+    }
+
+    @Test
+    @DisplayName("Should generate simulated txHash when txHash is omitted in request")
+    void deposit_omittedTxHash_generatesSimHash() {
+        UUID userId = UUID.randomUUID();
+        DepositRequest request = new DepositRequest("BTC", new BigDecimal("1.50000000"), null);
+
+        Balance balanceSnapshot =
+                new Balance(
+                        UUID.randomUUID(),
+                        userId,
+                        "BTC",
+                        new BigDecimal("1.50000000"),
+                        BigDecimal.ZERO,
+                        1L,
+                        Instant.now(),
+                        Instant.now());
+
+        when(walletRepository.upsertBalance(
+                        any(UUID.class), eq(userId), eq("BTC"), eq(new BigDecimal("1.50000000"))))
+                .thenReturn(balanceSnapshot);
+
+        TransactionResponse response = walletService.deposit(userId, request);
+
+        assertThat(response.txHash()).startsWith("sim-");
+        verify(walletRepository, never()).findCompletedTransactionByTxHash(any(), any());
+    }
+
+    @Test
+    @DisplayName("Should return existing transaction on idempotent request without double credit")
+    void deposit_idempotentReplay_returnsExisting() {
+        UUID userId = UUID.randomUUID();
+        String txHash = "0xalreadyprocessed";
+        DepositRequest request = new DepositRequest("USDT", new BigDecimal("500.00000000"), txHash);
+
+        Transaction existingTx =
+                new Transaction(
+                        UUID.randomUUID(),
+                        userId,
+                        "DEPOSIT",
+                        "USDT",
+                        new BigDecimal("500.00000000"),
+                        BigDecimal.ZERO,
+                        "COMPLETED",
+                        txHash,
+                        Instant.now().minusSeconds(60),
+                        Instant.now().minusSeconds(60));
+
+        when(walletRepository.findCompletedTransactionByTxHash(userId, txHash))
+                .thenReturn(Optional.of(existingTx));
+
+        TransactionResponse response = walletService.deposit(userId, request);
+
+        assertThat(response.id()).isEqualTo(existingTx.id());
+        assertThat(response.txHash()).isEqualTo(txHash);
+        verify(walletRepository, never()).insertTransaction(any());
+        verify(walletRepository, never()).upsertBalance(any(), any(), any(), any());
+        verify(walletRepository, never()).insertLedgerEntry(any());
+    }
+
+    @Test
+    @DisplayName("Should reject unsupported asset with INVALID_INPUT")
+    void deposit_unsupportedAsset_throwsException() {
+        UUID userId = UUID.randomUUID();
+        DepositRequest request = new DepositRequest("SHIB", new BigDecimal("100"), null);
+
+        assertThatThrownBy(() -> walletService.deposit(userId, request))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("Unsupported asset: SHIB")
+                .satisfies(
+                        ex ->
+                                assertThat(((BusinessException) ex).getErrorCode())
+                                        .isEqualTo(ErrorCode.INVALID_INPUT));
+    }
+
+    @Test
+    @DisplayName("Should reject non-positive amount with INVALID_AMOUNT")
+    void deposit_nonPositiveAmount_throwsException() {
+        UUID userId = UUID.randomUUID();
+        DepositRequest requestZero = new DepositRequest("USDT", BigDecimal.ZERO, null);
+        DepositRequest requestNegative =
+                new DepositRequest("USDT", new BigDecimal("-10.00000000"), null);
+
+        assertThatThrownBy(() -> walletService.deposit(userId, requestZero))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("Amount must be strictly positive")
+                .satisfies(
+                        ex ->
+                                assertThat(((BusinessException) ex).getErrorCode())
+                                        .isEqualTo(ErrorCode.INVALID_AMOUNT));
+
+        assertThatThrownBy(() -> walletService.deposit(userId, requestNegative))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("Amount must be strictly positive")
+                .satisfies(
+                        ex ->
+                                assertThat(((BusinessException) ex).getErrorCode())
+                                        .isEqualTo(ErrorCode.INVALID_AMOUNT));
+    }
+
+    @Test
+    @DisplayName("Should reject amount exceeding 8 decimal places with INVALID_AMOUNT")
+    void deposit_excessiveScale_throwsException() {
+        UUID userId = UUID.randomUUID();
+        DepositRequest request = new DepositRequest("BTC", new BigDecimal("0.123456789"), null);
+
+        assertThatThrownBy(() -> walletService.deposit(userId, request))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("Amount precision cannot exceed 8 decimal places")
+                .satisfies(
+                        ex ->
+                                assertThat(((BusinessException) ex).getErrorCode())
+                                        .isEqualTo(ErrorCode.INVALID_AMOUNT));
+    }
+
+    @Test
+    @DisplayName("Should throw NullPointerException when userId or request is null")
+    void deposit_nullArguments_throwsException() {
+        UUID userId = UUID.randomUUID();
+        DepositRequest request = new DepositRequest("BTC", BigDecimal.ONE, null);
+
+        assertThatThrownBy(() -> walletService.deposit(null, request))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessageContaining("userId must not be null");
+
+        assertThatThrownBy(() -> walletService.deposit(userId, null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessageContaining("request must not be null");
+    }
+}

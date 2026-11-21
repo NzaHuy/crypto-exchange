@@ -1,0 +1,275 @@
+package com.cryptoexchange.wallet.repository;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.cryptoexchange.wallet.domain.Balance;
+import com.cryptoexchange.wallet.domain.LedgerEntry;
+import com.cryptoexchange.wallet.domain.Transaction;
+import java.math.BigDecimal;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.EmptyResultDataAccessException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
+
+@ExtendWith(MockitoExtension.class)
+class WalletRepositoryTest {
+
+    @Mock private JdbcTemplate jdbcTemplate;
+    @Mock private ResultSet resultSet;
+
+    private WalletRepository repository;
+
+    @BeforeEach
+    void setUp() {
+        repository = new WalletRepository(jdbcTemplate);
+    }
+
+    @Test
+    @DisplayName("upsertBalance should execute queryForObject and map row")
+    @SuppressWarnings("unchecked")
+    void upsertBalance_executesQuery() throws SQLException {
+        UUID id = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        String asset = "USDT";
+        BigDecimal amount = new BigDecimal("100");
+        Instant now = Instant.now();
+
+        Balance expected = new Balance(id, userId, asset, amount, BigDecimal.ZERO, 0L, now, now);
+
+        when(jdbcTemplate.queryForObject(
+                        anyString(),
+                        any(RowMapper.class),
+                        eq(id),
+                        eq(userId),
+                        eq(asset),
+                        eq(amount)))
+                .thenReturn(expected);
+
+        Balance result = repository.upsertBalance(id, userId, asset, amount);
+
+        assertThat(result).isEqualTo(expected);
+    }
+
+    @Test
+    @DisplayName("findBalance should return balance when present")
+    @SuppressWarnings("unchecked")
+    void findBalance_present_returnsOptional() {
+        UUID userId = UUID.randomUUID();
+        Balance expected =
+                new Balance(
+                        UUID.randomUUID(),
+                        userId,
+                        "BTC",
+                        BigDecimal.TEN,
+                        BigDecimal.ZERO,
+                        0L,
+                        Instant.now(),
+                        Instant.now());
+
+        when(jdbcTemplate.queryForObject(anyString(), any(RowMapper.class), eq(userId), eq("BTC")))
+                .thenReturn(expected);
+
+        Optional<Balance> result = repository.findBalance(userId, "BTC");
+
+        assertThat(result).contains(expected);
+    }
+
+    @Test
+    @DisplayName("findBalance should return empty Optional when not found")
+    @SuppressWarnings("unchecked")
+    void findBalance_notFound_returnsEmpty() {
+        UUID userId = UUID.randomUUID();
+        when(jdbcTemplate.queryForObject(anyString(), any(RowMapper.class), eq(userId), eq("SOL")))
+                .thenThrow(new EmptyResultDataAccessException(1));
+
+        Optional<Balance> result = repository.findBalance(userId, "SOL");
+
+        assertThat(result).isEmpty();
+    }
+
+    @Test
+    @DisplayName("insertLedgerEntry should call jdbcTemplate.update with valid params")
+    void insertLedgerEntry_callsUpdate() {
+        UUID id = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        Instant now = Instant.now();
+
+        LedgerEntry entry =
+                new LedgerEntry(
+                        id,
+                        userId,
+                        "USDT",
+                        "DEPOSIT",
+                        new BigDecimal("500"),
+                        "CREDIT",
+                        new BigDecimal("500"),
+                        BigDecimal.ZERO,
+                        "TRANSACTION",
+                        "tx-123",
+                        "Test description",
+                        now);
+
+        repository.insertLedgerEntry(entry);
+
+        verify(jdbcTemplate)
+                .update(
+                        anyString(),
+                        eq(id),
+                        eq(userId),
+                        eq("USDT"),
+                        eq("DEPOSIT"),
+                        eq(new BigDecimal("500")),
+                        eq("CREDIT"),
+                        eq(new BigDecimal("500")),
+                        eq(BigDecimal.ZERO),
+                        eq("TRANSACTION"),
+                        eq("tx-123"),
+                        eq("Test description"),
+                        eq(Timestamp.from(now)));
+    }
+
+    @Test
+    @DisplayName("insertTransaction should call jdbcTemplate.update with valid params")
+    void insertTransaction_callsUpdate() {
+        UUID id = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        Instant now = Instant.now();
+
+        Transaction transaction =
+                new Transaction(
+                        id,
+                        userId,
+                        "DEPOSIT",
+                        "ETH",
+                        new BigDecimal("2.5"),
+                        BigDecimal.ZERO,
+                        "COMPLETED",
+                        "tx-eth-1",
+                        now,
+                        now);
+
+        repository.insertTransaction(transaction);
+
+        verify(jdbcTemplate)
+                .update(
+                        anyString(),
+                        eq(id),
+                        eq(userId),
+                        eq("DEPOSIT"),
+                        eq("ETH"),
+                        eq(new BigDecimal("2.5")),
+                        eq(BigDecimal.ZERO),
+                        eq("COMPLETED"),
+                        eq("tx-eth-1"),
+                        eq(Timestamp.from(now)),
+                        eq(Timestamp.from(now)));
+    }
+
+    @Test
+    @DisplayName("findCompletedTransactionByTxHash should return transaction if found")
+    @SuppressWarnings("unchecked")
+    void findCompletedTransactionByTxHash_found() {
+        UUID userId = UUID.randomUUID();
+        String txHash = "tx-hash-unique";
+        Transaction tx =
+                new Transaction(
+                        UUID.randomUUID(),
+                        userId,
+                        "DEPOSIT",
+                        "USDT",
+                        new BigDecimal("100"),
+                        BigDecimal.ZERO,
+                        "COMPLETED",
+                        txHash,
+                        Instant.now(),
+                        Instant.now());
+
+        when(jdbcTemplate.query(anyString(), any(RowMapper.class), eq(userId), eq(txHash)))
+                .thenReturn(List.of(tx));
+
+        Optional<Transaction> result = repository.findCompletedTransactionByTxHash(userId, txHash);
+
+        assertThat(result).contains(tx);
+    }
+
+    @Test
+    @DisplayName("findCompletedTransactionByTxHash should return empty Optional if not found")
+    @SuppressWarnings("unchecked")
+    void findCompletedTransactionByTxHash_empty() {
+        UUID userId = UUID.randomUUID();
+        String txHash = "non-existent";
+
+        when(jdbcTemplate.query(anyString(), any(RowMapper.class), eq(userId), eq(txHash)))
+                .thenReturn(List.of());
+
+        Optional<Transaction> result = repository.findCompletedTransactionByTxHash(userId, txHash);
+
+        assertThat(result).isEmpty();
+    }
+
+    @Test
+    @DisplayName("Should correctly map Balance and Transaction rows from ResultSet")
+    @SuppressWarnings("unchecked")
+    void rowMappers_mapCorrectly() throws SQLException {
+        UUID balanceId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        Timestamp ts = Timestamp.from(Instant.now());
+
+        // Capture the RowMapper from queryForObject call
+        repository.findBalance(userId, "USDT");
+        ArgumentCaptor<RowMapper<Balance>> balanceCaptor = ArgumentCaptor.forClass(RowMapper.class);
+        verify(jdbcTemplate)
+                .queryForObject(anyString(), balanceCaptor.capture(), eq(userId), eq("USDT"));
+
+        when(resultSet.getObject("id", UUID.class)).thenReturn(balanceId);
+        when(resultSet.getObject("user_id", UUID.class)).thenReturn(userId);
+        when(resultSet.getString("asset")).thenReturn("USDT");
+        when(resultSet.getBigDecimal("available")).thenReturn(new BigDecimal("100.00000000"));
+        when(resultSet.getBigDecimal("locked")).thenReturn(BigDecimal.ZERO);
+        when(resultSet.getLong("version")).thenReturn(1L);
+        when(resultSet.getTimestamp("created_at")).thenReturn(ts);
+        when(resultSet.getTimestamp("updated_at")).thenReturn(ts);
+
+        Balance balance = balanceCaptor.getValue().mapRow(resultSet, 1);
+        assertThat(balance).isNotNull();
+        assertThat(balance.id()).isEqualTo(balanceId);
+        assertThat(balance.available()).isEqualByComparingTo("100.00000000");
+
+        // Now test transaction row mapper
+        repository.findCompletedTransactionByTxHash(userId, "hash-1");
+        ArgumentCaptor<RowMapper<Transaction>> txCaptor = ArgumentCaptor.forClass(RowMapper.class);
+        verify(jdbcTemplate).query(anyString(), txCaptor.capture(), eq(userId), eq("hash-1"));
+
+        UUID txId = UUID.randomUUID();
+        when(resultSet.getObject("id", UUID.class)).thenReturn(txId);
+        when(resultSet.getString("type")).thenReturn("DEPOSIT");
+        when(resultSet.getString("status")).thenReturn("COMPLETED");
+        when(resultSet.getString("tx_hash")).thenReturn("hash-1");
+        when(resultSet.getBigDecimal("amount")).thenReturn(new BigDecimal("100.00000000"));
+        when(resultSet.getBigDecimal("fee")).thenReturn(BigDecimal.ZERO);
+
+        Transaction transaction = txCaptor.getValue().mapRow(resultSet, 1);
+        assertThat(transaction).isNotNull();
+        assertThat(transaction.id()).isEqualTo(txId);
+        assertThat(transaction.type()).isEqualTo("DEPOSIT");
+        assertThat(transaction.status()).isEqualTo("COMPLETED");
+    }
+}

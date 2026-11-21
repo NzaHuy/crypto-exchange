@@ -22,6 +22,9 @@ spring:
       observation-enabled: true
     listener:
       observation-enabled: true
+  jackson:
+    generator:
+      write-bigdecimal-as-plain: true
 
 server:
   port: 8083
