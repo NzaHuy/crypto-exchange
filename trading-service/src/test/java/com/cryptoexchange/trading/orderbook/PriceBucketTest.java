@@ -26,10 +26,14 @@ class PriceBucketTest {
     }
 
     private Order createOrder(long orderId, long quantity, long timestamp) {
+        return createOrderWithUser(orderId, UUID.randomUUID(), quantity, timestamp);
+    }
+
+    private Order createOrderWithUser(long orderId, UUID userId, long quantity, long timestamp) {
         return new Order(
                 orderId,
                 UUID.randomUUID(),
-                UUID.randomUUID(),
+                userId,
                 SYMBOL,
                 OrderSide.BUY,
                 PRICE,
@@ -506,6 +510,71 @@ class PriceBucketTest {
             assertThatThrownBy(() -> bucket.reduceOrderVolume(o1, FixedPoint.SCALE + 1L))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("strictly less than remainingQuantity");
+        }
+    }
+
+    @Nested
+    @DisplayName("calculate fillable volume")
+    class CalculateFillableVolumeTests {
+
+        @Test
+        @DisplayName("empty bucket returns 0")
+        void emptyBucketReturnsZero() {
+            assertThat(bucket.calculateFillableVolume(FixedPoint.SCALE, UUID.randomUUID()))
+                    .isEqualTo(0L);
+        }
+
+        @Test
+        @DisplayName("zero or negative maxNeeded returns 0")
+        void zeroOrNegativeMaxNeededReturnsZero() {
+            bucket.append(createOrder(1L, FixedPoint.SCALE, 1000L));
+            assertThat(bucket.calculateFillableVolume(0L, UUID.randomUUID())).isEqualTo(0L);
+            assertThat(bucket.calculateFillableVolume(-100L, UUID.randomUUID())).isEqualTo(0L);
+        }
+
+        @Test
+        @DisplayName("calculates fillable volume with short-circuit when needed satisfied")
+        void calculatesFillableVolume() {
+            bucket.append(createOrder(1L, 2 * FixedPoint.SCALE, 1000L));
+            bucket.append(createOrder(2L, 3 * FixedPoint.SCALE, 2000L));
+
+            // Request less than first order
+            assertThat(bucket.calculateFillableVolume(FixedPoint.SCALE, null))
+                    .isEqualTo(FixedPoint.SCALE);
+
+            // Request exactly first order
+            assertThat(bucket.calculateFillableVolume(2 * FixedPoint.SCALE, null))
+                    .isEqualTo(2 * FixedPoint.SCALE);
+
+            // Request across both orders
+            assertThat(bucket.calculateFillableVolume(4 * FixedPoint.SCALE, null))
+                    .isEqualTo(4 * FixedPoint.SCALE);
+
+            // Request exceeding total volume returns total volume (5 BTC)
+            assertThat(bucket.calculateFillableVolume(10 * FixedPoint.SCALE, null))
+                    .isEqualTo(5 * FixedPoint.SCALE);
+        }
+
+        @Test
+        @DisplayName("excludes orders from takerUserId for Self-Trade Prevention")
+        void excludesTakerUserIdOrders() {
+            UUID userA = UUID.randomUUID();
+            UUID userB = UUID.randomUUID();
+
+            bucket.append(createOrderWithUser(1L, userA, 2 * FixedPoint.SCALE, 1000L));
+            bucket.append(createOrderWithUser(2L, userB, 3 * FixedPoint.SCALE, 2000L));
+
+            // User A checking: only User B's 3 BTC counts
+            assertThat(bucket.calculateFillableVolume(5 * FixedPoint.SCALE, userA))
+                    .isEqualTo(3 * FixedPoint.SCALE);
+
+            // User B checking: only User A's 2 BTC counts
+            assertThat(bucket.calculateFillableVolume(5 * FixedPoint.SCALE, userB))
+                    .isEqualTo(2 * FixedPoint.SCALE);
+
+            // Neutral user checking: all 5 BTC counts
+            assertThat(bucket.calculateFillableVolume(5 * FixedPoint.SCALE, UUID.randomUUID()))
+                    .isEqualTo(5 * FixedPoint.SCALE);
         }
     }
 }

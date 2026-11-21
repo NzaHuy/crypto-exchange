@@ -8,6 +8,7 @@ import com.cryptoexchange.common.model.Symbol;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectRBTreeMap;
+import it.unimi.dsi.fastutil.longs.LongBidirectionalIterator;
 import it.unimi.dsi.fastutil.longs.LongComparator;
 import java.util.ArrayList;
 import java.util.List;
@@ -285,8 +286,28 @@ public class OrderBook {
      * fill an incoming taker order at or better than its limit price, excluding resting orders
      * belonging to the same user (Self-Trade Prevention).
      *
-     * <p>Executes in zero-GC mode by directly traversing intrusive PriceBucket nodes and
-     * short-circuiting as soon as accumulated volume satisfies requiredQuantity.
+     * @param takerOrder incoming taker order to evaluate
+     * @return true if opposing liquidity at acceptable prices >= requiredQuantity, false otherwise
+     */
+    public boolean hasSufficientLiquidity(Order takerOrder) {
+        if (takerOrder == null) {
+            throw new IllegalArgumentException("takerOrder must not be null");
+        }
+        return hasSufficientLiquidity(
+                takerOrder.getSide(),
+                takerOrder.getPrice(),
+                takerOrder.getRemainingQuantity(),
+                takerOrder.getUserId());
+    }
+
+    /**
+     * Inspects whether there is sufficient resting volume on the opposing book side to completely
+     * fill an incoming taker order at or better than its limit price, excluding resting orders
+     * belonging to the same user (Self-Trade Prevention).
+     *
+     * <p>Executes in zero-GC mode by using FastUtil's fastIterator to avoid per-entry allocations,
+     * early-exiting if the best price does not cross, and delegating linked-list volume evaluation
+     * to {@link PriceBucket#calculateFillableVolume(long, UUID)}.
      *
      * @param takerSide side of the incoming taker order (BUY or SELL)
      * @param takerPrice limit price of the incoming taker order
@@ -304,9 +325,19 @@ public class OrderBook {
             return false;
         }
 
+        long bestPrice = opposingSide.firstLongKey();
+        if (takerSide == OrderSide.BUY && bestPrice > takerPrice) {
+            return false;
+        }
+        if (takerSide == OrderSide.SELL && bestPrice < takerPrice) {
+            return false;
+        }
+
         long accumulatedVolume = 0L;
-        for (Long2ObjectMap.Entry<PriceBucket> entry : opposingSide.long2ObjectEntrySet()) {
-            long price = entry.getLongKey();
+        LongBidirectionalIterator keyIterator = opposingSide.keySet().iterator();
+
+        while (keyIterator.hasNext()) {
+            long price = keyIterator.nextLong();
             if (takerSide == OrderSide.BUY && price > takerPrice) {
                 break;
             }
@@ -314,17 +345,16 @@ public class OrderBook {
                 break;
             }
 
-            PriceBucket bucket = entry.getValue();
-            Order node = bucket.head;
-            while (node != null) {
-                if (takerUserId == null || !takerUserId.equals(node.getUserId())) {
-                    if (requiredQuantity - accumulatedVolume <= node.getRemainingQuantity()) {
-                        return true;
-                    }
-                    accumulatedVolume += node.getRemainingQuantity();
-                }
-                node = node.next;
+            PriceBucket bucket = opposingSide.get(price);
+            if (bucket == null) {
+                continue;
             }
+            long needed = requiredQuantity - accumulatedVolume;
+            long fillableInBucket = bucket.calculateFillableVolume(needed, takerUserId);
+            if (needed <= fillableInBucket) {
+                return true;
+            }
+            accumulatedVolume += fillableInBucket;
         }
 
         return false;

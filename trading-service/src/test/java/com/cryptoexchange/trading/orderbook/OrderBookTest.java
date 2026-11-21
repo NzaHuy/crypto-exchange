@@ -851,6 +851,19 @@ class OrderBookTest {
         }
 
         @Test
+        @DisplayName("hasSufficientLiquidity(Order) evaluates order and throws on null")
+        void orderObjectLiquidityCheck() {
+            assertThatThrownBy(() -> orderBook.hasSufficientLiquidity(null))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("takerOrder must not be null");
+
+            orderBook.addRestingOrder(
+                    createSellOrder(1L, 60_000 * FixedPoint.SCALE, FixedPoint.SCALE, 100L));
+            Order takerBuy = createBuyOrder(2L, 60_000 * FixedPoint.SCALE, FixedPoint.SCALE, 200L);
+            assertThat(orderBook.hasSufficientLiquidity(takerBuy)).isTrue();
+        }
+
+        @Test
         @DisplayName("empty book returns false")
         void emptyBookReturnsFalse() {
             assertThat(
