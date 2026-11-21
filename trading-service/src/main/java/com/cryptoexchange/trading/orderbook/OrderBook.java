@@ -8,7 +8,6 @@ import com.cryptoexchange.common.model.Symbol;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectRBTreeMap;
-import it.unimi.dsi.fastutil.longs.LongBidirectionalIterator;
 import it.unimi.dsi.fastutil.longs.LongComparator;
 import java.util.ArrayList;
 import java.util.List;
@@ -305,9 +304,9 @@ public class OrderBook {
      * fill an incoming taker order at or better than its limit price, excluding resting orders
      * belonging to the same user (Self-Trade Prevention).
      *
-     * <p>Executes in zero-GC mode by using FastUtil's fastIterator to avoid per-entry allocations,
-     * early-exiting if the best price does not cross, and delegating linked-list volume evaluation
-     * to {@link PriceBucket#calculateFillableVolume(long, UUID)}.
+     * <p>Executes in single-pass traversal over opposing price levels, early-exiting as soon as
+     * prices no longer cross or sufficient volume is accumulated, and delegating linked-list volume
+     * evaluation to {@link PriceBucket#calculateFillableVolume(long, UUID)}.
      *
      * @param takerSide side of the incoming taker order (BUY or SELL)
      * @param takerPrice limit price of the incoming taker order
@@ -325,19 +324,9 @@ public class OrderBook {
             return false;
         }
 
-        long bestPrice = opposingSide.firstLongKey();
-        if (takerSide == OrderSide.BUY && bestPrice > takerPrice) {
-            return false;
-        }
-        if (takerSide == OrderSide.SELL && bestPrice < takerPrice) {
-            return false;
-        }
-
         long accumulatedVolume = 0L;
-        LongBidirectionalIterator keyIterator = opposingSide.keySet().iterator();
-
-        while (keyIterator.hasNext()) {
-            long price = keyIterator.nextLong();
+        for (Long2ObjectMap.Entry<PriceBucket> entry : opposingSide.long2ObjectEntrySet()) {
+            long price = entry.getLongKey();
             if (takerSide == OrderSide.BUY && price > takerPrice) {
                 break;
             }
@@ -345,7 +334,7 @@ public class OrderBook {
                 break;
             }
 
-            PriceBucket bucket = opposingSide.get(price);
+            PriceBucket bucket = entry.getValue();
             if (bucket == null) {
                 continue;
             }
