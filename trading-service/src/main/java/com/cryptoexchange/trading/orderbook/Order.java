@@ -9,8 +9,9 @@ import java.util.Objects;
 import java.util.UUID;
 
 /**
- * Intrusive doubly linked list node representing an active or resting order. Package-private
- * pointers (prev, next, parentBucket) avoid wrapper node allocations (Zero-GC).
+ * Intrusive doubly linked list node representing an active, resting, or conditional stop order.
+ * Package-private pointers (prev, next, parentBucket, parentStopBucket) avoid wrapper node
+ * allocations (Zero-GC).
  */
 public final class Order {
 
@@ -19,18 +20,20 @@ public final class Order {
     private final UUID userId;
     private final Symbol symbol;
     private final OrderSide side;
-    private final OrderType type;
+    private OrderType type;
     private final TimeInForce timeInForce;
     private final long price;
+    private final long stopPrice;
     private final long initialQuantity;
     private long remainingQuantity;
     private OrderStatus status;
     private final long timestamp;
 
-    // Intrusive pointers for FIFO queue inside PriceBucket
+    // Intrusive pointers for FIFO queue inside PriceBucket / StopBucket
     Order prev;
     Order next;
     PriceBucket parentBucket;
+    StopBucket parentStopBucket;
 
     public Order(
             long orderId,
@@ -50,6 +53,7 @@ public final class Order {
                 OrderType.LIMIT,
                 TimeInForce.GTC,
                 price,
+                0L,
                 quantity,
                 OrderStatus.NEW,
                 timestamp);
@@ -72,8 +76,34 @@ public final class Order {
                 OrderType.MARKET,
                 TimeInForce.IOC,
                 0L,
+                0L,
                 quantity,
                 OrderStatus.NEW,
+                timestamp);
+    }
+
+    public static Order stopLimit(
+            long orderId,
+            UUID externalOrderId,
+            UUID userId,
+            Symbol symbol,
+            OrderSide side,
+            long price,
+            long stopPrice,
+            long quantity,
+            long timestamp) {
+        return new Order(
+                orderId,
+                externalOrderId,
+                userId,
+                symbol,
+                side,
+                OrderType.STOP_LIMIT,
+                TimeInForce.GTC,
+                price,
+                stopPrice,
+                quantity,
+                OrderStatus.UNTRIGGERED,
                 timestamp);
     }
 
@@ -89,6 +119,34 @@ public final class Order {
             long quantity,
             OrderStatus status,
             long timestamp) {
+        this(
+                orderId,
+                externalOrderId,
+                userId,
+                symbol,
+                side,
+                type,
+                timeInForce,
+                price,
+                0L,
+                quantity,
+                status,
+                timestamp);
+    }
+
+    public Order(
+            long orderId,
+            UUID externalOrderId,
+            UUID userId,
+            Symbol symbol,
+            OrderSide side,
+            OrderType type,
+            TimeInForce timeInForce,
+            long price,
+            long stopPrice,
+            long quantity,
+            OrderStatus status,
+            long timestamp) {
         if (orderId <= 0) {
             throw new IllegalArgumentException("orderId must be positive");
         }
@@ -96,9 +154,27 @@ public final class Order {
             if (price != 0L) {
                 throw new IllegalArgumentException("MARKET orders must have price = 0");
             }
+            if (stopPrice != 0L) {
+                throw new IllegalArgumentException("MARKET orders must not specify stopPrice");
+            }
+        } else if (type == OrderType.STOP_LIMIT) {
+            if (price <= 0) {
+                throw new IllegalArgumentException("STOP_LIMIT orders must have positive price");
+            }
+            if (stopPrice <= 0) {
+                throw new IllegalArgumentException(
+                        "STOP_LIMIT orders must have positive stopPrice");
+            }
+            if (status != OrderStatus.UNTRIGGERED) {
+                throw new IllegalArgumentException(
+                        "STOP_LIMIT orders must have UNTRIGGERED status on creation");
+            }
         } else {
             if (price <= 0) {
                 throw new IllegalArgumentException("price must be positive");
+            }
+            if (stopPrice != 0L) {
+                throw new IllegalArgumentException("LIMIT orders must not specify stopPrice");
             }
         }
         if (quantity <= 0) {
@@ -113,6 +189,7 @@ public final class Order {
         this.type = Objects.requireNonNull(type, "type must not be null");
         this.timeInForce = Objects.requireNonNull(timeInForce, "timeInForce must not be null");
         this.price = price;
+        this.stopPrice = stopPrice;
         this.initialQuantity = quantity;
         this.remainingQuantity = quantity;
         this.status = Objects.requireNonNull(status, "status must not be null");
@@ -151,12 +228,35 @@ public final class Order {
         return type == OrderType.LIMIT;
     }
 
+    public boolean isStopLimit() {
+        return type == OrderType.STOP_LIMIT;
+    }
+
+    /**
+     * Converts a STOP_LIMIT order to an active LIMIT order upon triggering. Transitions status to
+     * TRIGGERED.
+     *
+     * @throws IllegalStateException if this order is not a STOP_LIMIT order
+     */
+    public void convertToLimit() {
+        if (this.type != OrderType.STOP_LIMIT) {
+            throw new IllegalStateException(
+                    "Only STOP_LIMIT orders can be converted to LIMIT, current type: " + this.type);
+        }
+        this.type = OrderType.LIMIT;
+        this.status = OrderStatus.TRIGGERED;
+    }
+
     public TimeInForce getTimeInForce() {
         return timeInForce;
     }
 
     public long getPrice() {
         return price;
+    }
+
+    public long getStopPrice() {
+        return stopPrice;
     }
 
     public long getInitialQuantity() {
@@ -195,6 +295,10 @@ public final class Order {
 
     PriceBucket getParentBucket() {
         return parentBucket;
+    }
+
+    StopBucket getParentStopBucket() {
+        return parentStopBucket;
     }
 
     public void setStatus(OrderStatus status) {
