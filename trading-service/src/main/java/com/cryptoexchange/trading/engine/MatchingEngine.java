@@ -2,7 +2,6 @@ package com.cryptoexchange.trading.engine;
 
 import com.cryptoexchange.common.enums.OrderSide;
 import com.cryptoexchange.common.enums.OrderStatus;
-import com.cryptoexchange.common.enums.OrderType;
 import com.cryptoexchange.common.enums.TimeInForce;
 import com.cryptoexchange.common.event.TradeExecutedEvent;
 import com.cryptoexchange.common.event.TradeParticipant;
@@ -29,29 +28,48 @@ import java.util.UUID;
  */
 public final class MatchingEngine {
 
+    public static final long DEFAULT_SLIPPAGE_BPS = 500L; // 5.00%
+    public static final long BPS_DIVISOR = 10_000L;
+
     private final Symbol symbol;
     private final OrderBook orderBook;
+    private final long slippageBps;
     private long tradeSequence;
 
     /**
-     * Constructs a matching engine for a trading pair with initial trade sequence 0.
+     * Constructs a matching engine for a trading pair with initial trade sequence 0 and default 5%
+     * slippage collar.
      *
      * @param symbol trading pair symbol
      * @param orderBook resting order book
      */
     public MatchingEngine(Symbol symbol, OrderBook orderBook) {
-        this(symbol, orderBook, 0L);
+        this(symbol, orderBook, 0L, DEFAULT_SLIPPAGE_BPS);
     }
 
     /**
-     * Constructs a matching engine with an explicit initial trade sequence (e.g. rehydrated from
-     * persistence upon engine recovery).
+     * Constructs a matching engine with an explicit initial trade sequence and default 5% slippage
+     * collar.
      *
      * @param symbol trading pair symbol
      * @param orderBook resting order book
      * @param initialTradeSequence last known trade sequence number
      */
     public MatchingEngine(Symbol symbol, OrderBook orderBook, long initialTradeSequence) {
+        this(symbol, orderBook, initialTradeSequence, DEFAULT_SLIPPAGE_BPS);
+    }
+
+    /**
+     * Constructs a matching engine with an explicit initial trade sequence and configurable
+     * slippage collar.
+     *
+     * @param symbol trading pair symbol
+     * @param orderBook resting order book
+     * @param initialTradeSequence last known trade sequence number
+     * @param slippageBps slippage collar tolerance in basis points (1 to 5000 bps, 0.01% to 50%)
+     */
+    public MatchingEngine(
+            Symbol symbol, OrderBook orderBook, long initialTradeSequence, long slippageBps) {
         this.symbol = Objects.requireNonNull(symbol, "symbol must not be null");
         this.orderBook = Objects.requireNonNull(orderBook, "orderBook must not be null");
         if (!symbol.equals(orderBook.getSymbol())) {
@@ -65,7 +83,12 @@ public final class MatchingEngine {
             throw new IllegalArgumentException(
                     "initialTradeSequence must not be negative: " + initialTradeSequence);
         }
+        if (slippageBps < 1 || slippageBps > 5000) {
+            throw new IllegalArgumentException(
+                    "slippageBps must be between 1 and 5000 (0.01% - 50%), got: " + slippageBps);
+        }
         this.tradeSequence = initialTradeSequence;
+        this.slippageBps = slippageBps;
     }
 
     public Symbol getSymbol() {
@@ -78,6 +101,10 @@ public final class MatchingEngine {
 
     public long getTradeSequence() {
         return tradeSequence;
+    }
+
+    public long getSlippageBps() {
+        return slippageBps;
     }
 
     /**
@@ -97,15 +124,39 @@ public final class MatchingEngine {
                             + " does not match engine symbol "
                             + this.symbol);
         }
-        if (takerOrder.getType() != OrderType.LIMIT) {
+        if (!takerOrder.isLimit() && !takerOrder.isMarket()) {
             throw new IllegalArgumentException(
-                    "Only LIMIT orders are currently supported in matching engine");
+                    "Only LIMIT and MARKET orders are supported in matching engine, got: "
+                            + takerOrder.getType());
+        }
+        if (takerOrder.isMarket() && takerOrder.getTimeInForce() != TimeInForce.IOC) {
+            throw new IllegalArgumentException(
+                    "MARKET orders must have IOC time-in-force, got: "
+                            + takerOrder.getTimeInForce());
         }
         if (takerOrder.getStatus() != OrderStatus.PENDING_NEW
                 && takerOrder.getStatus() != OrderStatus.NEW) {
             throw new IllegalArgumentException(
                     "Incoming order must have PENDING_NEW or NEW status, got: "
                             + takerOrder.getStatus());
+        }
+
+        long effectiveLimitPrice;
+        if (takerOrder.isMarket()) {
+            Order bestOpposingMaker = orderBook.peekBestMaker(takerOrder.getSide());
+            if (bestOpposingMaker == null) {
+                takerOrder.setStatus(OrderStatus.REJECTED);
+                return new MatchResult(takerOrder, List.of(), List.of(), false);
+            }
+            long bestOpposingPrice = bestOpposingMaker.getPrice();
+            long slippageDelta = (bestOpposingPrice * slippageBps) / BPS_DIVISOR;
+            if (takerOrder.getSide() == OrderSide.BUY) {
+                effectiveLimitPrice = bestOpposingPrice + slippageDelta;
+            } else {
+                effectiveLimitPrice = Math.max(1L, bestOpposingPrice - slippageDelta);
+            }
+        } else {
+            effectiveLimitPrice = takerOrder.getPrice();
         }
 
         List<TradeExecutedEvent> trades = new ArrayList<>();
@@ -117,12 +168,12 @@ public final class MatchingEngine {
                 break;
             }
 
-            // Price crossing check: Buy must be >= ask, Sell must be <= bid
-            if (takerOrder.getSide() == OrderSide.BUY && takerOrder.getPrice() < maker.getPrice()) {
+            // Price crossing / collar check: Buy must be <= effectiveLimitPrice, Sell must be >=
+            // effectiveLimitPrice
+            if (takerOrder.getSide() == OrderSide.BUY && maker.getPrice() > effectiveLimitPrice) {
                 break;
             }
-            if (takerOrder.getSide() == OrderSide.SELL
-                    && takerOrder.getPrice() > maker.getPrice()) {
+            if (takerOrder.getSide() == OrderSide.SELL && maker.getPrice() < effectiveLimitPrice) {
                 break;
             }
 
@@ -152,9 +203,11 @@ public final class MatchingEngine {
             Asset baseAsset = symbol.base();
             Asset quoteAsset = symbol.quote();
 
-            // Price improvement excess quote release for buyer taker
+            // Price improvement excess quote release for buyer taker (limit orders only)
             BigDecimal takerReleasedQuote = null;
-            if (takerOrder.getSide() == OrderSide.BUY && takerOrder.getPrice() > executionPrice) {
+            if (takerOrder.isLimit()
+                    && takerOrder.getSide() == OrderSide.BUY
+                    && takerOrder.getPrice() > executionPrice) {
                 long priceDelta = takerOrder.getPrice() - executionPrice;
                 long releasedFixed = FixedPoint.multiply(priceDelta, matchedQuantity);
                 takerReleasedQuote = FixedPoint.toBigDecimal(releasedFixed);
@@ -195,6 +248,8 @@ public final class MatchingEngine {
 
             BigDecimal takerFee = (takerOrder.getSide() == OrderSide.BUY) ? buyerFee : sellerFee;
             Asset takerFeeAsset = (takerOrder.getSide() == OrderSide.BUY) ? baseAsset : quoteAsset;
+            BigDecimal takerOrderPrice =
+                    takerOrder.isMarket() ? null : FixedPoint.toBigDecimal(takerOrder.getPrice());
             TradeParticipant takerParticipant =
                     new TradeParticipant(
                             takerOrder.getExternalOrderId(),
@@ -204,7 +259,7 @@ public final class MatchingEngine {
                             takerFeeAsset,
                             takerOrder.getStatus(),
                             FixedPoint.toBigDecimal(takerOrder.getFilledQuantity()),
-                            FixedPoint.toBigDecimal(takerOrder.getPrice()),
+                            takerOrderPrice,
                             takerReleasedQuote);
 
             this.tradeSequence++;
@@ -232,7 +287,13 @@ public final class MatchingEngine {
 
         boolean restedOnBook = false;
         if (takerOrder.getRemainingQuantity() > 0) {
-            if (takerOrder.getTimeInForce() == TimeInForce.GTC) {
+            if (takerOrder.isMarket()) {
+                if (takerOrder.getFilledQuantity() == 0L) {
+                    takerOrder.setStatus(OrderStatus.REJECTED);
+                } else {
+                    takerOrder.setStatus(OrderStatus.EXPIRED);
+                }
+            } else if (takerOrder.getTimeInForce() == TimeInForce.GTC) {
                 if (takerOrder.getStatus() == OrderStatus.PENDING_NEW) {
                     takerOrder.setStatus(OrderStatus.NEW);
                 }

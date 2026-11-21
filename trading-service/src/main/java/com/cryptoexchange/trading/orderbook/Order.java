@@ -55,6 +55,28 @@ public final class Order {
                 timestamp);
     }
 
+    public static Order market(
+            long orderId,
+            UUID externalOrderId,
+            UUID userId,
+            Symbol symbol,
+            OrderSide side,
+            long quantity,
+            long timestamp) {
+        return new Order(
+                orderId,
+                externalOrderId,
+                userId,
+                symbol,
+                side,
+                OrderType.MARKET,
+                TimeInForce.IOC,
+                0L,
+                quantity,
+                OrderStatus.NEW,
+                timestamp);
+    }
+
     public Order(
             long orderId,
             UUID externalOrderId,
@@ -70,8 +92,14 @@ public final class Order {
         if (orderId <= 0) {
             throw new IllegalArgumentException("orderId must be positive");
         }
-        if (price <= 0) {
-            throw new IllegalArgumentException("price must be positive");
+        if (type == OrderType.MARKET) {
+            if (price != 0L) {
+                throw new IllegalArgumentException("MARKET orders must have price = 0");
+            }
+        } else {
+            if (price <= 0) {
+                throw new IllegalArgumentException("price must be positive");
+            }
         }
         if (quantity <= 0) {
             throw new IllegalArgumentException("quantity must be positive");
@@ -113,6 +141,14 @@ public final class Order {
 
     public OrderType getType() {
         return type;
+    }
+
+    public boolean isMarket() {
+        return type == OrderType.MARKET;
+    }
+
+    public boolean isLimit() {
+        return type == OrderType.LIMIT;
     }
 
     public TimeInForce getTimeInForce() {
