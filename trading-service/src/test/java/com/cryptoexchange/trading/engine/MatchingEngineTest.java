@@ -114,6 +114,19 @@ class MatchingEngineTest {
             assertThat(defaultEngine.getTradeSequence()).isEqualTo(0L);
             assertThat(defaultEngine.getSymbol()).isEqualTo(SYMBOL);
             assertThat(defaultEngine.getOrderBook()).isSameAs(orderBook);
+            assertThat(defaultEngine.getSlippageBps())
+                    .isEqualTo(MatchingEngine.DEFAULT_SLIPPAGE_BPS);
+
+            MatchingEngine customCollarEngine = new MatchingEngine(SYMBOL, orderBook, 0L, 1000L);
+            assertThat(customCollarEngine.getSlippageBps()).isEqualTo(1000L);
+
+            assertThatThrownBy(() -> new MatchingEngine(SYMBOL, orderBook, 0L, 0L))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("slippageBps must be between 1 and 5000");
+
+            assertThatThrownBy(() -> new MatchingEngine(SYMBOL, orderBook, 0L, 5001L))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("slippageBps must be between 1 and 5000");
         }
     }
 
@@ -1020,6 +1033,380 @@ class MatchingEngineTest {
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining(
                             "FOK order cannot have unfulfilled remainder after matching");
+        }
+    }
+
+    @Nested
+    @DisplayName("market orders and slippage collar")
+    class MarketOrderTests {
+
+        @Test
+        @DisplayName("market buy walks multiple price levels and generates trades")
+        void marketBuyWalksMultipleLevelsAndGeneratesTrades() {
+            UUID maker1 = UUID.randomUUID();
+            UUID maker2 = UUID.randomUUID();
+            UUID maker3 = UUID.randomUUID();
+            UUID taker = UUID.randomUUID();
+
+            long ask1 = 60_000 * FixedPoint.SCALE;
+            long ask2 = 61_000 * FixedPoint.SCALE;
+            long ask3 = 62_000 * FixedPoint.SCALE;
+            long qty1 = FixedPoint.SCALE;
+            long qty2 = FixedPoint.SCALE;
+            long qty3 = FixedPoint.SCALE;
+
+            Order makerOrder1 = createRestingAsk(1L, maker1, ask1, qty1, 100L);
+            Order makerOrder2 = createRestingAsk(2L, maker2, ask2, qty2, 101L);
+            Order makerOrder3 = createRestingAsk(3L, maker3, ask3, qty3, 102L);
+
+            // Taker market order buys 3 BTC (1 BTC from each of the 3 price levels)
+            long totalBuyQty = 3 * FixedPoint.SCALE;
+            Order takerMarketBuy =
+                    Order.market(
+                            10L,
+                            UUID.randomUUID(),
+                            taker,
+                            SYMBOL,
+                            OrderSide.BUY,
+                            totalBuyQty,
+                            200L);
+
+            MatchResult result = engine.processOrder(takerMarketBuy);
+
+            assertThat(result.trades()).hasSize(3);
+            assertThat(result.restedOnBook()).isFalse();
+            assertThat(result.cancelledMakers()).isEmpty();
+
+            // Trade 1 (at ask1 = 60,000, 1 BTC)
+            TradeExecutedEvent trade1 = result.trades().get(0);
+            assertThat(trade1.price()).isEqualTo(FixedPoint.toBigDecimal(ask1));
+            assertThat(trade1.quantity()).isEqualTo(FixedPoint.toBigDecimal(qty1));
+            assertThat(trade1.maker().orderId()).isEqualTo(makerOrder1.getExternalOrderId());
+            assertThat(trade1.taker().orderPrice()).isNull();
+            assertThat(trade1.taker().releasedQuoteAmount()).isNull();
+
+            // Trade 2 (at ask2 = 61,000, 1 BTC)
+            TradeExecutedEvent trade2 = result.trades().get(1);
+            assertThat(trade2.price()).isEqualTo(FixedPoint.toBigDecimal(ask2));
+            assertThat(trade2.quantity()).isEqualTo(FixedPoint.toBigDecimal(qty2));
+            assertThat(trade2.maker().orderId()).isEqualTo(makerOrder2.getExternalOrderId());
+            assertThat(trade2.taker().orderPrice()).isNull();
+            assertThat(trade2.taker().releasedQuoteAmount()).isNull();
+
+            // Trade 3 (at ask3 = 62,000, 1 BTC)
+            TradeExecutedEvent trade3 = result.trades().get(2);
+            assertThat(trade3.price()).isEqualTo(FixedPoint.toBigDecimal(ask3));
+            assertThat(trade3.quantity()).isEqualTo(FixedPoint.toBigDecimal(qty3));
+            assertThat(trade3.maker().orderId()).isEqualTo(makerOrder3.getExternalOrderId());
+            assertThat(trade3.taker().orderPrice()).isNull();
+            assertThat(trade3.taker().releasedQuoteAmount()).isNull();
+
+            // Taker status
+            assertThat(takerMarketBuy.getStatus()).isEqualTo(OrderStatus.FILLED);
+            assertThat(takerMarketBuy.getFilledQuantity()).isEqualTo(totalBuyQty);
+            assertThat(takerMarketBuy.getRemainingQuantity()).isEqualTo(0L);
+
+            // Maker status
+            assertThat(makerOrder1.getStatus()).isEqualTo(OrderStatus.FILLED);
+            assertThat(makerOrder2.getStatus()).isEqualTo(OrderStatus.FILLED);
+            assertThat(makerOrder3.getStatus()).isEqualTo(OrderStatus.FILLED);
+
+            // Orderbook state: all consumed, book is empty
+            assertThat(orderBook.totalOrdersCount()).isEqualTo(0);
+            assertThat(orderBook.getBestAsk()).isEqualTo(0L);
+            assertThat(orderBook.getTotalAskVolume()).isEqualTo(0L);
+        }
+
+        @Test
+        @DisplayName("market order exceeding collar with zero fills is rejected")
+        void marketOrderExceedingCollarWithZeroFillIsRejected() {
+            UUID userA = UUID.randomUUID();
+            UUID userB = UUID.randomUUID();
+
+            // Ask 1 belongs to userA at 60,000 (BBO)
+            Order ask1 =
+                    createRestingAsk(1L, userA, 60_000 * FixedPoint.SCALE, FixedPoint.SCALE, 100L);
+            // Ask 2 belongs to userB at 64,000 (> 60,000 * 1.05 = 63,000 collar)
+            Order ask2 =
+                    createRestingAsk(2L, userB, 64_000 * FixedPoint.SCALE, FixedPoint.SCALE, 101L);
+
+            // User A submits market buy for 1 BTC
+            // Ask 1 will be cancelled by Self-Trade Prevention (CANCEL_MAKER)
+            // Ask 2 exceeds collar (64k > 63k) and is blocked
+            Order takerMarketBuy =
+                    Order.market(
+                            10L,
+                            UUID.randomUUID(),
+                            userA,
+                            SYMBOL,
+                            OrderSide.BUY,
+                            FixedPoint.SCALE,
+                            200L);
+
+            MatchResult result = engine.processOrder(takerMarketBuy);
+
+            assertThat(result.trades()).isEmpty();
+            assertThat(result.cancelledMakers()).containsExactly(ask1);
+            assertThat(result.restedOnBook()).isFalse();
+
+            // Zero fill when collar exceeded -> REJECTED
+            assertThat(takerMarketBuy.getStatus()).isEqualTo(OrderStatus.REJECTED);
+            assertThat(takerMarketBuy.getFilledQuantity()).isEqualTo(0L);
+            assertThat(takerMarketBuy.getRemainingQuantity()).isEqualTo(FixedPoint.SCALE);
+
+            // Ask 2 remains on book untouched
+            assertThat(orderBook.totalOrdersCount()).isEqualTo(1);
+            assertThat(orderBook.getOrder(ask2.getOrderId())).isNotNull();
+        }
+
+        @Test
+        @DisplayName("market order partially filled within collar has unfilled remainder expired")
+        void marketOrderPartiallyFilledWithinCollarRemainderExpired() {
+            UUID maker1 = UUID.randomUUID();
+            UUID maker2 = UUID.randomUUID();
+            UUID maker3 = UUID.randomUUID();
+            UUID taker = UUID.randomUUID();
+
+            long ask1 = 60_000 * FixedPoint.SCALE;
+            long ask2 = 61_000 * FixedPoint.SCALE;
+            long ask3 = 65_000 * FixedPoint.SCALE; // Exceeds 60,000 + 5% = 63,000 collar
+
+            Order makerOrder1 = createRestingAsk(1L, maker1, ask1, FixedPoint.SCALE, 100L);
+            Order makerOrder2 = createRestingAsk(2L, maker2, ask2, FixedPoint.SCALE, 101L);
+            Order makerOrder3 = createRestingAsk(3L, maker3, ask3, FixedPoint.SCALE, 102L);
+
+            // Taker requests 3 BTC
+            Order takerMarketBuy =
+                    Order.market(
+                            10L,
+                            UUID.randomUUID(),
+                            taker,
+                            SYMBOL,
+                            OrderSide.BUY,
+                            3 * FixedPoint.SCALE,
+                            200L);
+
+            MatchResult result = engine.processOrder(takerMarketBuy);
+
+            // Trades for levels 1 and 2
+            assertThat(result.trades()).hasSize(2);
+            assertThat(result.restedOnBook()).isFalse();
+
+            // Remaining 1 BTC exceeds collar -> EXPIRED
+            assertThat(takerMarketBuy.getStatus()).isEqualTo(OrderStatus.EXPIRED);
+            assertThat(takerMarketBuy.getFilledQuantity()).isEqualTo(2 * FixedPoint.SCALE);
+            assertThat(takerMarketBuy.getRemainingQuantity()).isEqualTo(FixedPoint.SCALE);
+
+            // Invariant check
+            assertThat(takerMarketBuy.getInitialQuantity())
+                    .isEqualTo(
+                            takerMarketBuy.getFilledQuantity()
+                                    + takerMarketBuy.getRemainingQuantity());
+
+            // Maker status
+            assertThat(makerOrder1.getStatus()).isEqualTo(OrderStatus.FILLED);
+            assertThat(makerOrder2.getStatus()).isEqualTo(OrderStatus.FILLED);
+            assertThat(makerOrder3.getStatus()).isEqualTo(OrderStatus.NEW);
+
+            // Maker 3 remains resting on book
+            assertThat(orderBook.totalOrdersCount()).isEqualTo(1);
+            assertThat(orderBook.getBestAsk()).isEqualTo(ask3);
+            assertThat(makerOrder3.getStatus()).isEqualTo(OrderStatus.NEW);
+        }
+
+        @Test
+        @DisplayName("market order on empty book is rejected immediately")
+        void marketOrderOnEmptyBookIsRejected() {
+            UUID taker = UUID.randomUUID();
+            Order takerMarketBuy =
+                    Order.market(
+                            10L,
+                            UUID.randomUUID(),
+                            taker,
+                            SYMBOL,
+                            OrderSide.BUY,
+                            FixedPoint.SCALE,
+                            200L);
+
+            MatchResult result = engine.processOrder(takerMarketBuy);
+
+            assertThat(result.trades()).isEmpty();
+            assertThat(result.cancelledMakers()).isEmpty();
+            assertThat(result.restedOnBook()).isFalse();
+            assertThat(takerMarketBuy.getStatus()).isEqualTo(OrderStatus.REJECTED);
+            assertThat(takerMarketBuy.getFilledQuantity()).isEqualTo(0L);
+            assertThat(takerMarketBuy.getRemainingQuantity()).isEqualTo(FixedPoint.SCALE);
+        }
+
+        @Test
+        @DisplayName("market sell walks bid book within collar and respects safety floor")
+        void marketSellWalksBidBookWithinCollar() {
+            UUID maker1 = UUID.randomUUID();
+            UUID maker2 = UUID.randomUUID();
+            UUID maker3 = UUID.randomUUID();
+            UUID taker = UUID.randomUUID();
+
+            long bid1 = 60_000 * FixedPoint.SCALE;
+            long bid2 = 59_000 * FixedPoint.SCALE;
+            long bid3 = 58_000 * FixedPoint.SCALE;
+            // BBO = 60,000. Collar floor = 60,000 - 5% = 57,000. All 3 bids >= 57,000.
+
+            Order makerBid1 = createRestingBid(1L, maker1, bid1, FixedPoint.SCALE, 100L);
+            Order makerBid2 = createRestingBid(2L, maker2, bid2, FixedPoint.SCALE, 101L);
+            Order makerBid3 = createRestingBid(3L, maker3, bid3, FixedPoint.SCALE, 102L);
+
+            Order takerMarketSell =
+                    Order.market(
+                            10L,
+                            UUID.randomUUID(),
+                            taker,
+                            SYMBOL,
+                            OrderSide.SELL,
+                            3 * FixedPoint.SCALE,
+                            200L);
+
+            MatchResult result = engine.processOrder(takerMarketSell);
+
+            assertThat(result.trades()).hasSize(3);
+            assertThat(result.trades().get(0).price()).isEqualTo(FixedPoint.toBigDecimal(bid1));
+            assertThat(result.trades().get(1).price()).isEqualTo(FixedPoint.toBigDecimal(bid2));
+            assertThat(result.trades().get(2).price()).isEqualTo(FixedPoint.toBigDecimal(bid3));
+
+            assertThat(takerMarketSell.getStatus()).isEqualTo(OrderStatus.FILLED);
+            assertThat(takerMarketSell.getFilledQuantity()).isEqualTo(3 * FixedPoint.SCALE);
+            assertThat(takerMarketSell.getRemainingQuantity()).isEqualTo(0L);
+            assertThat(result.restedOnBook()).isFalse();
+
+            // Verify maker statuses
+            assertThat(makerBid1.getStatus()).isEqualTo(OrderStatus.FILLED);
+            assertThat(makerBid2.getStatus()).isEqualTo(OrderStatus.FILLED);
+            assertThat(makerBid3.getStatus()).isEqualTo(OrderStatus.FILLED);
+            assertThat(orderBook.totalOrdersCount()).isEqualTo(0);
+
+            // Verify seller fee asset is quote
+            assertThat(result.trades().get(0).taker().feeAsset()).isEqualTo(SYMBOL.quote());
+            // Seller taker has releasedQuoteAmount = null (price improvement is buyer only)
+            assertThat(result.trades().get(0).taker().releasedQuoteAmount()).isNull();
+            assertThat(result.trades().get(0).taker().orderPrice()).isNull();
+        }
+
+        @Test
+        @DisplayName("market sell collar calculation safety floor enforces minimum 1 satoshi")
+        void marketSellCollarSafetyFloorEnforcesMinimumOneSatoshi() {
+            // Test penny asset where bid is 10 satoshis and slippage is 50% (5000 bps)
+            // delta = (10 * 5000) / 10000 = 5 satoshis. Floor = 5 satoshis >= 1L.
+            MatchingEngine highSlippageEngine = new MatchingEngine(SYMBOL, orderBook, 0L, 5000L);
+
+            long tinyBid = 10L; // 10 satoshis
+            createRestingBid(1L, UUID.randomUUID(), tinyBid, FixedPoint.SCALE, 100L);
+
+            Order takerMarketSell =
+                    Order.market(
+                            10L,
+                            UUID.randomUUID(),
+                            UUID.randomUUID(),
+                            SYMBOL,
+                            OrderSide.SELL,
+                            FixedPoint.SCALE,
+                            200L);
+
+            MatchResult result = highSlippageEngine.processOrder(takerMarketSell);
+            assertThat(result.trades()).hasSize(1);
+            assertThat(result.trades().get(0).price()).isEqualTo(FixedPoint.toBigDecimal(tinyBid));
+        }
+
+        @Test
+        @DisplayName(
+                "market order walking book triggers Self-Trade Prevention without stopping match")
+        void marketOrderWalkWithSelfTradePrevention() {
+            UUID userA = UUID.randomUUID();
+            UUID userB = UUID.randomUUID();
+
+            Order ask1 =
+                    createRestingAsk(1L, userA, 60_000 * FixedPoint.SCALE, FixedPoint.SCALE, 100L);
+            Order ask2 =
+                    createRestingAsk(2L, userB, 60_500 * FixedPoint.SCALE, FixedPoint.SCALE, 101L);
+
+            Order takerMarketBuy =
+                    Order.market(
+                            10L,
+                            UUID.randomUUID(),
+                            userA,
+                            SYMBOL,
+                            OrderSide.BUY,
+                            FixedPoint.SCALE,
+                            200L);
+
+            MatchResult result = engine.processOrder(takerMarketBuy);
+
+            // Maker 1 cancelled by STP, Maker 2 matched
+            assertThat(result.cancelledMakers()).containsExactly(ask1);
+            assertThat(ask1.getStatus()).isEqualTo(OrderStatus.CANCELLED);
+            assertThat(ask2.getStatus()).isEqualTo(OrderStatus.FILLED);
+            assertThat(orderBook.totalOrdersCount()).isEqualTo(0);
+            assertThat(result.trades()).hasSize(1);
+            assertThat(result.trades().get(0).price())
+                    .isEqualTo(FixedPoint.toBigDecimal(60_500 * FixedPoint.SCALE));
+            assertThat(takerMarketBuy.getStatus()).isEqualTo(OrderStatus.FILLED);
+        }
+
+        @Test
+        @DisplayName("validates order invariants and rejects invalid market configurations")
+        void marketOrderValidations() {
+            // Market order must have IOC
+            Order gtcMarketOrder =
+                    new Order(
+                            10L,
+                            UUID.randomUUID(),
+                            UUID.randomUUID(),
+                            SYMBOL,
+                            OrderSide.BUY,
+                            OrderType.MARKET,
+                            TimeInForce.GTC,
+                            0L,
+                            FixedPoint.SCALE,
+                            OrderStatus.NEW,
+                            100L);
+
+            assertThatThrownBy(() -> engine.processOrder(gtcMarketOrder))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("MARKET orders must have IOC time-in-force");
+
+            // Order constructor rejects non-zero price for MARKET
+            assertThatThrownBy(
+                            () ->
+                                    new Order(
+                                            11L,
+                                            UUID.randomUUID(),
+                                            UUID.randomUUID(),
+                                            SYMBOL,
+                                            OrderSide.BUY,
+                                            OrderType.MARKET,
+                                            TimeInForce.IOC,
+                                            100L,
+                                            FixedPoint.SCALE,
+                                            OrderStatus.NEW,
+                                            100L))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("MARKET orders must have price = 0");
+
+            // Order constructor rejects non-positive price for LIMIT
+            assertThatThrownBy(
+                            () ->
+                                    new Order(
+                                            12L,
+                                            UUID.randomUUID(),
+                                            UUID.randomUUID(),
+                                            SYMBOL,
+                                            OrderSide.BUY,
+                                            OrderType.LIMIT,
+                                            TimeInForce.GTC,
+                                            0L,
+                                            FixedPoint.SCALE,
+                                            OrderStatus.NEW,
+                                            100L))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("price must be positive");
         }
     }
 }

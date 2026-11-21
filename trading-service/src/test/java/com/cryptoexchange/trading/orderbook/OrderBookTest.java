@@ -162,17 +162,13 @@ class OrderBookTest {
         @DisplayName("rejects non-LIMIT or non-GTC orders")
         void rejectsNonLimitOrNonGtc() {
             Order marketOrder =
-                    new Order(
+                    Order.market(
                             10L,
                             UUID.randomUUID(),
                             UUID.randomUUID(),
                             SYMBOL,
                             OrderSide.BUY,
-                            OrderType.MARKET,
-                            TimeInForce.IOC,
-                            60_000 * FixedPoint.SCALE,
                             FixedPoint.SCALE,
-                            OrderStatus.NEW,
                             100L);
 
             assertThatThrownBy(() -> orderBook.addRestingOrder(marketOrder))
