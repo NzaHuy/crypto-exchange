@@ -1,8 +1,10 @@
 package com.cryptoexchange.wallet.dto;
 
+import com.cryptoexchange.wallet.domain.Transaction;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -29,4 +31,26 @@ public record TransactionResponse(
         String status,
         String txHash,
         Instant createdAt,
-        Instant updatedAt) {}
+        Instant updatedAt) {
+
+    /**
+     * Factory method creating a {@link TransactionResponse} DTO from a domain {@link Transaction}.
+     *
+     * @param transaction domain transaction entity
+     * @return transaction response DTO
+     */
+    public static TransactionResponse from(Transaction transaction) {
+        Objects.requireNonNull(transaction, "transaction must not be null");
+        return new TransactionResponse(
+                transaction.id(),
+                transaction.userId(),
+                transaction.type().name(),
+                transaction.asset(),
+                transaction.amount(),
+                transaction.fee(),
+                transaction.status().name(),
+                transaction.txHash(),
+                transaction.createdAt(),
+                transaction.updatedAt());
+    }
+}

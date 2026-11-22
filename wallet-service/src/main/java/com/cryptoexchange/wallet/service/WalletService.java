@@ -100,7 +100,7 @@ public class WalletService {
                         "Idempotent deposit request detected for user {} and txHash {}. Returning existing record.",
                         userId,
                         txHash);
-                return new DepositResult(toTransactionResponse(existingTx), false);
+                return new DepositResult(TransactionResponse.from(existingTx), false);
             }
         }
 
@@ -153,20 +153,6 @@ public class WalletService {
                 updatedBalance.available(),
                 transactionId);
 
-        return new DepositResult(toTransactionResponse(transaction), true);
-    }
-
-    private static TransactionResponse toTransactionResponse(Transaction transaction) {
-        return new TransactionResponse(
-                transaction.id(),
-                transaction.userId(),
-                transaction.type().name(),
-                transaction.asset(),
-                transaction.amount(),
-                transaction.fee(),
-                transaction.status().name(),
-                transaction.txHash(),
-                transaction.createdAt(),
-                transaction.updatedAt());
+        return new DepositResult(TransactionResponse.from(transaction), true);
     }
 }
