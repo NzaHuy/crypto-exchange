@@ -8,6 +8,8 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectRBTreeMap;
 import it.unimi.dsi.fastutil.longs.LongComparator;
+import java.time.Instant;
+import java.util.ArrayDeque;
 import java.util.Collection;
 import java.util.Objects;
 
@@ -37,6 +39,8 @@ public class StopOrderBook {
     private final Long2ObjectOpenHashMap<Order> ordersById;
     private long totalBidVolume;
     private long totalAskVolume;
+    private final ArrayDeque<Order> tempBids = new ArrayDeque<>();
+    private final ArrayDeque<Order> tempAsks = new ArrayDeque<>();
 
     public StopOrderBook(Symbol symbol) {
         this.symbol = Objects.requireNonNull(symbol, "symbol must not be null");
@@ -172,19 +176,26 @@ public class StopOrderBook {
      * @param out collection to receive the triggered orders
      */
     public void pollTriggeredBids(long ltp, Collection<Order> out) {
+        pollTriggeredBids(ltp, null, out);
+    }
+
+    /**
+     * Drains and returns all stop-buy orders whose stopPrice has been crossed by LTP (LTP >=
+     * stopPrice), in ascending stopPrice order and FIFO timestamp priority within each level,
+     * assigning the provided trigger timestamp to each triggered order.
+     *
+     * @param ltp current Last Traded Price
+     * @param triggerTimestamp timestamp of the trade that triggered the orders
+     * @param out collection to receive the triggered orders
+     */
+    public void pollTriggeredBids(long ltp, Instant triggerTimestamp, Collection<Order> out) {
         if (ltp <= 0 || stopBids.isEmpty()) {
             return;
         }
         while (!stopBids.isEmpty() && stopBids.firstLongKey() <= ltp) {
             long price = stopBids.firstLongKey();
             StopBucket bucket = stopBids.remove(price);
-            while (!bucket.isEmpty()) {
-                Order order = bucket.pollFirst();
-                ordersById.remove(order.getOrderId());
-                this.totalBidVolume =
-                        Math.subtractExact(this.totalBidVolume, order.getRemainingQuantity());
-                out.add(order);
-            }
+            drainBucket(bucket, OrderSide.BUY, triggerTimestamp, out);
         }
     }
 
@@ -196,19 +207,77 @@ public class StopOrderBook {
      * @param out collection to receive the triggered orders
      */
     public void pollTriggeredAsks(long ltp, Collection<Order> out) {
+        pollTriggeredAsks(ltp, null, out);
+    }
+
+    /**
+     * Drains and returns all stop-sell orders whose stopPrice has been crossed by LTP (LTP <=
+     * stopPrice), in descending stopPrice order and FIFO timestamp priority within each level,
+     * assigning the provided trigger timestamp to each triggered order.
+     *
+     * @param ltp current Last Traded Price
+     * @param triggerTimestamp timestamp of the trade that triggered the orders
+     * @param out collection to receive the triggered orders
+     */
+    public void pollTriggeredAsks(long ltp, Instant triggerTimestamp, Collection<Order> out) {
         if (ltp <= 0 || stopAsks.isEmpty()) {
             return;
         }
         while (!stopAsks.isEmpty() && stopAsks.firstLongKey() >= ltp) {
             long price = stopAsks.firstLongKey();
             StopBucket bucket = stopAsks.remove(price);
-            while (!bucket.isEmpty()) {
-                Order order = bucket.pollFirst();
-                ordersById.remove(order.getOrderId());
+            drainBucket(bucket, OrderSide.SELL, triggerTimestamp, out);
+        }
+    }
+
+    /**
+     * Drains all crossed stop orders (both bids and asks) triggered by the given LTP, merging them
+     * in FIFO arrival timestamp priority to eliminate any side bias.
+     *
+     * @param ltp current Last Traded Price
+     * @param triggerTimestamp timestamp of the trade that triggered the orders
+     * @param out collection to receive the triggered orders
+     */
+    public void pollTriggeredOrders(long ltp, Instant triggerTimestamp, Collection<Order> out) {
+        if (ltp <= 0 || isEmpty()) {
+            return;
+        }
+        tempBids.clear();
+        tempAsks.clear();
+        pollTriggeredBids(ltp, triggerTimestamp, tempBids);
+        pollTriggeredAsks(ltp, triggerTimestamp, tempAsks);
+
+        while (!tempBids.isEmpty() && !tempAsks.isEmpty()) {
+            if (tempBids.peekFirst().getTimestamp() <= tempAsks.peekFirst().getTimestamp()) {
+                out.add(tempBids.pollFirst());
+            } else {
+                out.add(tempAsks.pollFirst());
+            }
+        }
+        while (!tempBids.isEmpty()) {
+            out.add(tempBids.pollFirst());
+        }
+        while (!tempAsks.isEmpty()) {
+            out.add(tempAsks.pollFirst());
+        }
+    }
+
+    private void drainBucket(
+            StopBucket bucket, OrderSide side, Instant triggerTimestamp, Collection<Order> out) {
+        while (!bucket.isEmpty()) {
+            Order order = bucket.pollFirst();
+            ordersById.remove(order.getOrderId());
+            if (side == OrderSide.BUY) {
+                this.totalBidVolume =
+                        Math.subtractExact(this.totalBidVolume, order.getRemainingQuantity());
+            } else {
                 this.totalAskVolume =
                         Math.subtractExact(this.totalAskVolume, order.getRemainingQuantity());
-                out.add(order);
             }
+            if (triggerTimestamp != null) {
+                order.setTriggerTimestamp(triggerTimestamp);
+            }
+            out.add(order);
         }
     }
 

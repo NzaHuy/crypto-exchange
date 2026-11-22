@@ -267,33 +267,27 @@ public final class MatchingEngine {
         List<Order> cancelledMakers = new ArrayList<>();
         List<OrderTriggeredEvent> triggeredEvents = new ArrayList<>();
 
+        triggerQueue.clear();
+
         boolean restedOnBook = matchActiveOrder(takerOrder, trades, cancelledMakers);
 
-        // Iterative trigger cascade loop if trades were generated, stop book is non-empty, and LTP
-        // > 0
-        if (!trades.isEmpty() && !stopOrderBook.isEmpty() && lastTradedPrice > 0) {
-            triggerQueue.clear();
-            drainTriggeredOrders(triggerQueue);
-
-            int cascadeCount = 0;
-            while (!triggerQueue.isEmpty()) {
-                if (++cascadeCount > maxTriggerCascade) {
-                    triggerQueue.clear();
-                    throw new IllegalStateException(
-                            "Exceeded maximum trigger cascade depth: " + maxTriggerCascade);
-                }
-                Order triggered = triggerQueue.pollFirst();
-                triggered.convertToLimit();
-                Instant triggerInstant = trades.get(trades.size() - 1).timestamp();
-                triggeredEvents.add(createOrderTriggeredEvent(triggered, triggerInstant));
-
-                int tradesBefore = trades.size();
-                matchActiveOrder(triggered, trades, cancelledMakers);
-
-                if (trades.size() > tradesBefore && !stopOrderBook.isEmpty()) {
-                    drainTriggeredOrders(triggerQueue);
-                }
+        // Iterative trigger cascade loop
+        int cascadeCount = 0;
+        while (!triggerQueue.isEmpty()) {
+            if (++cascadeCount > maxTriggerCascade) {
+                triggerQueue.clear();
+                throw new IllegalStateException(
+                        "Exceeded maximum trigger cascade depth: " + maxTriggerCascade);
             }
+            Order triggered = triggerQueue.pollFirst();
+            triggered.convertToLimit();
+            Instant triggerInstant =
+                    (triggered.getTriggerTimestamp() != null)
+                            ? triggered.getTriggerTimestamp()
+                            : Instant.now();
+            triggeredEvents.add(createOrderTriggeredEvent(triggered, triggerInstant));
+
+            matchActiveOrder(triggered, trades, cancelledMakers);
         }
 
         return new MatchResult(takerOrder, trades, cancelledMakers, triggeredEvents, restedOnBook);
@@ -313,10 +307,9 @@ public final class MatchingEngine {
         return stopOrderBook.cancelOrder(orderId);
     }
 
-    private void drainTriggeredOrders(ArrayDeque<Order> queue) {
-        if (this.lastTradedPrice > 0) {
-            stopOrderBook.pollTriggeredBids(this.lastTradedPrice, queue);
-            stopOrderBook.pollTriggeredAsks(this.lastTradedPrice, queue);
+    private void drainTriggeredOrders(Instant tradeTimestamp) {
+        if (this.lastTradedPrice > 0 && !stopOrderBook.isEmpty()) {
+            stopOrderBook.pollTriggeredOrders(this.lastTradedPrice, tradeTimestamp, triggerQueue);
         }
     }
 
@@ -501,6 +494,10 @@ public final class MatchingEngine {
                             makerParticipant,
                             takerParticipant);
             trades.add(tradeEvent);
+
+            if (!stopOrderBook.isEmpty()) {
+                drainTriggeredOrders(tradeTimestamp);
+            }
         }
 
         return handlePostMatchRemainder(takerOrder);

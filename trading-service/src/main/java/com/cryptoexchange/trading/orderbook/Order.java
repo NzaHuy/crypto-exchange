@@ -5,6 +5,7 @@ import com.cryptoexchange.common.enums.OrderStatus;
 import com.cryptoexchange.common.enums.OrderType;
 import com.cryptoexchange.common.enums.TimeInForce;
 import com.cryptoexchange.common.model.Symbol;
+import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -28,6 +29,7 @@ public final class Order {
     private long remainingQuantity;
     private OrderStatus status;
     private final long timestamp;
+    private Instant triggerTimestamp;
 
     // Intrusive pointers for FIFO queue inside PriceBucket / StopBucket
     Order prev;
@@ -316,5 +318,13 @@ public final class Order {
 
     public void setStatus(OrderStatus status) {
         this.status = Objects.requireNonNull(status, "status must not be null");
+    }
+
+    public Instant getTriggerTimestamp() {
+        return triggerTimestamp;
+    }
+
+    public void setTriggerTimestamp(Instant triggerTimestamp) {
+        this.triggerTimestamp = triggerTimestamp;
     }
 }

@@ -8,6 +8,7 @@ import com.cryptoexchange.common.enums.OrderStatus;
 import com.cryptoexchange.common.enums.OrderType;
 import com.cryptoexchange.common.enums.TimeInForce;
 import com.cryptoexchange.common.model.Symbol;
+import java.time.Instant;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -215,5 +216,26 @@ class OrderTest {
                                         100L))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("MARKET orders must not specify stopPrice");
+    }
+
+    @Test
+    @DisplayName("triggerTimestamp getter and setter manage trigger timestamp")
+    void triggerTimestampGetterAndSetter() {
+        Order order =
+                Order.stopLimit(
+                        1L,
+                        UUID.randomUUID(),
+                        UUID.randomUUID(),
+                        SYMBOL,
+                        OrderSide.BUY,
+                        60_000L,
+                        59_500L,
+                        100L,
+                        1700000000000L);
+        assertThat(order.getTriggerTimestamp()).isNull();
+
+        Instant now = Instant.now();
+        order.setTriggerTimestamp(now);
+        assertThat(order.getTriggerTimestamp()).isEqualTo(now);
     }
 }

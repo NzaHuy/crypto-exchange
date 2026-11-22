@@ -1435,6 +1435,19 @@ class MatchingEngineTest {
                     100L + orderId);
         }
 
+        private Order createLimitOrder(
+                long orderId, UUID userId, OrderSide side, long price, long quantity) {
+            return createOrder(
+                    orderId,
+                    userId,
+                    side,
+                    price,
+                    quantity,
+                    TimeInForce.GTC,
+                    OrderStatus.NEW,
+                    100L + orderId);
+        }
+
         @Test
         @DisplayName(
                 "placing stop-limit order when LTP is 0 stores in StopOrderBook as UNTRIGGERED")
@@ -1953,6 +1966,140 @@ class MatchingEngineTest {
                                             0))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("maxTriggerCascade must be positive");
+        }
+
+        @Test
+        @DisplayName(
+                "intermediate trade triggers stop order and assigns exact trade timestamp even if final LTP differs")
+        void intermediateTradeTriggersStopOrder() {
+            // Engine with initial LTP = 50,000
+            MatchingEngine ltpEngine =
+                    new MatchingEngine(SYMBOL, orderBook, 0L, 50_000 * FixedPoint.SCALE, 1000L);
+
+            UUID sellerId = UUID.randomUUID();
+            UUID buyerId = UUID.randomUUID();
+            UUID stopUserId = UUID.randomUUID();
+
+            // Stop-sell triggers when LTP <= 45,000 (valid because LTP=50,000 > 45,000)
+            Order stopSell =
+                    createStopOrder(
+                            100L,
+                            stopUserId,
+                            OrderSide.SELL,
+                            40_000 * FixedPoint.SCALE,
+                            45_000 * FixedPoint.SCALE,
+                            FixedPoint.SCALE);
+            ltpEngine.processOrder(stopSell);
+            assertThat(stopSell.getStatus()).isEqualTo(OrderStatus.UNTRIGGERED);
+
+            // Resting makers
+            Order ask1 =
+                    createLimitOrder(
+                            1L,
+                            sellerId,
+                            OrderSide.SELL,
+                            40_000 * FixedPoint.SCALE,
+                            FixedPoint.SCALE);
+            Order ask2 =
+                    createLimitOrder(
+                            2L,
+                            sellerId,
+                            OrderSide.SELL,
+                            60_000 * FixedPoint.SCALE,
+                            FixedPoint.SCALE);
+            ltpEngine.processOrder(ask1);
+            ltpEngine.processOrder(ask2);
+
+            // Taker buy sweeps ask1 (at 40,000) then ask2 (at 60,000)
+            Order takerBuy =
+                    createLimitOrder(
+                            3L,
+                            buyerId,
+                            OrderSide.BUY,
+                            70_000 * FixedPoint.SCALE,
+                            2 * FixedPoint.SCALE);
+            MatchResult result = ltpEngine.processOrder(takerBuy);
+
+            // Trades: trade1 @ 40,000; trade2 @ 60,000
+            assertThat(result.trades()).hasSize(2);
+            assertThat(result.trades().get(0).price())
+                    .isEqualByComparingTo(BigDecimal.valueOf(40_000));
+            assertThat(result.trades().get(1).price())
+                    .isEqualByComparingTo(BigDecimal.valueOf(60_000));
+            assertThat(ltpEngine.getLastTradedPrice()).isEqualTo(60_000 * FixedPoint.SCALE);
+
+            // Stop sell was triggered by trade 1 @ 40,000!
+            assertThat(result.triggeredEvents()).hasSize(1);
+            OrderTriggeredEvent triggeredEvent = result.triggeredEvents().get(0);
+            assertThat(triggeredEvent.side()).isEqualTo(OrderSide.SELL);
+            assertThat(triggeredEvent.stopPrice()).isEqualByComparingTo(BigDecimal.valueOf(45_000));
+            // Trigger timestamp matches trade 1 timestamp exactly
+            assertThat(triggeredEvent.timestamp()).isEqualTo(result.trades().get(0).timestamp());
+            // Stop sell converted to limit and rested on the book @ 40,000
+            assertThat(stopSell.getStatus()).isEqualTo(OrderStatus.NEW);
+            assertThat(stopSell.getType()).isEqualTo(OrderType.LIMIT);
+            assertThat(orderBook.getOrder(100L)).isSameAs(stopSell);
+        }
+
+        @Test
+        @DisplayName(
+                "simultaneous bids and asks triggered by trade preserves arrival FIFO order without side bias")
+        void simultaneousBidsAndAsksTriggerPreservesArrivalFifo() {
+            UUID user1 = UUID.randomUUID();
+            UUID user2 = UUID.randomUUID();
+
+            // When LTP = 0, both stop-buy and stop-sell can be placed
+            Order stopBuy =
+                    Order.stopLimit(
+                            10L,
+                            UUID.randomUUID(),
+                            user1,
+                            SYMBOL,
+                            OrderSide.BUY,
+                            51_000 * FixedPoint.SCALE,
+                            50_000 * FixedPoint.SCALE,
+                            FixedPoint.SCALE,
+                            100L); // arrival timestamp 100
+
+            Order stopSell =
+                    Order.stopLimit(
+                            20L,
+                            UUID.randomUUID(),
+                            user2,
+                            SYMBOL,
+                            OrderSide.SELL,
+                            49_000 * FixedPoint.SCALE,
+                            50_000 * FixedPoint.SCALE,
+                            FixedPoint.SCALE,
+                            200L); // arrival timestamp 200
+
+            engine.processOrder(stopBuy);
+            engine.processOrder(stopSell);
+
+            // Setup a trade at 50,000 that crosses both stopPrice=50,000
+            Order makerAsk =
+                    createLimitOrder(
+                            1L,
+                            UUID.randomUUID(),
+                            OrderSide.SELL,
+                            50_000 * FixedPoint.SCALE,
+                            FixedPoint.SCALE);
+            engine.processOrder(makerAsk);
+
+            Order takerBuy =
+                    createLimitOrder(
+                            2L,
+                            UUID.randomUUID(),
+                            OrderSide.BUY,
+                            50_000 * FixedPoint.SCALE,
+                            FixedPoint.SCALE);
+            MatchResult result = engine.processOrder(takerBuy);
+
+            // Both were triggered
+            assertThat(result.triggeredEvents()).hasSize(2);
+            // Arrival timestamp 100 (stopBuy) came before arrival timestamp 200 (stopSell)
+            assertThat(result.triggeredEvents().get(0).side()).isEqualTo(OrderSide.BUY);
+            assertThat(result.triggeredEvents().get(1).side()).isEqualTo(OrderSide.SELL);
         }
     }
 }
