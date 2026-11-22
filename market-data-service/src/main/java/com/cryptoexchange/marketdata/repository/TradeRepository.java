@@ -3,15 +3,20 @@ package com.cryptoexchange.marketdata.repository;
 import com.cryptoexchange.common.enums.OrderSide;
 import com.cryptoexchange.common.model.Symbol;
 import com.cryptoexchange.marketdata.dto.response.TradeResponse;
+import com.cryptoexchange.marketdata.seeder.model.SyntheticTrade;
 import java.math.BigDecimal;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
+import org.springframework.jdbc.core.BatchPreparedStatementSetter;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
@@ -35,6 +40,19 @@ public class TradeRepository {
             LIMIT ?
             """;
 
+    private static final String SELECT_MIN_EXECUTED_AT_SQL =
+            "SELECT MIN(executed_at) FROM trades WHERE symbol = ?";
+
+    private static final String BATCH_INSERT_TRADES_SQL =
+            """
+            INSERT INTO trades (executed_at, trade_id, trade_sequence, symbol, price, quantity, quote_quantity, maker_side)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (executed_at, trade_id, symbol) DO NOTHING
+            """;
+
+    private static final String REFRESH_CONTINUOUS_AGGREGATE_SQL =
+            "CALL refresh_continuous_aggregate(?::regclass, ?::timestamptz, ?::timestamptz)";
+
     private static final TradeRowMapper ROW_MAPPER = new TradeRowMapper();
 
     private final JdbcTemplate jdbcTemplate;
@@ -53,6 +71,85 @@ public class TradeRepository {
     public List<TradeResponse> findRecentTrades(Symbol symbol, int limit) {
         Objects.requireNonNull(symbol, "symbol must not be null");
         return jdbcTemplate.query(SELECT_RECENT_TRADES_SQL, ROW_MAPPER, symbol.value(), limit);
+    }
+
+    /**
+     * Finds the timestamp of the oldest trade recorded for a given symbol.
+     *
+     * @param symbol canonical trading pair
+     * @return Optional containing the oldest trade Instant, or empty if no trades exist
+     */
+    public Optional<Instant> findOldestTradeTime(Symbol symbol) {
+        Objects.requireNonNull(symbol, "symbol must not be null");
+        OffsetDateTime minTime =
+                jdbcTemplate.queryForObject(
+                        SELECT_MIN_EXECUTED_AT_SQL, OffsetDateTime.class, symbol.value());
+        return Optional.ofNullable(minTime).map(OffsetDateTime::toInstant);
+    }
+
+    /**
+     * Batch inserts a list of synthetic trades into the trades hypertable. Skips existing
+     * duplicates via ON CONFLICT DO NOTHING.
+     *
+     * @param trades list of synthetic trades to insert
+     * @return number of affected rows
+     */
+    public int batchInsertTrades(List<SyntheticTrade> trades) {
+        if (trades == null || trades.isEmpty()) {
+            return 0;
+        }
+
+        int[] updateCounts =
+                jdbcTemplate.batchUpdate(
+                        BATCH_INSERT_TRADES_SQL,
+                        new BatchPreparedStatementSetter() {
+                            @Override
+                            public void setValues(PreparedStatement ps, int i) throws SQLException {
+                                SyntheticTrade trade = trades.get(i);
+                                ps.setObject(
+                                        1,
+                                        OffsetDateTime.ofInstant(
+                                                trade.executedAt(), ZoneOffset.UTC));
+                                ps.setObject(2, trade.tradeId());
+                                ps.setLong(3, trade.tradeSequence());
+                                ps.setString(4, trade.symbol().value());
+                                ps.setBigDecimal(5, trade.price());
+                                ps.setBigDecimal(6, trade.quantity());
+                                ps.setBigDecimal(7, trade.quoteQuantity());
+                                ps.setString(8, trade.makerSide().name());
+                            }
+
+                            @Override
+                            public int getBatchSize() {
+                                return trades.size();
+                            }
+                        });
+
+        int totalInserted = 0;
+        for (int count : updateCounts) {
+            if (count > 0) {
+                totalInserted += count;
+            }
+        }
+        return totalInserted;
+    }
+
+    /**
+     * Triggers manual continuous aggregate materialization for a historical time window.
+     *
+     * @param viewName continuous aggregate view name (e.g. candles_1m)
+     * @param from start of the historical window (inclusive)
+     * @param to end of the historical window (exclusive)
+     */
+    public void refreshContinuousAggregate(String viewName, Instant from, Instant to) {
+        Objects.requireNonNull(viewName, "viewName must not be null");
+        Objects.requireNonNull(from, "from must not be null");
+        Objects.requireNonNull(to, "to must not be null");
+
+        OffsetDateTime fromOdt = OffsetDateTime.ofInstant(from, ZoneOffset.UTC);
+        OffsetDateTime toOdt = OffsetDateTime.ofInstant(to, ZoneOffset.UTC);
+        jdbcTemplate.update(
+                REFRESH_CONTINUOUS_AGGREGATE_SQL, viewName, fromOdt.toString(), toOdt.toString());
     }
 
     private static final class TradeRowMapper implements RowMapper<TradeResponse> {
