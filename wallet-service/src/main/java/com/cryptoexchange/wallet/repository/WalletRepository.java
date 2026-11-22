@@ -45,6 +45,14 @@ public class WalletRepository {
             WHERE user_id = ? AND asset = ?
             """;
 
+    private static final String FIND_NON_ZERO_BALANCES_SQL =
+            """
+            SELECT id, user_id, asset, available, locked, version, created_at, updated_at
+            FROM balances
+            WHERE user_id = ? AND (available > 0 OR locked > 0)
+            ORDER BY asset ASC
+            """;
+
     private static final String INSERT_LEDGER_ENTRY_SQL =
             """
             INSERT INTO ledger_entries (
@@ -111,6 +119,17 @@ public class WalletRepository {
         } catch (EmptyResultDataAccessException e) {
             return Optional.empty();
         }
+    }
+
+    /**
+     * Finds all non-zero balances (where available > 0 or locked > 0) for a given user, ordered
+     * alphabetically by asset symbol.
+     *
+     * @param userId user identifier
+     * @return list of non-zero Balance records
+     */
+    public List<Balance> findNonZeroBalances(UUID userId) {
+        return jdbcTemplate.query(FIND_NON_ZERO_BALANCES_SQL, BALANCE_ROW_MAPPER, userId);
     }
 
     /**

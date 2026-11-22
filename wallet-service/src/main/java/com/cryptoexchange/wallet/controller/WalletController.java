@@ -1,15 +1,18 @@
 package com.cryptoexchange.wallet.controller;
 
 import com.cryptoexchange.common.response.ApiResponse;
+import com.cryptoexchange.wallet.dto.BalanceResponse;
 import com.cryptoexchange.wallet.dto.DepositRequest;
 import com.cryptoexchange.wallet.dto.DepositResponse;
 import com.cryptoexchange.wallet.dto.DepositResult;
 import com.cryptoexchange.wallet.service.WalletService;
 import jakarta.validation.Valid;
+import java.util.List;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
@@ -42,5 +45,21 @@ public class WalletController {
         HttpStatus status = result.newlyCreated() ? HttpStatus.CREATED : HttpStatus.OK;
         return ResponseEntity.status(status)
                 .body(ApiResponse.ok(new DepositResponse(result.transaction())));
+    }
+
+    /**
+     * Retrieves all non-zero balances for the authenticated user, ordered alphabetically by asset.
+     *
+     * <p>Mapped to /api/v1/wallet/balances (spec canonical) and /balances (rewritten by API
+     * Gateway).
+     *
+     * @param userId authenticated user identifier extracted from security context
+     * @return 200 OK with list of non-zero balance records wrapped in an ApiResponse envelope
+     */
+    @GetMapping({"/api/v1/wallet/balances", "/balances"})
+    public ResponseEntity<ApiResponse<List<BalanceResponse>>> getBalances(
+            @AuthenticationPrincipal UUID userId) {
+        List<BalanceResponse> balances = walletService.getBalances(userId);
+        return ResponseEntity.ok(ApiResponse.ok(balances));
     }
 }

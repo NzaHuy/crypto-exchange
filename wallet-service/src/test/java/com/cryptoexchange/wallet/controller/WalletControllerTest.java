@@ -4,11 +4,13 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.cryptoexchange.common.constant.HeaderConstants;
+import com.cryptoexchange.wallet.dto.BalanceResponse;
 import com.cryptoexchange.wallet.dto.DepositRequest;
 import com.cryptoexchange.wallet.dto.DepositResult;
 import com.cryptoexchange.wallet.dto.TransactionResponse;
@@ -20,6 +22,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.tracing.Tracer;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -159,6 +162,82 @@ class WalletControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
                 .andExpect(jsonPath("$.errors[0].field").value("amount"));
+    }
+
+    @Test
+    @DisplayName("GET /balances should return 200 OK with list of balances")
+    void getBalances_validUser_returns200OkWithBalances() throws Exception {
+        BalanceResponse btcResp =
+                new BalanceResponse("BTC", "1.50000000", "0.50000000", "2.00000000");
+        BalanceResponse usdtResp =
+                new BalanceResponse("USDT", "100.00000000", "0.00000000", "100.00000000");
+
+        when(walletService.getBalances(testUserId)).thenReturn(List.of(btcResp, usdtResp));
+
+        mockMvc.perform(
+                        get("/balances")
+                                .header(HeaderConstants.X_USER_ID, testUserId.toString())
+                                .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].asset").value("BTC"))
+                .andExpect(jsonPath("$.data[0].available").value("1.50000000"))
+                .andExpect(jsonPath("$.data[0].locked").value("0.50000000"))
+                .andExpect(jsonPath("$.data[0].total").value("2.00000000"))
+                .andExpect(jsonPath("$.data[1].asset").value("USDT"))
+                .andExpect(jsonPath("$.data[1].available").value("100.00000000"))
+                .andExpect(jsonPath("$.data[1].locked").value("0.00000000"))
+                .andExpect(jsonPath("$.data[1].total").value("100.00000000"));
+
+        verify(walletService).getBalances(testUserId);
+    }
+
+    @Test
+    @DisplayName("GET /api/v1/wallet/balances should also return 200 OK with list of balances")
+    void getBalances_canonicalPath_returns200Ok() throws Exception {
+        BalanceResponse solResp =
+                new BalanceResponse("SOL", "50.00000000", "0.00000000", "50.00000000");
+
+        when(walletService.getBalances(testUserId)).thenReturn(List.of(solResp));
+
+        mockMvc.perform(
+                        get("/api/v1/wallet/balances")
+                                .header(HeaderConstants.X_USER_ID, testUserId.toString())
+                                .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].asset").value("SOL"))
+                .andExpect(jsonPath("$.data[0].available").value("50.00000000"))
+                .andExpect(jsonPath("$.data[0].locked").value("0.00000000"))
+                .andExpect(jsonPath("$.data[0].total").value("50.00000000"));
+
+        verify(walletService).getBalances(testUserId);
+    }
+
+    @Test
+    @DisplayName("GET /balances should return 200 OK with empty array [] when user has no balances")
+    void getBalances_emptyBalances_returns200OkWithEmptyList() throws Exception {
+        when(walletService.getBalances(testUserId)).thenReturn(List.of());
+
+        mockMvc.perform(
+                        get("/balances")
+                                .header(HeaderConstants.X_USER_ID, testUserId.toString())
+                                .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").isArray())
+                .andExpect(jsonPath("$.data").isEmpty());
+
+        verify(walletService).getBalances(testUserId);
+    }
+
+    @Test
+    @DisplayName(
+            "GET /balances with malformed authentication header should return 401 Token Invalid")
+    void getBalances_malformedAuthHeader_returns401() throws Exception {
+        mockMvc.perform(
+                        get("/balances")
+                                .header(HeaderConstants.X_USER_ID, "not-a-valid-uuid")
+                                .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("TOKEN_INVALID"));
     }
 
     private TransactionResponse buildTransactionResponse(

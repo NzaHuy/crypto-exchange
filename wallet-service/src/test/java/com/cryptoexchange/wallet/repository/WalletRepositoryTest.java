@@ -276,4 +276,55 @@ class WalletRepositoryTest {
         assertThat(transaction.type()).isEqualTo(TransactionType.DEPOSIT);
         assertThat(transaction.status()).isEqualTo(TransactionStatus.COMPLETED);
     }
+
+    @Test
+    @DisplayName("findNonZeroBalances should return matching balances ordered by asset ascending")
+    @SuppressWarnings("unchecked")
+    void findNonZeroBalances_returnsMatchingBalances() {
+        UUID userId = UUID.randomUUID();
+        Instant now = Instant.now();
+        Balance btcBalance =
+                new Balance(
+                        UUID.randomUUID(),
+                        userId,
+                        "BTC",
+                        new BigDecimal("0.50000000"),
+                        BigDecimal.ZERO,
+                        0L,
+                        now,
+                        now);
+        Balance usdtBalance =
+                new Balance(
+                        UUID.randomUUID(),
+                        userId,
+                        "USDT",
+                        new BigDecimal("1000.00000000"),
+                        BigDecimal.ZERO,
+                        0L,
+                        now,
+                        now);
+
+        when(jdbcTemplate.query(anyString(), any(RowMapper.class), eq(userId)))
+                .thenReturn(List.of(btcBalance, usdtBalance));
+
+        List<Balance> result = repository.findNonZeroBalances(userId);
+
+        assertThat(result).containsExactly(btcBalance, usdtBalance);
+        verify(jdbcTemplate).query(anyString(), any(RowMapper.class), eq(userId));
+    }
+
+    @Test
+    @DisplayName("findNonZeroBalances should return empty list when no non-zero balances found")
+    @SuppressWarnings("unchecked")
+    void findNonZeroBalances_returnsEmptyList() {
+        UUID userId = UUID.randomUUID();
+
+        when(jdbcTemplate.query(anyString(), any(RowMapper.class), eq(userId)))
+                .thenReturn(List.of());
+
+        List<Balance> result = repository.findNonZeroBalances(userId);
+
+        assertThat(result).isEmpty();
+        verify(jdbcTemplate).query(anyString(), any(RowMapper.class), eq(userId));
+    }
 }
