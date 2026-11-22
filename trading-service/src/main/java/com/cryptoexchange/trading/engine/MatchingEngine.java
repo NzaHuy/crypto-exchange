@@ -3,6 +3,7 @@ package com.cryptoexchange.trading.engine;
 import com.cryptoexchange.common.enums.OrderSide;
 import com.cryptoexchange.common.enums.OrderStatus;
 import com.cryptoexchange.common.enums.TimeInForce;
+import com.cryptoexchange.common.event.OrderTriggeredEvent;
 import com.cryptoexchange.common.event.TradeExecutedEvent;
 import com.cryptoexchange.common.event.TradeParticipant;
 import com.cryptoexchange.common.model.Asset;
@@ -10,9 +11,11 @@ import com.cryptoexchange.common.model.Symbol;
 import com.cryptoexchange.common.util.FixedPoint;
 import com.cryptoexchange.trading.orderbook.Order;
 import com.cryptoexchange.trading.orderbook.OrderBook;
+import com.cryptoexchange.trading.orderbook.StopOrderBook;
 import com.github.f4b6a3.uuid.UuidCreator;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -21,30 +24,40 @@ import java.util.UUID;
 /**
  * Deterministic single-threaded matching engine per trading pair using price-time priority.
  *
- * <p>Matches aggressive incoming taker limit orders against resting maker orders, executes trades
- * at the resting maker's price, enforces Self-Trade Prevention (CANCEL_MAKER), assesses 0.1%
- * ceiling fees on received assets, and calculates excess quote hold releases for buyer price
- * improvement.
+ * <p>Matches aggressive incoming taker limit and market orders against resting maker orders,
+ * executes trades at the resting maker's price, enforces Self-Trade Prevention (CANCEL_MAKER),
+ * assesses 0.1% ceiling fees on received assets, and calculates excess quote hold releases for
+ * buyer price improvement.
+ *
+ * <p>Manages conditional stop-limit orders via {@link StopOrderBook}. After trades update the Last
+ * Traded Price (LTP), evaluates crossing stop orders, triggers them in price-time priority,
+ * converts them to standard limit orders, and processes them through the matching pipeline via an
+ * iterative cascade loop bounded by {@link #DEFAULT_MAX_TRIGGER_CASCADE}.
  */
 public final class MatchingEngine {
 
     public static final long DEFAULT_SLIPPAGE_BPS = 500L; // 5.00%
     public static final long BPS_DIVISOR = 10_000L;
+    public static final int DEFAULT_MAX_TRIGGER_CASCADE = 1000;
 
     private final Symbol symbol;
     private final OrderBook orderBook;
+    private final StopOrderBook stopOrderBook;
     private final long slippageBps;
+    private final int maxTriggerCascade;
     private long tradeSequence;
+    private long lastTradedPrice;
+    private final ArrayDeque<Order> triggerQueue = new ArrayDeque<>();
 
     /**
-     * Constructs a matching engine for a trading pair with initial trade sequence 0 and default 5%
-     * slippage collar.
+     * Constructs a matching engine for a trading pair with initial trade sequence 0, LTP 0, and
+     * default 5% slippage collar.
      *
      * @param symbol trading pair symbol
      * @param orderBook resting order book
      */
     public MatchingEngine(Symbol symbol, OrderBook orderBook) {
-        this(symbol, orderBook, 0L, DEFAULT_SLIPPAGE_BPS);
+        this(symbol, orderBook, 0L, 0L, DEFAULT_SLIPPAGE_BPS);
     }
 
     /**
@@ -56,7 +69,7 @@ public final class MatchingEngine {
      * @param initialTradeSequence last known trade sequence number
      */
     public MatchingEngine(Symbol symbol, OrderBook orderBook, long initialTradeSequence) {
-        this(symbol, orderBook, initialTradeSequence, DEFAULT_SLIPPAGE_BPS);
+        this(symbol, orderBook, initialTradeSequence, 0L, DEFAULT_SLIPPAGE_BPS);
     }
 
     /**
@@ -70,8 +83,58 @@ public final class MatchingEngine {
      */
     public MatchingEngine(
             Symbol symbol, OrderBook orderBook, long initialTradeSequence, long slippageBps) {
+        this(symbol, orderBook, initialTradeSequence, 0L, slippageBps);
+    }
+
+    /**
+     * Constructs a matching engine with an explicit initial trade sequence, initial LTP, and
+     * configurable slippage collar.
+     *
+     * @param symbol trading pair symbol
+     * @param orderBook resting order book
+     * @param initialTradeSequence last known trade sequence number
+     * @param initialLastTradedPrice last known execution price
+     * @param slippageBps slippage collar tolerance in basis points (1 to 5000 bps, 0.01% to 50%)
+     */
+    public MatchingEngine(
+            Symbol symbol,
+            OrderBook orderBook,
+            long initialTradeSequence,
+            long initialLastTradedPrice,
+            long slippageBps) {
+        this(
+                symbol,
+                orderBook,
+                new StopOrderBook(symbol),
+                initialTradeSequence,
+                initialLastTradedPrice,
+                slippageBps,
+                DEFAULT_MAX_TRIGGER_CASCADE);
+    }
+
+    /**
+     * Fully configurable constructor for matching engine.
+     *
+     * @param symbol trading pair symbol
+     * @param orderBook resting order book
+     * @param stopOrderBook conditional stop order storage
+     * @param initialTradeSequence last known trade sequence number
+     * @param initialLastTradedPrice last known execution price
+     * @param slippageBps slippage collar tolerance in basis points (1 to 5000 bps, 0.01% to 50%)
+     * @param maxTriggerCascade maximum allowed cascade trigger loop iterations
+     */
+    public MatchingEngine(
+            Symbol symbol,
+            OrderBook orderBook,
+            StopOrderBook stopOrderBook,
+            long initialTradeSequence,
+            long initialLastTradedPrice,
+            long slippageBps,
+            int maxTriggerCascade) {
         this.symbol = Objects.requireNonNull(symbol, "symbol must not be null");
         this.orderBook = Objects.requireNonNull(orderBook, "orderBook must not be null");
+        this.stopOrderBook =
+                Objects.requireNonNull(stopOrderBook, "stopOrderBook must not be null");
         if (!symbol.equals(orderBook.getSymbol())) {
             throw new IllegalArgumentException(
                     "OrderBook symbol "
@@ -79,16 +142,33 @@ public final class MatchingEngine {
                             + " does not match engine symbol "
                             + symbol);
         }
+        if (!symbol.equals(stopOrderBook.getSymbol())) {
+            throw new IllegalArgumentException(
+                    "StopOrderBook symbol "
+                            + stopOrderBook.getSymbol()
+                            + " does not match engine symbol "
+                            + symbol);
+        }
         if (initialTradeSequence < 0) {
             throw new IllegalArgumentException(
                     "initialTradeSequence must not be negative: " + initialTradeSequence);
+        }
+        if (initialLastTradedPrice < 0) {
+            throw new IllegalArgumentException(
+                    "initialLastTradedPrice must not be negative: " + initialLastTradedPrice);
         }
         if (slippageBps < 1 || slippageBps > 5000) {
             throw new IllegalArgumentException(
                     "slippageBps must be between 1 and 5000 (0.01% - 50%), got: " + slippageBps);
         }
+        if (maxTriggerCascade < 1) {
+            throw new IllegalArgumentException(
+                    "maxTriggerCascade must be positive, got: " + maxTriggerCascade);
+        }
         this.tradeSequence = initialTradeSequence;
+        this.lastTradedPrice = initialLastTradedPrice;
         this.slippageBps = slippageBps;
+        this.maxTriggerCascade = maxTriggerCascade;
     }
 
     public Symbol getSymbol() {
@@ -99,19 +179,51 @@ public final class MatchingEngine {
         return orderBook;
     }
 
+    StopOrderBook getStopOrderBook() {
+        return stopOrderBook;
+    }
+
     public long getTradeSequence() {
         return tradeSequence;
+    }
+
+    public long getLastTradedPrice() {
+        return lastTradedPrice;
     }
 
     public long getSlippageBps() {
         return slippageBps;
     }
 
+    public int getMaxTriggerCascade() {
+        return maxTriggerCascade;
+    }
+
     /**
-     * Processes an incoming taker order against the resting order book.
+     * Processes an incoming order (LIMIT, MARKET, or conditional STOP_LIMIT) against the engine.
      *
-     * @param takerOrder incoming taker order to match
-     * @return immutable MatchResult containing emitted trades, cancelled makers, and resting state
+     * <p>If the order is a conditional STOP_LIMIT:
+     *
+     * <ul>
+     *   <li>Verifies it has UNTRIGGERED status.
+     *   <li>If LTP > 0, validates that the stop condition is not already satisfied upfront (rejects
+     *       immediate triggers).
+     *   <li>Stores the order in the {@link StopOrderBook}.
+     * </ul>
+     *
+     * <p>If the order is an active LIMIT or MARKET order:
+     *
+     * <ul>
+     *   <li>Matches against opposing maker orders in the resting {@link OrderBook}.
+     *   <li>Updates LTP after trade executions.
+     *   <li>Drains and processes any conditional stop orders whose trigger conditions are
+     *       satisfied, converting them to standard LIMIT orders and matching them in an iterative
+     *       queue loop.
+     * </ul>
+     *
+     * @param takerOrder incoming order to process
+     * @return immutable MatchResult containing emitted trades, cancelled makers, triggered events,
+     *     and resting state
      */
     public MatchResult processOrder(Order takerOrder) {
         if (takerOrder == null) {
@@ -124,29 +236,124 @@ public final class MatchingEngine {
                             + " does not match engine symbol "
                             + this.symbol);
         }
+
+        // Handle conditional STOP_LIMIT placement
+        if (takerOrder.isStopLimit()) {
+            if (takerOrder.getStatus() != OrderStatus.UNTRIGGERED) {
+                throw new IllegalArgumentException(
+                        "Incoming STOP_LIMIT order must have UNTRIGGERED status, got: "
+                                + takerOrder.getStatus());
+            }
+            if (lastTradedPrice > 0 && takerOrder.isTriggeredBy(lastTradedPrice)) {
+                String sideStr = (takerOrder.getSide() == OrderSide.BUY) ? "Stop-buy" : "Stop-sell";
+                throw new IllegalArgumentException(
+                        sideStr
+                                + " price "
+                                + takerOrder.getStopPrice()
+                                + " would trigger immediately against current LTP "
+                                + lastTradedPrice);
+            }
+            stopOrderBook.addStopOrder(takerOrder);
+            return new MatchResult(takerOrder, List.of(), List.of(), List.of(), false);
+        }
+
         if (!takerOrder.isLimit() && !takerOrder.isMarket()) {
             throw new IllegalArgumentException(
-                    "Only LIMIT and MARKET orders are supported in matching engine, got: "
+                    "Only LIMIT, MARKET, and STOP_LIMIT orders are supported in matching engine, got: "
                             + takerOrder.getType());
         }
+
+        List<TradeExecutedEvent> trades = new ArrayList<>();
+        List<Order> cancelledMakers = new ArrayList<>();
+        List<OrderTriggeredEvent> triggeredEvents = new ArrayList<>();
+
+        triggerQueue.clear();
+
+        boolean restedOnBook = matchActiveOrder(takerOrder, trades, cancelledMakers);
+
+        // Iterative trigger cascade loop
+        int cascadeCount = 0;
+        while (!triggerQueue.isEmpty()) {
+            if (++cascadeCount > maxTriggerCascade) {
+                triggerQueue.clear();
+                throw new IllegalStateException(
+                        "Exceeded maximum trigger cascade depth: " + maxTriggerCascade);
+            }
+            Order triggered = triggerQueue.pollFirst();
+            triggered.convertToLimit();
+            Instant triggerInstant =
+                    (triggered.getTriggerTimestamp() != null)
+                            ? triggered.getTriggerTimestamp()
+                            : Instant.now();
+            triggeredEvents.add(createOrderTriggeredEvent(triggered, triggerInstant));
+
+            matchActiveOrder(triggered, trades, cancelledMakers);
+        }
+
+        return new MatchResult(takerOrder, trades, cancelledMakers, triggeredEvents, restedOnBook);
+    }
+
+    /**
+     * Cancels an order by orderId in either the active resting order book or the stop order book.
+     *
+     * @param orderId the ID of the order to cancel
+     * @return the cancelled Order with status CANCELLED, or null if not found
+     */
+    public Order cancelOrder(long orderId) {
+        Order activeOrder = orderBook.cancelOrder(orderId);
+        if (activeOrder != null) {
+            return activeOrder;
+        }
+        return stopOrderBook.cancelOrder(orderId);
+    }
+
+    private void drainTriggeredOrders(Instant tradeTimestamp) {
+        if (this.lastTradedPrice > 0 && !stopOrderBook.isEmpty()) {
+            stopOrderBook.pollTriggeredOrders(this.lastTradedPrice, tradeTimestamp, triggerQueue);
+        }
+    }
+
+    private OrderTriggeredEvent createOrderTriggeredEvent(Order order, Instant triggerTimestamp) {
+        UUID eventId = UUID.randomUUID();
+        BigDecimal priceBd = FixedPoint.toBigDecimal(order.getPrice());
+        BigDecimal quantityBd = FixedPoint.toBigDecimal(order.getInitialQuantity());
+        BigDecimal stopPriceBd = FixedPoint.toBigDecimal(order.getStopPrice());
+        return new OrderTriggeredEvent(
+                eventId,
+                triggerTimestamp,
+                null,
+                order.getExternalOrderId(),
+                order.getUserId(),
+                null,
+                this.symbol,
+                order.getSide(),
+                priceBd,
+                quantityBd,
+                order.getTimeInForce(),
+                stopPriceBd,
+                order.getStatus());
+    }
+
+    private boolean matchActiveOrder(
+            Order takerOrder, List<TradeExecutedEvent> trades, List<Order> cancelledMakers) {
         if (takerOrder.isMarket() && takerOrder.getTimeInForce() != TimeInForce.IOC) {
             throw new IllegalArgumentException(
                     "MARKET orders must have IOC time-in-force, got: "
                             + takerOrder.getTimeInForce());
         }
         if (takerOrder.getStatus() != OrderStatus.PENDING_NEW
-                && takerOrder.getStatus() != OrderStatus.NEW) {
+                && takerOrder.getStatus() != OrderStatus.NEW
+                && takerOrder.getStatus() != OrderStatus.TRIGGERED) {
             throw new IllegalArgumentException(
                     "Incoming order must have PENDING_NEW or NEW status, got: "
                             + takerOrder.getStatus());
         }
 
-        // FOK (Fill-Or-Kill) Two-Phase Pre-Check: reject upfront if opposing liquidity is
-        // insufficient
+        // FOK Two-Phase Pre-Check: reject upfront if opposing liquidity is insufficient
         if (takerOrder.getTimeInForce() == TimeInForce.FOK
                 && !orderBook.hasSufficientLiquidity(takerOrder)) {
             takerOrder.setStatus(OrderStatus.REJECTED);
-            return new MatchResult(takerOrder, List.of(), List.of(), false);
+            return false;
         }
 
         long effectiveLimitPrice;
@@ -154,7 +361,7 @@ public final class MatchingEngine {
             Order bestOpposingMaker = orderBook.peekBestMaker(takerOrder.getSide());
             if (bestOpposingMaker == null) {
                 takerOrder.setStatus(OrderStatus.REJECTED);
-                return new MatchResult(takerOrder, List.of(), List.of(), false);
+                return false;
             }
             long bestOpposingPrice = bestOpposingMaker.getPrice();
             long slippageDelta = (bestOpposingPrice * slippageBps) / BPS_DIVISOR;
@@ -167,17 +374,13 @@ public final class MatchingEngine {
             effectiveLimitPrice = takerOrder.getPrice();
         }
 
-        List<TradeExecutedEvent> trades = new ArrayList<>();
-        List<Order> cancelledMakers = new ArrayList<>();
-
         while (takerOrder.getRemainingQuantity() > 0) {
             Order maker = orderBook.peekBestMaker(takerOrder.getSide());
             if (maker == null) {
                 break;
             }
 
-            // Price crossing / collar check: Buy must be <= effectiveLimitPrice, Sell must be >=
-            // effectiveLimitPrice
+            // Price crossing / collar check
             if (takerOrder.getSide() == OrderSide.BUY && maker.getPrice() > effectiveLimitPrice) {
                 break;
             }
@@ -198,8 +401,6 @@ public final class MatchingEngine {
                     Math.min(takerOrder.getRemainingQuantity(), maker.getRemainingQuantity());
             long executionPrice = maker.getPrice(); // Maker price priority
 
-            // Fee calculation (0.1% ceiling to avoid zero-fee dust exploit)
-            // Buyer receives base asset, seller receives quote asset
             long quoteAmount = FixedPoint.multiply(executionPrice, matchedQuantity);
 
             long buyerFeeFixed = (matchedQuantity > 0) ? (matchedQuantity + 999) / 1000 : 0L;
@@ -271,12 +472,16 @@ public final class MatchingEngine {
                             takerReleasedQuote);
 
             this.tradeSequence++;
+            this.lastTradedPrice = executionPrice;
+
             UUID eventId = UUID.randomUUID();
             UUID tradeId = UuidCreator.getTimeOrderedEpoch();
             Instant tradeTimestamp =
-                    (takerOrder.getTimestamp() > 0)
-                            ? Instant.ofEpochMilli(takerOrder.getTimestamp())
-                            : Instant.now();
+                    (takerOrder.getTriggerTimestamp() != null)
+                            ? takerOrder.getTriggerTimestamp()
+                            : ((takerOrder.getTimestamp() > 0)
+                                    ? Instant.ofEpochMilli(takerOrder.getTimestamp())
+                                    : Instant.now());
 
             TradeExecutedEvent tradeEvent =
                     new TradeExecutedEvent(
@@ -291,10 +496,13 @@ public final class MatchingEngine {
                             makerParticipant,
                             takerParticipant);
             trades.add(tradeEvent);
+
+            if (!stopOrderBook.isEmpty()) {
+                drainTriggeredOrders(tradeTimestamp);
+            }
         }
 
-        boolean restedOnBook = handlePostMatchRemainder(takerOrder);
-        return new MatchResult(takerOrder, trades, cancelledMakers, restedOnBook);
+        return handlePostMatchRemainder(takerOrder);
     }
 
     private boolean handlePostMatchRemainder(Order takerOrder) {
@@ -311,7 +519,8 @@ public final class MatchingEngine {
         }
         return switch (takerOrder.getTimeInForce()) {
             case GTC -> {
-                if (takerOrder.getStatus() == OrderStatus.PENDING_NEW) {
+                if (takerOrder.getStatus() == OrderStatus.PENDING_NEW
+                        || takerOrder.getStatus() == OrderStatus.TRIGGERED) {
                     takerOrder.setStatus(OrderStatus.NEW);
                 }
                 orderBook.addRestingOrder(takerOrder);
