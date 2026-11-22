@@ -477,9 +477,11 @@ public final class MatchingEngine {
             UUID eventId = UUID.randomUUID();
             UUID tradeId = UuidCreator.getTimeOrderedEpoch();
             Instant tradeTimestamp =
-                    (takerOrder.getTimestamp() > 0)
-                            ? Instant.ofEpochMilli(takerOrder.getTimestamp())
-                            : Instant.now();
+                    (takerOrder.getTriggerTimestamp() != null)
+                            ? takerOrder.getTriggerTimestamp()
+                            : ((takerOrder.getTimestamp() > 0)
+                                    ? Instant.ofEpochMilli(takerOrder.getTimestamp())
+                                    : Instant.now());
 
             TradeExecutedEvent tradeEvent =
                     new TradeExecutedEvent(

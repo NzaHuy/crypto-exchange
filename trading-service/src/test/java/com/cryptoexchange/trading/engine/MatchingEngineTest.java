@@ -1634,6 +1634,7 @@ class MatchingEngineTest {
             assertThat(trade2.price())
                     .isEqualTo(FixedPoint.toBigDecimal(62_000 * FixedPoint.SCALE));
             assertThat(trade2.taker().orderId()).isEqualTo(stopBuy.getExternalOrderId());
+            assertThat(trade2.timestamp()).isEqualTo(trade1.timestamp());
 
             // Order statuses
             assertThat(stopBuy.getStatus()).isEqualTo(OrderStatus.FILLED);
@@ -1697,6 +1698,7 @@ class MatchingEngineTest {
             assertThat(trade2.price())
                     .isEqualTo(FixedPoint.toBigDecimal(58_000 * FixedPoint.SCALE));
             assertThat(trade2.taker().orderId()).isEqualTo(stopSell.getExternalOrderId());
+            assertThat(trade2.timestamp()).isEqualTo(result.trades().get(0).timestamp());
 
             assertThat(stopSell.getStatus()).isEqualTo(OrderStatus.FILLED);
             assertThat(engine.getLastTradedPrice()).isEqualTo(58_000 * FixedPoint.SCALE);
