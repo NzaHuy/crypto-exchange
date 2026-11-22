@@ -18,12 +18,14 @@ import com.cryptoexchange.wallet.domain.LedgerSourceType;
 import com.cryptoexchange.wallet.domain.Transaction;
 import com.cryptoexchange.wallet.domain.TransactionStatus;
 import com.cryptoexchange.wallet.domain.TransactionType;
+import com.cryptoexchange.wallet.dto.BalanceResponse;
 import com.cryptoexchange.wallet.dto.DepositRequest;
 import com.cryptoexchange.wallet.dto.DepositResult;
 import com.cryptoexchange.wallet.dto.TransactionResponse;
 import com.cryptoexchange.wallet.repository.WalletRepository;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -277,5 +279,74 @@ class WalletServiceTest {
         assertThatThrownBy(() -> walletService.deposit(userId, null))
                 .isInstanceOf(NullPointerException.class)
                 .hasMessageContaining("request must not be null");
+    }
+
+    @Test
+    @DisplayName(
+            "Should successfully retrieve non-zero balances mapped to BalanceResponse with formatted amounts")
+    void getBalances_success() {
+        UUID userId = UUID.randomUUID();
+        Instant now = Instant.now();
+        Balance btcBalance =
+                new Balance(
+                        UUID.randomUUID(),
+                        userId,
+                        "BTC",
+                        new BigDecimal("1.50000000"),
+                        new BigDecimal("0.50000000"),
+                        1L,
+                        now,
+                        now);
+        Balance usdtBalance =
+                new Balance(
+                        UUID.randomUUID(),
+                        userId,
+                        "USDT",
+                        new BigDecimal("100.00000000"),
+                        BigDecimal.ZERO,
+                        1L,
+                        now,
+                        now);
+
+        when(walletRepository.findNonZeroBalances(userId))
+                .thenReturn(List.of(btcBalance, usdtBalance));
+
+        List<BalanceResponse> responses = walletService.getBalances(userId);
+
+        assertThat(responses).hasSize(2);
+
+        BalanceResponse btcResp = responses.get(0);
+        assertThat(btcResp.asset()).isEqualTo("BTC");
+        assertThat(btcResp.available()).isEqualTo("1.50000000");
+        assertThat(btcResp.locked()).isEqualTo("0.50000000");
+        assertThat(btcResp.total()).isEqualTo("2.00000000");
+
+        BalanceResponse usdtResp = responses.get(1);
+        assertThat(usdtResp.asset()).isEqualTo("USDT");
+        assertThat(usdtResp.available()).isEqualTo("100.00000000");
+        assertThat(usdtResp.locked()).isEqualTo("0.00000000");
+        assertThat(usdtResp.total()).isEqualTo("100.00000000");
+
+        verify(walletRepository).findNonZeroBalances(userId);
+    }
+
+    @Test
+    @DisplayName("Should return empty list when user has no non-zero balances")
+    void getBalances_empty() {
+        UUID userId = UUID.randomUUID();
+        when(walletRepository.findNonZeroBalances(userId)).thenReturn(List.of());
+
+        List<BalanceResponse> responses = walletService.getBalances(userId);
+
+        assertThat(responses).isEmpty();
+        verify(walletRepository).findNonZeroBalances(userId);
+    }
+
+    @Test
+    @DisplayName("Should throw NullPointerException when getBalances called with null userId")
+    void getBalances_nullUserId_throwsException() {
+        assertThatThrownBy(() -> walletService.getBalances(null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessageContaining("userId must not be null");
     }
 }

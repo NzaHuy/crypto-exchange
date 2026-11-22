@@ -11,6 +11,7 @@ import com.cryptoexchange.wallet.domain.SupportedAsset;
 import com.cryptoexchange.wallet.domain.Transaction;
 import com.cryptoexchange.wallet.domain.TransactionStatus;
 import com.cryptoexchange.wallet.domain.TransactionType;
+import com.cryptoexchange.wallet.dto.BalanceResponse;
 import com.cryptoexchange.wallet.dto.DepositRequest;
 import com.cryptoexchange.wallet.dto.DepositResult;
 import com.cryptoexchange.wallet.dto.TransactionResponse;
@@ -18,6 +19,7 @@ import com.cryptoexchange.wallet.repository.WalletRepository;
 import com.github.f4b6a3.uuid.UuidCreator;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -154,5 +156,21 @@ public class WalletService {
                 transactionId);
 
         return new DepositResult(TransactionResponse.from(transaction), true);
+    }
+
+    /**
+     * Retrieves all non-zero asset balances for an authenticated user, ordered alphabetically by
+     * asset.
+     *
+     * @param userId authenticated user identifier
+     * @return list of non-zero balance response records
+     */
+    @Transactional(readOnly = true)
+    public List<BalanceResponse> getBalances(UUID userId) {
+        Objects.requireNonNull(userId, "userId must not be null");
+
+        List<Balance> balances = walletRepository.findNonZeroBalances(userId);
+        log.debug("Retrieved {} non-zero balance(s) for user {}", balances.size(), userId);
+        return balances.stream().map(BalanceResponse::from).toList();
     }
 }
