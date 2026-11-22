@@ -598,4 +598,33 @@ class WalletFinancialConstraintsIT extends AbstractWalletIT {
                         userId);
         assertThat(ledgerCount).isEqualTo(concurrentTrades * 2);
     }
+
+    @Test
+    @DisplayName(
+            "FC-14: PostgreSQL strictly rejects duplicate non-null tx_hash across transactions")
+    void fc14_rejectsDuplicateTxHash() {
+        UUID user1 = UUID.randomUUID();
+        UUID user2 = UUID.randomUUID();
+        String txHash = "0xduplicate-blockchain-tx-hash-12345";
+
+        // First transaction with txHash succeeds
+        jdbcTemplate.update(
+                "INSERT INTO transactions (id, user_id, type, asset, amount, fee, status, tx_hash) "
+                        + "VALUES (?, ?, 'DEPOSIT', 'USDT', 100, 0, 'COMPLETED', ?)",
+                UUID.randomUUID(),
+                user1,
+                txHash);
+
+        // Second transaction with identical txHash MUST fail via uq_transactions_tx_hash
+        assertThatThrownBy(
+                        () ->
+                                jdbcTemplate.update(
+                                        "INSERT INTO transactions (id, user_id, type, asset, amount, fee, status, tx_hash) "
+                                                + "VALUES (?, ?, 'DEPOSIT', 'USDT', 200, 0, 'COMPLETED', ?)",
+                                        UUID.randomUUID(),
+                                        user2,
+                                        txHash))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("uq_transactions_tx_hash");
+    }
 }

@@ -14,13 +14,16 @@ class WalletFlywayMigrationIT extends AbstractWalletIT {
     @Autowired private Flyway flyway;
 
     @Test
-    @DisplayName("Flyway applies V1 migration successfully on wallet_db")
-    void shouldApplyV1MigrationSuccessfully() {
+    @DisplayName("Flyway applies V1 and V2 migrations successfully on wallet_db")
+    void shouldApplyMigrationsSuccessfully() {
         MigrationInfo[] applied = flyway.info().applied();
-        assertThat(applied).isNotEmpty();
+        assertThat(applied).hasSizeGreaterThanOrEqualTo(2);
         assertThat(applied[0].getVersion().getVersion()).isEqualTo("1");
         assertThat(applied[0].getDescription()).isEqualTo("init");
         assertThat(applied[0].getState().isApplied()).isTrue();
+        assertThat(applied[1].getVersion().getVersion()).isEqualTo("2");
+        assertThat(applied[1].getDescription()).isEqualTo("transactions tx hash unique");
+        assertThat(applied[1].getState().isApplied()).isTrue();
     }
 
     @Override
@@ -102,5 +105,13 @@ class WalletFlywayMigrationIT extends AbstractWalletIT {
                                 + " indexname = 'idx_outbox_events_pending'",
                         Integer.class);
         assertThat(outboxIndexCount).isEqualTo(1);
+
+        // Verify partial unique index on transactions.tx_hash
+        Integer txHashIndexCount =
+                jdbcTemplate.queryForObject(
+                        "SELECT count(*) FROM pg_indexes WHERE tablename = 'transactions' AND"
+                                + " indexname = 'uq_transactions_tx_hash'",
+                        Integer.class);
+        assertThat(txHashIndexCount).isEqualTo(1);
     }
 }
