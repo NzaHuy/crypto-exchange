@@ -16,6 +16,8 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.BatchPreparedStatementSetter;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -30,6 +32,17 @@ import org.springframework.stereotype.Repository;
  */
 @Repository
 public class TradeRepository {
+
+    private static final Logger log = LoggerFactory.getLogger(TradeRepository.class);
+
+    public static final List<String> ALL_CAGG_VIEWS =
+            List.of(
+                    "candles_1m",
+                    "candles_5m",
+                    "candles_15m",
+                    "candles_1h",
+                    "candles_4h",
+                    "candles_1d");
 
     private static final String SELECT_RECENT_TRADES_SQL =
             """
@@ -150,6 +163,38 @@ public class TradeRepository {
         OffsetDateTime toOdt = OffsetDateTime.ofInstant(to, ZoneOffset.UTC);
         jdbcTemplate.update(
                 REFRESH_CONTINUOUS_AGGREGATE_SQL, viewName, fromOdt.toString(), toOdt.toString());
+    }
+
+    /**
+     * Refreshes all continuous aggregate views across all supported timeframes for a given window.
+     * Iterates through all views and executes each refresh within an isolated try-catch block,
+     * ensuring that a failure in one view does not abort the remaining views.
+     *
+     * @param from start of the historical window (inclusive)
+     * @param to end of the historical window (exclusive)
+     */
+    public void refreshAllContinuousAggregates(Instant from, Instant to) {
+        Objects.requireNonNull(from, "from must not be null");
+        Objects.requireNonNull(to, "to must not be null");
+
+        for (String viewName : ALL_CAGG_VIEWS) {
+            try {
+                refreshContinuousAggregate(viewName, from, to);
+                log.debug(
+                        "Successfully refreshed continuous aggregate view {} from {} to {}",
+                        viewName,
+                        from,
+                        to);
+            } catch (Exception ex) {
+                log.warn(
+                        "Failed to refresh continuous aggregate view {} for window [{} - {}]: {}",
+                        viewName,
+                        from,
+                        to,
+                        ex.getMessage(),
+                        ex);
+            }
+        }
     }
 
     private static final class TradeRowMapper implements RowMapper<TradeResponse> {
