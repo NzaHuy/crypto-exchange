@@ -1,14 +1,17 @@
 package com.cryptoexchange.gateway.config;
 
 import com.cryptoexchange.gateway.ratelimit.GatewayRateLimitProperties;
+import com.cryptoexchange.gateway.ratelimit.GatewayRateLimitProperties.TokenBucketLimit;
 import com.cryptoexchange.gateway.ratelimit.IpRateLimiterGatewayFilterFactory;
 import com.cryptoexchange.gateway.ratelimit.IpRateLimiterGatewayFilterFactory.Config;
 import com.cryptoexchange.gateway.ratelimit.RateLimitAction;
+import com.cryptoexchange.gateway.ratelimit.UserRateLimitGatewayFilterFactory;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.cloud.gateway.route.RouteLocator;
 import org.springframework.cloud.gateway.route.builder.RouteLocatorBuilder;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 
 /** Spring Cloud Gateway route definitions using RouteLocatorBuilder Java DSL. */
 @Configuration
@@ -21,15 +24,18 @@ public class GatewayRouteConfiguration {
 
     private final GatewayRoutesProperties properties;
     private final GatewayRateLimitProperties rateLimitProperties;
-    private final IpRateLimiterGatewayFilterFactory rateLimiterFilter;
+    private final IpRateLimiterGatewayFilterFactory ipRateLimiterFilter;
+    private final UserRateLimitGatewayFilterFactory userRateLimiterFilter;
 
     public GatewayRouteConfiguration(
             GatewayRoutesProperties properties,
             GatewayRateLimitProperties rateLimitProperties,
-            IpRateLimiterGatewayFilterFactory rateLimiterFilter) {
+            IpRateLimiterGatewayFilterFactory ipRateLimiterFilter,
+            UserRateLimitGatewayFilterFactory userRateLimiterFilter) {
         this.properties = properties;
         this.rateLimitProperties = rateLimitProperties;
-        this.rateLimiterFilter = rateLimiterFilter;
+        this.ipRateLimiterFilter = ipRateLimiterFilter;
+        this.userRateLimiterFilter = userRateLimiterFilter;
     }
 
     @Bean
@@ -51,10 +57,33 @@ public class GatewayRouteConfiguration {
         }
 
         registerServiceRoute(routes, "auth-service-route", "auth", properties.authServiceUrl());
-        registerServiceRoute(
-                routes, "trading-service-route", "trading", properties.tradingServiceUrl());
-        registerServiceRoute(
-                routes, "wallet-service-route", "wallet", properties.walletServiceUrl());
+
+        if (rateLimitProperties.enabled()) {
+            registerOrderPlacementRoute(routes);
+            registerPublicTradingRoute(routes);
+            registerRateLimitedServiceRoute(
+                    routes,
+                    "trading-service-route",
+                    "trading",
+                    properties.tradingServiceUrl(),
+                    RateLimitAction.GENERAL,
+                    rateLimitProperties.authenticated().general(),
+                    false);
+            registerRateLimitedServiceRoute(
+                    routes,
+                    "wallet-service-route",
+                    "wallet",
+                    properties.walletServiceUrl(),
+                    RateLimitAction.GENERAL,
+                    rateLimitProperties.authenticated().general(),
+                    false);
+        } else {
+            registerServiceRoute(
+                    routes, "trading-service-route", "trading", properties.tradingServiceUrl());
+            registerServiceRoute(
+                    routes, "wallet-service-route", "wallet", properties.walletServiceUrl());
+        }
+
         registerServiceRoute(
                 routes, "market-data-service-route", "market", properties.marketDataServiceUrl());
         return routes.build();
@@ -68,11 +97,75 @@ public class GatewayRouteConfiguration {
                         r.path(path, path + "/")
                                 .filters(
                                         f ->
-                                                f.filter(rateLimiterFilter.apply(config))
+                                                f.filter(ipRateLimiterFilter.apply(config))
                                                         .rewritePath(
                                                                 "/api/v1/auth/(?<segment>[^/?#]+)/?",
                                                                 "/${segment}"))
                                 .uri(properties.authServiceUrl()));
+    }
+
+    private void registerOrderPlacementRoute(RouteLocatorBuilder.Builder routes) {
+        routes.route(
+                "trading-order-placement-route",
+                r ->
+                        r.order(10)
+                                .path("/api/v1/trading/orders", "/api/v1/trading/orders/")
+                                .and()
+                                .method(HttpMethod.POST)
+                                .filters(
+                                        f ->
+                                                f.filter(
+                                                                userRateLimiterFilter.apply(
+                                                                        RateLimitAction.ORDERS,
+                                                                        rateLimitProperties
+                                                                                .authenticated()
+                                                                                .orders(),
+                                                                        true))
+                                                        .rewritePath(
+                                                                "/api/v1/trading/(?<segment>[^/?#]+)/?",
+                                                                "/${segment}"))
+                                .uri(properties.tradingServiceUrl()));
+    }
+
+    private void registerPublicTradingRoute(RouteLocatorBuilder.Builder routes) {
+        routes.route(
+                "trading-public-route",
+                r ->
+                        r.order(20)
+                                .path("/api/v1/trading/pairs/**")
+                                .and()
+                                .method(HttpMethod.GET)
+                                .filters(
+                                        f ->
+                                                f.rewritePath(
+                                                        "/api/v1/trading/(?<segment>.*)",
+                                                        "/${segment}"))
+                                .uri(properties.tradingServiceUrl()));
+    }
+
+    private void registerRateLimitedServiceRoute(
+            RouteLocatorBuilder.Builder routes,
+            String routeId,
+            String serviceName,
+            String targetUri,
+            RateLimitAction action,
+            TokenBucketLimit limit,
+            boolean failClosed) {
+        String pathPattern = "/api/v1/" + serviceName + "/**";
+        String rewriteRegex = "/api/v1/" + serviceName + "(?:/(?<segment>.*))?";
+
+        routes.route(
+                routeId,
+                r ->
+                        r.order(30)
+                                .path(pathPattern)
+                                .filters(
+                                        f ->
+                                                f.filter(
+                                                                userRateLimiterFilter.apply(
+                                                                        action, limit, failClosed))
+                                                        .rewritePath(rewriteRegex, "/${segment}"))
+                                .uri(targetUri));
     }
 
     private static void registerServiceRoute(

@@ -29,7 +29,10 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = {"management.tracing.sampling.probability=1.0"})
+        properties = {
+            "management.tracing.sampling.probability=1.0",
+            "gateway.rate-limit.enabled=false"
+        })
 class TracePropagationIT {
 
     @RegisterExtension

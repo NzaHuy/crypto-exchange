@@ -6,6 +6,7 @@ import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.cloud.gateway.filter.ratelimit.KeyResolver;
+import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
@@ -16,7 +17,8 @@ import reactor.core.publisher.Mono;
  * configured trusted proxy, and traverses proxy chains right-to-left. Also strips ephemeral ports
  * to prevent rate limit bypass.
  */
-@Component
+@Component("clientIpResolver")
+@Primary
 public class ClientIpResolver implements KeyResolver {
 
     private static final Logger log = LoggerFactory.getLogger(ClientIpResolver.class);

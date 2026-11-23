@@ -12,7 +12,8 @@ import org.springframework.mock.web.server.MockServerWebExchange;
 class ClientIpResolverTest {
 
     private static ClientIpResolver createResolver(List<String> trustedProxies) {
-        return new ClientIpResolver(new GatewayRateLimitProperties(true, null, trustedProxies));
+        return new ClientIpResolver(
+                new GatewayRateLimitProperties(true, null, null, trustedProxies));
     }
 
     @Test

@@ -94,6 +94,13 @@ gateway:
       register:
         limit: ${RATE_LIMIT_AUTH_REGISTER_LIMIT:3}
         window-seconds: ${RATE_LIMIT_AUTH_REGISTER_WINDOW_SECONDS:60}
+    authenticated:
+      orders:
+        replenish-rate: ${RATE_LIMIT_ORDERS_REPLENISH_RATE:10}
+        burst-capacity: ${RATE_LIMIT_ORDERS_BURST_CAPACITY:10}
+      general:
+        replenish-rate: ${RATE_LIMIT_GENERAL_REPLENISH_RATE:20}
+        burst-capacity: ${RATE_LIMIT_GENERAL_BURST_CAPACITY:60}
     trusted-proxies:
       - 127.0.0.1
       - "::1"

@@ -4,6 +4,7 @@ import com.cryptoexchange.common.constant.HeaderConstants;
 import com.cryptoexchange.common.enums.ErrorCode;
 import com.cryptoexchange.gateway.error.ErrorResponseRenderer;
 import com.cryptoexchange.gateway.ratelimit.GatewayRateLimitProperties.EndpointLimit;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.cloud.gateway.filter.GatewayFilter;
 import org.springframework.cloud.gateway.filter.factory.AbstractGatewayFilterFactory;
 import org.springframework.cloud.gateway.filter.ratelimit.KeyResolver;
@@ -26,7 +27,7 @@ public class IpRateLimiterGatewayFilterFactory
 
     public IpRateLimiterGatewayFilterFactory(
             RedisSlidingWindowRateLimiter rateLimiter,
-            KeyResolver keyResolver,
+            @Qualifier("clientIpResolver") KeyResolver keyResolver,
             ErrorResponseRenderer errorResponseRenderer) {
         super(Config.class);
         this.rateLimiter = rateLimiter;

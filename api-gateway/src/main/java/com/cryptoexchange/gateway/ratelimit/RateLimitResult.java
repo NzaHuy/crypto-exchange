@@ -1,6 +1,7 @@
 package com.cryptoexchange.gateway.ratelimit;
 
 import com.cryptoexchange.gateway.ratelimit.GatewayRateLimitProperties.EndpointLimit;
+import com.cryptoexchange.gateway.ratelimit.GatewayRateLimitProperties.TokenBucketLimit;
 import java.time.Instant;
 
 /**
@@ -29,5 +30,25 @@ public record RateLimitResult(
         long resetTime = Instant.now().getEpochSecond() + endpointLimit.windowSeconds();
         return new RateLimitResult(
                 true, endpointLimit.limit(), endpointLimit.limit(), resetTime, 0);
+    }
+
+    /**
+     * Creates a fallback allowed result (Fail-Open) for token bucket limits when rate limiting
+     * infrastructure is degraded.
+     *
+     * @param tokenBucketLimit configured token bucket rate limit specifications
+     * @return permissive RateLimitResult
+     */
+    public static RateLimitResult allowAll(TokenBucketLimit tokenBucketLimit) {
+        long resetTime =
+                Instant.now().getEpochSecond()
+                        + (tokenBucketLimit.burstCapacity()
+                                / Math.max(1, tokenBucketLimit.replenishRate()));
+        return new RateLimitResult(
+                true,
+                tokenBucketLimit.burstCapacity(),
+                tokenBucketLimit.burstCapacity(),
+                resetTime,
+                0);
     }
 }
