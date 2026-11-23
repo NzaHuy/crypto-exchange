@@ -10,6 +10,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.cryptoexchange.common.constant.HeaderConstants;
+import com.cryptoexchange.common.enums.ErrorCode;
+import com.cryptoexchange.common.exception.BusinessException;
 import com.cryptoexchange.wallet.dto.BalanceResponse;
 import com.cryptoexchange.wallet.dto.DepositRequest;
 import com.cryptoexchange.wallet.dto.DepositResult;
@@ -234,6 +236,96 @@ class WalletControllerTest {
     void getBalances_malformedAuthHeader_returns401() throws Exception {
         mockMvc.perform(
                         get("/balances")
+                                .header(HeaderConstants.X_USER_ID, "not-a-valid-uuid")
+                                .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("TOKEN_INVALID"));
+    }
+
+    @Test
+    @DisplayName("GET /balances/{asset} should return 200 OK with single balance record")
+    void getBalance_validAsset_returns200Ok() throws Exception {
+        BalanceResponse btcResp =
+                new BalanceResponse("BTC", "2.50000000", "0.50000000", "3.00000000");
+        when(walletService.getBalance(testUserId, "BTC")).thenReturn(btcResp);
+
+        mockMvc.perform(
+                        get("/balances/BTC")
+                                .header(HeaderConstants.X_USER_ID, testUserId.toString())
+                                .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.asset").value("BTC"))
+                .andExpect(jsonPath("$.data.available").value("2.50000000"))
+                .andExpect(jsonPath("$.data.locked").value("0.50000000"))
+                .andExpect(jsonPath("$.data.total").value("3.00000000"));
+
+        verify(walletService).getBalance(testUserId, "BTC");
+    }
+
+    @Test
+    @DisplayName(
+            "GET /api/v1/wallet/balances/{asset} should also return 200 OK with single balance")
+    void getBalance_canonicalPath_returns200Ok() throws Exception {
+        BalanceResponse ethResp =
+                new BalanceResponse("ETH", "10.00000000", "0.00000000", "10.00000000");
+        when(walletService.getBalance(testUserId, "ETH")).thenReturn(ethResp);
+
+        mockMvc.perform(
+                        get("/api/v1/wallet/balances/ETH")
+                                .header(HeaderConstants.X_USER_ID, testUserId.toString())
+                                .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.asset").value("ETH"))
+                .andExpect(jsonPath("$.data.available").value("10.00000000"))
+                .andExpect(jsonPath("$.data.locked").value("0.00000000"))
+                .andExpect(jsonPath("$.data.total").value("10.00000000"));
+
+        verify(walletService).getBalance(testUserId, "ETH");
+    }
+
+    @Test
+    @DisplayName("GET /balances/{asset} should return 404 WALLET_NOT_FOUND when balance not found")
+    void getBalance_notFound_returns404() throws Exception {
+        when(walletService.getBalance(testUserId, "BTC"))
+                .thenThrow(
+                        new BusinessException(
+                                ErrorCode.WALLET_NOT_FOUND,
+                                "Wallet balance not found for asset: BTC"));
+
+        mockMvc.perform(
+                        get("/balances/BTC")
+                                .header(HeaderConstants.X_USER_ID, testUserId.toString())
+                                .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("WALLET_NOT_FOUND"))
+                .andExpect(jsonPath("$.message").value("Wallet balance not found for asset: BTC"));
+
+        verify(walletService).getBalance(testUserId, "BTC");
+    }
+
+    @Test
+    @DisplayName("GET /balances/{asset} should return 400 INVALID_INPUT on unsupported asset")
+    void getBalance_unsupportedAsset_returns400() throws Exception {
+        when(walletService.getBalance(testUserId, "DOGE"))
+                .thenThrow(
+                        new BusinessException(ErrorCode.INVALID_INPUT, "Unsupported asset: DOGE"));
+
+        mockMvc.perform(
+                        get("/balances/DOGE")
+                                .header(HeaderConstants.X_USER_ID, testUserId.toString())
+                                .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+                .andExpect(jsonPath("$.message").value("Unsupported asset: DOGE"));
+
+        verify(walletService).getBalance(testUserId, "DOGE");
+    }
+
+    @Test
+    @DisplayName("GET /balances/{asset} with malformed authentication header should return 401")
+    void getBalance_malformedAuthHeader_returns401() throws Exception {
+        mockMvc.perform(
+                        get("/balances/BTC")
                                 .header(HeaderConstants.X_USER_ID, "not-a-valid-uuid")
                                 .accept(MediaType.APPLICATION_JSON))
                 .andExpect(status().isUnauthorized())

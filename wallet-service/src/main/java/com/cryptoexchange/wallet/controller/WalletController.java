@@ -13,6 +13,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
@@ -61,5 +62,22 @@ public class WalletController {
             @AuthenticationPrincipal UUID userId) {
         List<BalanceResponse> balances = walletService.getBalances(userId);
         return ResponseEntity.ok(ApiResponse.ok(balances));
+    }
+
+    /**
+     * Retrieves the balance for an authenticated user for a specific asset.
+     *
+     * <p>Mapped to /api/v1/wallet/balances/{asset} (spec canonical) and /balances/{asset}
+     * (rewritten by API Gateway).
+     *
+     * @param userId authenticated user identifier extracted from security context
+     * @param asset cryptocurrency asset symbol
+     * @return 200 OK with single balance record wrapped in an ApiResponse envelope
+     */
+    @GetMapping({"/api/v1/wallet/balances/{asset}", "/balances/{asset}"})
+    public ResponseEntity<ApiResponse<BalanceResponse>> getBalance(
+            @AuthenticationPrincipal UUID userId, @PathVariable String asset) {
+        BalanceResponse balance = walletService.getBalance(userId, asset);
+        return ResponseEntity.ok(ApiResponse.ok(balance));
     }
 }

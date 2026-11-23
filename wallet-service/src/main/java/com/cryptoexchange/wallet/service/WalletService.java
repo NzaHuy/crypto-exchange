@@ -173,4 +173,44 @@ public class WalletService {
         log.debug("Retrieved {} non-zero balance(s) for user {}", balances.size(), userId);
         return balances.stream().map(BalanceResponse::from).toList();
     }
+
+    /**
+     * Retrieves the balance for an authenticated user for a specific asset.
+     *
+     * @param userId authenticated user identifier
+     * @param asset cryptocurrency asset symbol
+     * @return balance response record with amounts formatted to 8 decimal places
+     * @throws BusinessException with ErrorCode.INVALID_INPUT if asset is blank or unsupported
+     * @throws BusinessException with ErrorCode.WALLET_NOT_FOUND if user has no balance record for
+     *     asset
+     */
+    @Transactional(readOnly = true)
+    public BalanceResponse getBalance(UUID userId, String asset) {
+        Objects.requireNonNull(userId, "userId must not be null");
+        if (asset == null || asset.isBlank()) {
+            throw new BusinessException(ErrorCode.INVALID_INPUT, "Asset symbol must not be blank");
+        }
+
+        SupportedAsset supportedAsset =
+                SupportedAsset.fromString(asset)
+                        .orElseThrow(
+                                () ->
+                                        new BusinessException(
+                                                ErrorCode.INVALID_INPUT,
+                                                "Unsupported asset: " + asset));
+        String assetName = supportedAsset.name();
+
+        Balance balance =
+                walletRepository
+                        .findBalance(userId, assetName)
+                        .orElseThrow(
+                                () ->
+                                        new BusinessException(
+                                                ErrorCode.WALLET_NOT_FOUND,
+                                                "Wallet balance not found for asset: "
+                                                        + assetName));
+
+        log.debug("Retrieved balance for user {} and asset {}", userId, assetName);
+        return BalanceResponse.from(balance);
+    }
 }
