@@ -9,6 +9,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.cryptoexchange.auth.config.TwoFactorProperties;
 import com.cryptoexchange.auth.domain.BackupCode;
 import com.cryptoexchange.auth.domain.TwoFactorSecret;
 import com.cryptoexchange.auth.domain.User;
@@ -62,7 +63,7 @@ class AuthService2faSetupTest {
                         twoFactorEncryptionService,
                         passwordEncoder,
                         jwtTokenProvider,
-                        "CryptoExchange");
+                        new TwoFactorProperties(null, "CryptoExchange"));
 
         activeUser =
                 User.builder()
@@ -112,7 +113,7 @@ class AuthService2faSetupTest {
                 .isEqualTo("mockEncryptedSecret64CharsBase64PayloadPadding12345678901234567890==");
         assertThat(savedSecret.isEnabled()).isFalse();
 
-        verify(backupCodeRepository).deleteByUserId(userId);
+        verify(backupCodeRepository).deleteByUserIdAndUsedFalse(userId);
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<BackupCode>> codesCaptor = ArgumentCaptor.forClass(List.class);
@@ -143,7 +144,7 @@ class AuthService2faSetupTest {
         assertThat(existingSecret.getSecretEncrypted()).isEqualTo("newEncryptedSecret");
         assertThat(existingSecret.isEnabled()).isFalse();
         verify(twoFactorSecretRepository).save(existingSecret);
-        verify(backupCodeRepository).deleteByUserId(userId);
+        verify(backupCodeRepository).deleteByUserIdAndUsedFalse(userId);
     }
 
     @Test
@@ -160,7 +161,7 @@ class AuthService2faSetupTest {
                 .isEqualTo(ErrorCode.DUPLICATE_RESOURCE);
 
         verify(twoFactorEncryptionService, never()).encrypt(anyString());
-        verify(backupCodeRepository, never()).deleteByUserId(any());
+        verify(backupCodeRepository, never()).deleteByUserIdAndUsedFalse(any());
         verify(backupCodeRepository, never()).saveAll(anyList());
     }
 

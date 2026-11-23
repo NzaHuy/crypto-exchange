@@ -6,6 +6,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.cryptoexchange.auth.config.TwoFactorProperties;
 import com.cryptoexchange.auth.domain.User;
 import com.cryptoexchange.auth.domain.UserRole;
 import com.cryptoexchange.auth.dto.UpdateProfileRequest;
@@ -52,7 +53,7 @@ class AuthServicePatchProfileTest {
                         twoFactorEncryptionService,
                         passwordEncoder,
                         jwtTokenProvider,
-                        "CryptoExchange");
+                        new TwoFactorProperties(null, "CryptoExchange"));
     }
 
     @Test

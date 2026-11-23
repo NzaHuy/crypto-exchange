@@ -170,12 +170,12 @@ class TwoFactorSetupEndpointIT {
             assertThat(formattedCode)
                     .matches(
                             "^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}$");
-            String normalized = formattedCode.replace("-", "");
 
             // Verify that each returned code matches at least one stored BCrypt hash
             boolean matchesAny =
                     backupCodes.stream()
-                            .anyMatch(bc -> passwordEncoder.matches(normalized, bc.getCodeHash()));
+                            .anyMatch(
+                                    bc -> passwordEncoder.matches(formattedCode, bc.getCodeHash()));
             assertThat(matchesAny).isTrue();
         }
     }
@@ -197,7 +197,7 @@ class TwoFactorSetupEndpointIT {
                 .andExpect(jsonPath("$.data.backupCodes.length()").value(10));
 
         assertThat(twoFactorSecretRepository.findByUserId(user.getId())).isPresent();
-        assertThat(backupCodeRepository.countByUserIdAndUsedFalse(user.getId())).isEqualTo(10);
+        assertThat(backupCodeRepository.findByUserIdAndUsedFalse(user.getId())).hasSize(10);
     }
 
     @Test
@@ -251,7 +251,7 @@ class TwoFactorSetupEndpointIT {
                 .isEqualTo(secondSecret);
 
         // Old codes were deleted, exactly 10 new codes remain
-        assertThat(backupCodeRepository.countByUserId(user.getId())).isEqualTo(10);
+        assertThat(backupCodeRepository.findByUserIdAndUsedFalse(user.getId())).hasSize(10);
     }
 
     @Test

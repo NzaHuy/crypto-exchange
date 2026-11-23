@@ -3,6 +3,7 @@ package com.cryptoexchange.auth.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.cryptoexchange.auth.config.TwoFactorProperties;
 import java.security.SecureRandom;
 import java.util.Base64;
 import org.junit.jupiter.api.DisplayName;
@@ -16,10 +17,14 @@ class TwoFactorEncryptionServiceTest {
     private static final String TEST_SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
+    private static TwoFactorEncryptionService createService(String key) {
+        return new TwoFactorEncryptionService(new TwoFactorProperties(key, "CryptoExchange"));
+    }
+
     @Test
     @DisplayName("Encrypt and decrypt with fallback in-memory key executes roundtrip successfully")
     void inMemoryKey_RoundtripSuccess() {
-        TwoFactorEncryptionService service = new TwoFactorEncryptionService("");
+        TwoFactorEncryptionService service = createService("");
 
         String encrypted = service.encrypt(TEST_SECRET);
         assertThat(encrypted).isNotNull().isNotBlank();
@@ -38,7 +43,7 @@ class TwoFactorEncryptionServiceTest {
         SECURE_RANDOM.nextBytes(rawKey);
         String base64Key = Base64.getEncoder().encodeToString(rawKey);
 
-        TwoFactorEncryptionService service = new TwoFactorEncryptionService(base64Key);
+        TwoFactorEncryptionService service = createService(base64Key);
 
         String encrypted = service.encrypt(TEST_SECRET);
         assertThat(encrypted).isNotNull().isNotBlank().hasSize(80);
@@ -51,7 +56,7 @@ class TwoFactorEncryptionServiceTest {
     @DisplayName(
             "Encrypting identical plaintext twice produces distinct ciphertexts (unique IV per call)")
     void encrypt_ProducesUniqueCiphertextsDueToFreshIv() {
-        TwoFactorEncryptionService service = new TwoFactorEncryptionService("");
+        TwoFactorEncryptionService service = createService("");
 
         String encrypted1 = service.encrypt(TEST_SECRET);
         String encrypted2 = service.encrypt(TEST_SECRET);
@@ -64,7 +69,7 @@ class TwoFactorEncryptionServiceTest {
     @Test
     @DisplayName("Tampered ciphertext fails authentication tag verification during decryption")
     void decrypt_TamperedCiphertext_ThrowsIllegalStateException() {
-        TwoFactorEncryptionService service = new TwoFactorEncryptionService("");
+        TwoFactorEncryptionService service = createService("");
 
         String encrypted = service.encrypt(TEST_SECRET);
         byte[] bytes = Base64.getDecoder().decode(encrypted);
@@ -81,7 +86,7 @@ class TwoFactorEncryptionServiceTest {
     @ValueSource(strings = {"", "   "})
     @DisplayName("Blank plaintext throws IllegalArgumentException on encrypt")
     void encrypt_BlankInput_ThrowsException(String blankInput) {
-        TwoFactorEncryptionService service = new TwoFactorEncryptionService("");
+        TwoFactorEncryptionService service = createService("");
 
         assertThatThrownBy(() -> service.encrypt(blankInput))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -96,7 +101,7 @@ class TwoFactorEncryptionServiceTest {
     @ValueSource(strings = {"", "   "})
     @DisplayName("Blank ciphertext throws IllegalArgumentException on decrypt")
     void decrypt_BlankInput_ThrowsException(String blankInput) {
-        TwoFactorEncryptionService service = new TwoFactorEncryptionService("");
+        TwoFactorEncryptionService service = createService("");
 
         assertThatThrownBy(() -> service.decrypt(blankInput))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -113,7 +118,7 @@ class TwoFactorEncryptionServiceTest {
         byte[] shortKey = new byte[16]; // 128-bit key instead of 256-bit
         String base64ShortKey = Base64.getEncoder().encodeToString(shortKey);
 
-        assertThatThrownBy(() -> new TwoFactorEncryptionService(base64ShortKey))
+        assertThatThrownBy(() -> createService(base64ShortKey))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Configured 2FA AES key must be exactly 32 bytes");
     }
@@ -122,7 +127,7 @@ class TwoFactorEncryptionServiceTest {
     @DisplayName(
             "Malformed Base64 configured key throws IllegalArgumentException at initialization")
     void initializeKey_MalformedBase64_ThrowsException() {
-        assertThatThrownBy(() -> new TwoFactorEncryptionService("!not-valid-base64!"))
+        assertThatThrownBy(() -> createService("!not-valid-base64!"))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Failed to decode Base64 2FA AES key");
     }
@@ -130,7 +135,7 @@ class TwoFactorEncryptionServiceTest {
     @Test
     @DisplayName("Decrypting payload shorter than IV + tag length throws IllegalArgumentException")
     void decrypt_ShortPayload_ThrowsException() {
-        TwoFactorEncryptionService service = new TwoFactorEncryptionService("");
+        TwoFactorEncryptionService service = createService("");
         byte[] shortBytes = new byte[15]; // Less than 12 (IV) + 16 (tag) = 28 bytes
         String shortBase64 = Base64.getEncoder().encodeToString(shortBytes);
 
@@ -142,7 +147,7 @@ class TwoFactorEncryptionServiceTest {
     @Test
     @DisplayName("Decrypting malformed Base64 ciphertext throws IllegalArgumentException")
     void decrypt_MalformedBase64_ThrowsException() {
-        TwoFactorEncryptionService service = new TwoFactorEncryptionService("");
+        TwoFactorEncryptionService service = createService("");
 
         assertThatThrownBy(() -> service.decrypt("!!!not-valid-base64!!!"))
                 .isInstanceOf(IllegalArgumentException.class)

@@ -6,6 +6,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.cryptoexchange.auth.config.TwoFactorProperties;
 import com.cryptoexchange.auth.domain.RefreshToken;
 import com.cryptoexchange.auth.dto.LogoutRequest;
 import com.cryptoexchange.auth.repository.BackupCodeRepository;
@@ -54,7 +55,7 @@ class AuthServiceLogoutTest {
                         twoFactorEncryptionService,
                         passwordEncoder,
                         jwtTokenProvider,
-                        "CryptoExchange");
+                        new TwoFactorProperties(null, "CryptoExchange"));
     }
 
     @Test

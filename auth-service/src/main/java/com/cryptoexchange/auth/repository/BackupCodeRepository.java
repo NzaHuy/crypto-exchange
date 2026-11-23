@@ -14,14 +14,14 @@ import org.springframework.stereotype.Repository;
 public interface BackupCodeRepository extends JpaRepository<BackupCode, UUID> {
 
     /**
-     * Bulk deletes all backup codes associated with a user, executing a single SQL DELETE statement
-     * to cleanly replace unverified codes during re-setup.
+     * Bulk deletes all unconsumed backup codes associated with a user, executing a single SQL
+     * DELETE statement to cleanly replace unverified codes during re-setup.
      *
      * @param userId user identifier
      */
     @Modifying
-    @Query("DELETE FROM BackupCode b WHERE b.userId = :userId")
-    void deleteByUserId(@Param("userId") UUID userId);
+    @Query("DELETE FROM BackupCode b WHERE b.userId = :userId AND b.used = false")
+    void deleteByUserIdAndUsedFalse(@Param("userId") UUID userId);
 
     /**
      * Retrieves all active, unconsumed backup codes for a given user.
@@ -30,20 +30,4 @@ public interface BackupCodeRepository extends JpaRepository<BackupCode, UUID> {
      * @return list of active backup codes
      */
     List<BackupCode> findByUserIdAndUsedFalse(UUID userId);
-
-    /**
-     * Counts unconsumed backup codes for a given user.
-     *
-     * @param userId user identifier
-     * @return count of active backup codes
-     */
-    long countByUserIdAndUsedFalse(UUID userId);
-
-    /**
-     * Counts total backup codes for a given user.
-     *
-     * @param userId user identifier
-     * @return count of total backup codes
-     */
-    long countByUserId(UUID userId);
 }

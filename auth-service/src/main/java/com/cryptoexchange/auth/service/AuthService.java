@@ -1,5 +1,6 @@
 package com.cryptoexchange.auth.service;
 
+import com.cryptoexchange.auth.config.TwoFactorProperties;
 import com.cryptoexchange.auth.domain.BackupCode;
 import com.cryptoexchange.auth.domain.RefreshToken;
 import com.cryptoexchange.auth.domain.TwoFactorSecret;
@@ -18,13 +19,13 @@ import com.cryptoexchange.auth.repository.RefreshTokenRepository;
 import com.cryptoexchange.auth.repository.TwoFactorSecretRepository;
 import com.cryptoexchange.auth.repository.UserRepository;
 import com.cryptoexchange.auth.security.JwtTokenProvider;
+import com.cryptoexchange.auth.util.BackupCodeGenerator;
 import com.cryptoexchange.auth.util.Base32Utils;
 import com.cryptoexchange.common.enums.ErrorCode;
 import com.cryptoexchange.common.exception.DuplicateResourceException;
 import com.cryptoexchange.common.exception.UnauthorizedException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -33,7 +34,6 @@ import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -43,10 +43,6 @@ import org.springframework.transaction.annotation.Transactional;
 public class AuthService {
 
     private static final Logger log = LoggerFactory.getLogger(AuthService.class);
-    private static final String BACKUP_CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
-    private static final int BACKUP_CODE_COUNT = 10;
-    private static final int BACKUP_CODE_LENGTH = 8;
-    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     private final UserRepository userRepository;
     private final RefreshTokenRepository refreshTokenRepository;
@@ -65,7 +61,7 @@ public class AuthService {
             TwoFactorEncryptionService twoFactorEncryptionService,
             PasswordEncoder passwordEncoder,
             JwtTokenProvider jwtTokenProvider,
-            @Value("${auth.2fa.issuer:CryptoExchange}") String twoFactorIssuer) {
+            TwoFactorProperties twoFactorProperties) {
         this.userRepository = userRepository;
         this.refreshTokenRepository = refreshTokenRepository;
         this.twoFactorSecretRepository = twoFactorSecretRepository;
@@ -73,7 +69,10 @@ public class AuthService {
         this.twoFactorEncryptionService = twoFactorEncryptionService;
         this.passwordEncoder = passwordEncoder;
         this.jwtTokenProvider = jwtTokenProvider;
-        this.twoFactorIssuer = twoFactorIssuer;
+        this.twoFactorIssuer =
+                twoFactorProperties != null && twoFactorProperties.issuer() != null
+                        ? twoFactorProperties.issuer()
+                        : "CryptoExchange";
     }
 
     /**
@@ -222,22 +221,14 @@ public class AuthService {
             twoFactorSecretRepository.save(newSecret);
         }
 
-        backupCodeRepository.deleteByUserId(userId);
+        backupCodeRepository.deleteByUserIdAndUsedFalse(userId);
 
-        List<String> formattedBackupCodes = new ArrayList<>(BACKUP_CODE_COUNT);
-        List<BackupCode> backupCodeEntities = new ArrayList<>(BACKUP_CODE_COUNT);
+        List<String> formattedBackupCodes =
+                BackupCodeGenerator.generateCodes(BackupCodeGenerator.DEFAULT_CODE_COUNT);
+        List<BackupCode> backupCodeEntities = new ArrayList<>(formattedBackupCodes.size());
 
-        for (int i = 0; i < BACKUP_CODE_COUNT; i++) {
-            char[] rawChars = new char[BACKUP_CODE_LENGTH];
-            for (int j = 0; j < BACKUP_CODE_LENGTH; j++) {
-                int index = SECURE_RANDOM.nextInt(BACKUP_CODE_ALPHABET.length());
-                rawChars[j] = BACKUP_CODE_ALPHABET.charAt(index);
-            }
-            String rawCode = new String(rawChars);
-            String formattedCode = rawCode.substring(0, 4) + "-" + rawCode.substring(4);
-            formattedBackupCodes.add(formattedCode);
-
-            String codeHash = passwordEncoder.encode(rawCode);
+        for (String code : formattedBackupCodes) {
+            String codeHash = passwordEncoder.encode(code);
             backupCodeEntities.add(BackupCode.create(userId, codeHash));
         }
 

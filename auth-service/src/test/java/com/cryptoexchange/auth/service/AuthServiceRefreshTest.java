@@ -7,6 +7,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.cryptoexchange.auth.config.TwoFactorProperties;
 import com.cryptoexchange.auth.domain.RefreshToken;
 import com.cryptoexchange.auth.domain.User;
 import com.cryptoexchange.auth.dto.LoginResponse;
@@ -58,7 +59,7 @@ class AuthServiceRefreshTest {
                         twoFactorEncryptionService,
                         passwordEncoder,
                         jwtTokenProvider,
-                        "CryptoExchange");
+                        new TwoFactorProperties(null, "CryptoExchange"));
 
         testUser = User.register("trader@crypto.local", "trader_joe", "$2a$12$dummyHash");
         // set ID via reflection or domain

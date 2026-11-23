@@ -1,5 +1,6 @@
 package com.cryptoexchange.auth.service;
 
+import com.cryptoexchange.auth.config.TwoFactorProperties;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
@@ -10,7 +11,6 @@ import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 /**
@@ -35,9 +35,10 @@ public final class TwoFactorEncryptionService {
     private final SecretKey secretKey;
     private final SecureRandom secureRandom;
 
-    public TwoFactorEncryptionService(@Value("${auth.2fa.aes-key:}") String configuredKeyBase64) {
+    public TwoFactorEncryptionService(TwoFactorProperties properties) {
         this.secureRandom = new SecureRandom();
-        this.secretKey = initializeKey(configuredKeyBase64, this.secureRandom);
+        String configuredKey = properties != null ? properties.aesKey() : null;
+        this.secretKey = initializeKey(configuredKey, this.secureRandom);
     }
 
     private static SecretKey initializeKey(String configuredKeyBase64, SecureRandom secureRandom) {
