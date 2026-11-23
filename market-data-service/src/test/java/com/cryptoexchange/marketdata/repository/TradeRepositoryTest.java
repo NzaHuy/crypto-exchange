@@ -194,7 +194,7 @@ class TradeRepositoryTest {
 
         repository.refreshAllContinuousAggregates(from, to);
 
-        for (String viewName : TradeRepository.ALL_CAGG_VIEWS) {
+        for (String viewName : TradeRepository.ALL_CONTINUOUS_AGGREGATE_VIEWS) {
             verify(jdbcTemplate)
                     .update(
                             eq(

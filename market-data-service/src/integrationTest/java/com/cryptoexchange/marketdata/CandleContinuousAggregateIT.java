@@ -136,13 +136,8 @@ class CandleContinuousAggregateIT {
                         String.class);
 
         assertThat(policyViews)
-                .containsExactlyInAnyOrder(
-                        "candles_1m",
-                        "candles_5m",
-                        "candles_15m",
-                        "candles_1h",
-                        "candles_4h",
-                        "candles_1d");
+                .containsExactlyInAnyOrderElementsOf(
+                        TradeRepository.ALL_CONTINUOUS_AGGREGATE_VIEWS);
     }
 
     @Test

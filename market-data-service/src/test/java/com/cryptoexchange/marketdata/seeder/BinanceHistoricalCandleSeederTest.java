@@ -105,13 +105,8 @@ class BinanceHistoricalCandleSeederTest {
         assertThat(mockRestClient.fetchCount).isEqualTo(1);
         assertThat(mockTradeRepository.insertedTrades).hasSize(4);
         assertThat(mockTradeRepository.refreshedViews)
-                .containsExactlyInAnyOrder(
-                        "candles_1m",
-                        "candles_5m",
-                        "candles_15m",
-                        "candles_1h",
-                        "candles_4h",
-                        "candles_1d");
+                .containsExactlyInAnyOrderElementsOf(
+                        TradeRepository.ALL_CONTINUOUS_AGGREGATE_VIEWS);
     }
 
     @Test

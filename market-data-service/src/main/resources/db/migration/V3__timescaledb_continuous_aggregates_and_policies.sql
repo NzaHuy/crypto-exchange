@@ -99,16 +99,11 @@ GROUP BY bucket, symbol
 WITH NO DATA;
 
 -- -----------------------------------------------------------------------------
--- 2. Explicitly Enable Real-Time Aggregation on All Views
+-- 2. Explicitly Enable Real-Time Aggregation on candles_1m (from V1)
 --    (Starting in TimescaleDB 2.13+, materialized_only defaults to true)
 -- -----------------------------------------------------------------------------
 
 ALTER MATERIALIZED VIEW candles_1m SET (timescaledb.materialized_only = false);
-ALTER MATERIALIZED VIEW candles_5m SET (timescaledb.materialized_only = false);
-ALTER MATERIALIZED VIEW candles_15m SET (timescaledb.materialized_only = false);
-ALTER MATERIALIZED VIEW candles_1h SET (timescaledb.materialized_only = false);
-ALTER MATERIALIZED VIEW candles_4h SET (timescaledb.materialized_only = false);
-ALTER MATERIALIZED VIEW candles_1d SET (timescaledb.materialized_only = false);
 
 -- -----------------------------------------------------------------------------
 -- 3. Compound Indexes on Continuous Aggregates

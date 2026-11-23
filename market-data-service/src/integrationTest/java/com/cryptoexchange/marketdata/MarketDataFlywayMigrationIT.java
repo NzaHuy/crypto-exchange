@@ -2,6 +2,7 @@ package com.cryptoexchange.marketdata;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.cryptoexchange.marketdata.repository.TradeRepository;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.Socket;
@@ -118,13 +119,8 @@ class MarketDataFlywayMigrationIT {
                         "SELECT view_name FROM timescaledb_information.continuous_aggregates",
                         String.class);
         assertThat(caggViews)
-                .containsExactlyInAnyOrder(
-                        "candles_1m",
-                        "candles_5m",
-                        "candles_15m",
-                        "candles_1h",
-                        "candles_4h",
-                        "candles_1d");
+                .containsExactlyInAnyOrderElementsOf(
+                        TradeRepository.ALL_CONTINUOUS_AGGREGATE_VIEWS);
 
         // Verify composite index on trades table
         List<String> tradesIndexes =

@@ -1,5 +1,6 @@
 package com.cryptoexchange.marketdata.repository;
 
+import com.cryptoexchange.common.enums.CandleInterval;
 import com.cryptoexchange.common.enums.OrderSide;
 import com.cryptoexchange.common.model.Symbol;
 import com.cryptoexchange.marketdata.dto.response.TradeResponse;
@@ -11,6 +12,7 @@ import java.sql.SQLException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -35,14 +37,13 @@ public class TradeRepository {
 
     private static final Logger log = LoggerFactory.getLogger(TradeRepository.class);
 
-    public static final List<String> ALL_CAGG_VIEWS =
-            List.of(
-                    "candles_1m",
-                    "candles_5m",
-                    "candles_15m",
-                    "candles_1h",
-                    "candles_4h",
-                    "candles_1d");
+    public static final List<String> ALL_CONTINUOUS_AGGREGATE_VIEWS =
+            Arrays.stream(CandleInterval.values())
+                    .map(interval -> "candles_" + interval.getCode())
+                    .toList();
+
+    /** Alias for {@link #ALL_CONTINUOUS_AGGREGATE_VIEWS} for backward compatibility. */
+    public static final List<String> ALL_CAGG_VIEWS = ALL_CONTINUOUS_AGGREGATE_VIEWS;
 
     private static final String SELECT_RECENT_TRADES_SQL =
             """
@@ -177,7 +178,7 @@ public class TradeRepository {
         Objects.requireNonNull(from, "from must not be null");
         Objects.requireNonNull(to, "to must not be null");
 
-        for (String viewName : ALL_CAGG_VIEWS) {
+        for (String viewName : ALL_CONTINUOUS_AGGREGATE_VIEWS) {
             try {
                 refreshContinuousAggregate(viewName, from, to);
                 log.debug(
