@@ -8,6 +8,7 @@ import static org.mockito.Mockito.when;
 
 import com.cryptoexchange.auth.domain.RefreshToken;
 import com.cryptoexchange.auth.dto.LogoutRequest;
+import com.cryptoexchange.auth.repository.BackupCodeRepository;
 import com.cryptoexchange.auth.repository.RefreshTokenRepository;
 import com.cryptoexchange.auth.repository.TwoFactorSecretRepository;
 import com.cryptoexchange.auth.repository.UserRepository;
@@ -31,6 +32,8 @@ class AuthServiceLogoutTest {
     @Mock private UserRepository userRepository;
     @Mock private RefreshTokenRepository refreshTokenRepository;
     @Mock private TwoFactorSecretRepository twoFactorSecretRepository;
+    @Mock private BackupCodeRepository backupCodeRepository;
+    @Mock private TwoFactorEncryptionService twoFactorEncryptionService;
     @Mock private PasswordEncoder passwordEncoder;
     @Mock private JwtTokenProvider jwtTokenProvider;
 
@@ -47,8 +50,11 @@ class AuthServiceLogoutTest {
                         userRepository,
                         refreshTokenRepository,
                         twoFactorSecretRepository,
+                        backupCodeRepository,
+                        twoFactorEncryptionService,
                         passwordEncoder,
-                        jwtTokenProvider);
+                        jwtTokenProvider,
+                        "CryptoExchange");
     }
 
     @Test

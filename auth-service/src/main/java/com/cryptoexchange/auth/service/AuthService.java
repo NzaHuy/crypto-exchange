@@ -1,28 +1,39 @@
 package com.cryptoexchange.auth.service;
 
+import com.cryptoexchange.auth.domain.BackupCode;
 import com.cryptoexchange.auth.domain.RefreshToken;
+import com.cryptoexchange.auth.domain.TwoFactorSecret;
 import com.cryptoexchange.auth.domain.User;
 import com.cryptoexchange.auth.dto.LoginRequest;
 import com.cryptoexchange.auth.dto.LoginResponse;
 import com.cryptoexchange.auth.dto.LogoutRequest;
 import com.cryptoexchange.auth.dto.RefreshTokenRequest;
 import com.cryptoexchange.auth.dto.RegisterRequest;
+import com.cryptoexchange.auth.dto.TwoFactorSetupResponse;
 import com.cryptoexchange.auth.dto.UpdateProfileRequest;
 import com.cryptoexchange.auth.dto.UserProfileResponse;
 import com.cryptoexchange.auth.dto.UserResponse;
+import com.cryptoexchange.auth.repository.BackupCodeRepository;
 import com.cryptoexchange.auth.repository.RefreshTokenRepository;
 import com.cryptoexchange.auth.repository.TwoFactorSecretRepository;
 import com.cryptoexchange.auth.repository.UserRepository;
 import com.cryptoexchange.auth.security.JwtTokenProvider;
+import com.cryptoexchange.auth.util.Base32Utils;
 import com.cryptoexchange.common.enums.ErrorCode;
 import com.cryptoexchange.common.exception.DuplicateResourceException;
 import com.cryptoexchange.common.exception.UnauthorizedException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,24 +43,37 @@ import org.springframework.transaction.annotation.Transactional;
 public class AuthService {
 
     private static final Logger log = LoggerFactory.getLogger(AuthService.class);
+    private static final String BACKUP_CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+    private static final int BACKUP_CODE_COUNT = 10;
+    private static final int BACKUP_CODE_LENGTH = 8;
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     private final UserRepository userRepository;
     private final RefreshTokenRepository refreshTokenRepository;
     private final TwoFactorSecretRepository twoFactorSecretRepository;
+    private final BackupCodeRepository backupCodeRepository;
+    private final TwoFactorEncryptionService twoFactorEncryptionService;
     private final PasswordEncoder passwordEncoder;
     private final JwtTokenProvider jwtTokenProvider;
+    private final String twoFactorIssuer;
 
     public AuthService(
             UserRepository userRepository,
             RefreshTokenRepository refreshTokenRepository,
             TwoFactorSecretRepository twoFactorSecretRepository,
+            BackupCodeRepository backupCodeRepository,
+            TwoFactorEncryptionService twoFactorEncryptionService,
             PasswordEncoder passwordEncoder,
-            JwtTokenProvider jwtTokenProvider) {
+            JwtTokenProvider jwtTokenProvider,
+            @Value("${auth.2fa.issuer:CryptoExchange}") String twoFactorIssuer) {
         this.userRepository = userRepository;
         this.refreshTokenRepository = refreshTokenRepository;
         this.twoFactorSecretRepository = twoFactorSecretRepository;
+        this.backupCodeRepository = backupCodeRepository;
+        this.twoFactorEncryptionService = twoFactorEncryptionService;
         this.passwordEncoder = passwordEncoder;
         this.jwtTokenProvider = jwtTokenProvider;
+        this.twoFactorIssuer = twoFactorIssuer;
     }
 
     /**
@@ -147,6 +171,89 @@ public class AuthService {
         User savedUser = userRepository.save(user);
 
         return buildUserProfileResponse(savedUser);
+    }
+
+    /**
+     * Initiates two-factor authentication enrollment for an authenticated user.
+     *
+     * <p>Pessimistically locks the user row to serialize concurrent setup requests. Generates a
+     * cryptographically secure 20-byte Base32 TOTP secret, encrypts it with AES-256-GCM, and
+     * creates or replaces an unverified TwoFactorSecret entry. Purges any prior unverified backup
+     * codes and generates 10 single-use codes hashed with BCrypt.
+     *
+     * @param userId authenticated user identifier
+     * @return TwoFactorSetupResponse containing plaintext secret, QR URI, and 10 backup codes
+     * @throws UnauthorizedException if user is missing or inactive
+     * @throws DuplicateResourceException if 2FA is already enabled and active
+     */
+    @Transactional
+    public TwoFactorSetupResponse setup2fa(UUID userId) {
+        if (userId == null) {
+            throw new UnauthorizedException(ErrorCode.UNAUTHORIZED, "Authentication required");
+        }
+
+        User user =
+                userRepository
+                        .findByIdForUpdate(userId)
+                        .filter(User::isActive)
+                        .orElseThrow(
+                                () ->
+                                        new UnauthorizedException(
+                                                ErrorCode.UNAUTHORIZED,
+                                                "User account not found or inactive"));
+
+        if (twoFactorSecretRepository.existsByUserIdAndEnabledTrue(userId)) {
+            throw new DuplicateResourceException(
+                    ErrorCode.DUPLICATE_RESOURCE,
+                    "Two-factor authentication is already enabled for this account");
+        }
+
+        String secret = Base32Utils.generateSecret(20);
+        String encryptedSecret = twoFactorEncryptionService.encrypt(secret);
+
+        Optional<TwoFactorSecret> existingSecretOpt =
+                twoFactorSecretRepository.findByUserId(userId);
+        if (existingSecretOpt.isPresent()) {
+            TwoFactorSecret existingSecret = existingSecretOpt.get();
+            existingSecret.resetSecret(encryptedSecret);
+            twoFactorSecretRepository.save(existingSecret);
+        } else {
+            TwoFactorSecret newSecret = TwoFactorSecret.create(userId, encryptedSecret);
+            twoFactorSecretRepository.save(newSecret);
+        }
+
+        backupCodeRepository.deleteByUserId(userId);
+
+        List<String> formattedBackupCodes = new ArrayList<>(BACKUP_CODE_COUNT);
+        List<BackupCode> backupCodeEntities = new ArrayList<>(BACKUP_CODE_COUNT);
+
+        for (int i = 0; i < BACKUP_CODE_COUNT; i++) {
+            char[] rawChars = new char[BACKUP_CODE_LENGTH];
+            for (int j = 0; j < BACKUP_CODE_LENGTH; j++) {
+                int index = SECURE_RANDOM.nextInt(BACKUP_CODE_ALPHABET.length());
+                rawChars[j] = BACKUP_CODE_ALPHABET.charAt(index);
+            }
+            String rawCode = new String(rawChars);
+            String formattedCode = rawCode.substring(0, 4) + "-" + rawCode.substring(4);
+            formattedBackupCodes.add(formattedCode);
+
+            String codeHash = passwordEncoder.encode(rawCode);
+            backupCodeEntities.add(BackupCode.create(userId, codeHash));
+        }
+
+        backupCodeRepository.saveAll(backupCodeEntities);
+
+        String encodedIssuer =
+                URLEncoder.encode(twoFactorIssuer, StandardCharsets.UTF_8).replace("+", "%20");
+        String encodedEmail =
+                URLEncoder.encode(user.getEmail(), StandardCharsets.UTF_8).replace("+", "%20");
+        String qrCodeUri =
+                String.format(
+                        "otpauth://totp/%s:%s?secret=%s&issuer=%s&algorithm=SHA1&digits=6&period=30",
+                        encodedIssuer, encodedEmail, secret, encodedIssuer);
+
+        log.info("Two-factor authentication setup initiated for userId={}", userId);
+        return new TwoFactorSetupResponse(secret, qrCodeUri, formattedBackupCodes);
     }
 
     private User findActiveUserById(UUID userId) {

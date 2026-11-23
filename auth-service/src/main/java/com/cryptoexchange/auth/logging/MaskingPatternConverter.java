@@ -15,8 +15,9 @@ public class MaskingPatternConverter extends CompositeConverter<ILoggingEvent> {
 
     private static final Pattern SENSITIVE_KV_PATTERN =
             Pattern.compile(
-                    "(?i)(\"(?:password|passwd|pwd|accessToken|refreshToken|tokenHash|rawRefreshToken|secret|totp|secretEncrypted|backupCode)\"\\s*[:=]\\s*\")([^\"]+)(\")|"
-                            + "((?:password|passwd|pwd|accessToken|refreshToken|tokenHash|rawRefreshToken|secret|totp|secretEncrypted|backupCode)\\s*[=:]\\s*)([^,\\s}\\]&]+)");
+                    "(?i)(\"(?:password|passwd|pwd|accessToken|refreshToken|tokenHash|rawRefreshToken|secret|totp|secretEncrypted|backupCode|backupCodes|qrCodeUri)\"\\s*[:=]\\s*\")([^\"]+)(\")|"
+                            + "(\"(?:backupCodes)\"\\s*[:=]\\s*\\[)([^\\]]*)(\\])|"
+                            + "((?:password|passwd|pwd|accessToken|refreshToken|tokenHash|rawRefreshToken|secret|totp|secretEncrypted|backupCode|backupCodes|qrCodeUri)\\s*[=:]\\s*)([^,\\s}\\]&]+)");
 
     private static final Pattern BEARER_PATTERN =
             Pattern.compile(
@@ -50,7 +51,10 @@ public class MaskingPatternConverter extends CompositeConverter<ILoggingEvent> {
                 matcher.appendReplacement(
                         sb, Matcher.quoteReplacement(matcher.group(1) + MASK + matcher.group(3)));
             } else if (matcher.group(4) != null) {
-                matcher.appendReplacement(sb, Matcher.quoteReplacement(matcher.group(4) + MASK));
+                matcher.appendReplacement(
+                        sb, Matcher.quoteReplacement(matcher.group(4) + MASK + matcher.group(6)));
+            } else if (matcher.group(7) != null) {
+                matcher.appendReplacement(sb, Matcher.quoteReplacement(matcher.group(7) + MASK));
             }
         }
         matcher.appendTail(sb);

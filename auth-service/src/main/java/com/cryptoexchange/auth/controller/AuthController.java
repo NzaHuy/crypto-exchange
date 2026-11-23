@@ -6,6 +6,7 @@ import com.cryptoexchange.auth.dto.LogoutRequest;
 import com.cryptoexchange.auth.dto.RefreshTokenRequest;
 import com.cryptoexchange.auth.dto.RegisterRequest;
 import com.cryptoexchange.auth.dto.RegisterResponse;
+import com.cryptoexchange.auth.dto.TwoFactorSetupResponse;
 import com.cryptoexchange.auth.dto.UpdateProfileRequest;
 import com.cryptoexchange.auth.dto.UserProfileResponse;
 import com.cryptoexchange.auth.dto.UserResponse;
@@ -88,6 +89,20 @@ public class AuthController {
             @AuthenticationPrincipal UUID userId,
             @Valid @RequestBody UpdateProfileRequest request) {
         UserProfileResponse response = authService.updateProfile(userId, request);
+        return ResponseEntity.ok(ApiResponse.ok(response));
+    }
+
+    /**
+     * Generates a new two-factor authentication (TOTP) secret, QR URI, and 10 one-time backup codes
+     * for the authenticated user principal.
+     *
+     * @param userId authenticated user identity extracted from SecurityContext
+     * @return 200 OK with TwoFactorSetupResponse wrapped in ApiResponse envelope
+     */
+    @PostMapping({"/2fa/setup", "/api/v1/auth/2fa/setup"})
+    public ResponseEntity<ApiResponse<TwoFactorSetupResponse>> setup2fa(
+            @AuthenticationPrincipal UUID userId) {
+        TwoFactorSetupResponse response = authService.setup2fa(userId);
         return ResponseEntity.ok(ApiResponse.ok(response));
     }
 
