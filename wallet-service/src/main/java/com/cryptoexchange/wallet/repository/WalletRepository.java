@@ -1,5 +1,6 @@
 package com.cryptoexchange.wallet.repository;
 
+import com.cryptoexchange.common.util.CursorUtils.DecodedCursor;
 import com.cryptoexchange.wallet.domain.Balance;
 import com.cryptoexchange.wallet.domain.LedgerEntry;
 import com.cryptoexchange.wallet.domain.Transaction;
@@ -193,21 +194,14 @@ public class WalletRepository {
      * pagination and optional filtering by type and asset.
      *
      * @param userId user identifier
-     * @param cursorTimestamp boundary timestamp from cursor, or null if first page
-     * @param cursorId boundary transaction id from cursor, or null if timestamp-only cursor or
-     *     first page
+     * @param cursor boundary cursor containing timestamp and optional id, or null if first page
      * @param type optional transaction type filter
      * @param asset optional cryptocurrency asset filter
      * @param limit limit plus one count to determine hasMore
      * @return list of matching transactions up to limit items
      */
     public List<Transaction> findTransactions(
-            UUID userId,
-            Instant cursorTimestamp,
-            UUID cursorId,
-            TransactionType type,
-            String asset,
-            int limit) {
+            UUID userId, DecodedCursor cursor, TransactionType type, String asset, int limit) {
         Objects.requireNonNull(userId, "userId must not be null");
 
         StringBuilder sql =
@@ -217,13 +211,13 @@ public class WalletRepository {
         List<Object> params = new ArrayList<>();
         params.add(userId);
 
-        if (cursorTimestamp != null) {
-            Timestamp ts = Timestamp.from(cursorTimestamp);
-            if (cursorId != null) {
+        if (cursor != null && cursor.timestamp() != null) {
+            Timestamp ts = Timestamp.from(cursor.timestamp());
+            if (cursor.id() != null) {
                 sql.append(" AND ((created_at < ?) OR (created_at = ? AND id < ?))");
                 params.add(ts);
                 params.add(ts);
-                params.add(cursorId);
+                params.add(cursor.id());
             } else {
                 sql.append(" AND created_at < ?");
                 params.add(ts);

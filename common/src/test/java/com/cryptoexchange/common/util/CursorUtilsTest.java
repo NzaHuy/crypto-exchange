@@ -25,17 +25,47 @@ class CursorUtilsTest {
 
     @Test
     @DisplayName(
-            "decodeTimestamp should throw IllegalArgumentException for non-numeric timestamp cursor")
-    void shouldThrowForNonNumericTimestampCursor() {
-        String nonNumericCursor =
+            "decodeTimestamp should throw IllegalArgumentException for invalid timestamp cursor")
+    void shouldThrowForInvalidTimestampCursor() {
+        String invalidCursor =
                 Base64.getUrlEncoder()
                         .withoutPadding()
-                        .encodeToString(
-                                "2026-09-22T10:15:30.123Z".getBytes(StandardCharsets.UTF_8));
+                        .encodeToString("not-a-valid-timestamp".getBytes(StandardCharsets.UTF_8));
 
-        assertThatThrownBy(() -> CursorUtils.decodeTimestamp(nonNumericCursor))
+        assertThatThrownBy(() -> CursorUtils.decodeTimestamp(invalidCursor))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Invalid cursor format");
+    }
+
+    @Test
+    @DisplayName("encode and decode with microsecond precision roundtrips successfully")
+    void shouldRoundtripMicrosecondTimestamp() {
+        Instant microInstant = Instant.parse("2026-09-22T10:15:30.123456Z");
+        UUID id = UUID.randomUUID();
+
+        String cursor = CursorUtils.encode(microInstant, id);
+        CursorUtils.DecodedCursor decoded = CursorUtils.decode(cursor);
+
+        assertThat(decoded).isNotNull();
+        assertThat(decoded.timestamp()).isEqualTo(microInstant);
+        assertThat(decoded.id()).isEqualTo(id);
+    }
+
+    @Test
+    @DisplayName("decode should support legacy epoch millis composite cursor")
+    void shouldSupportLegacyEpochMillis() {
+        long millis = 1790074530000L;
+        UUID id = UUID.randomUUID();
+        String legacyRaw = millis + "_" + id;
+        String legacyCursor =
+                Base64.getUrlEncoder()
+                        .withoutPadding()
+                        .encodeToString(legacyRaw.getBytes(StandardCharsets.UTF_8));
+
+        CursorUtils.DecodedCursor decoded = CursorUtils.decode(legacyCursor);
+        assertThat(decoded).isNotNull();
+        assertThat(decoded.timestamp()).isEqualTo(Instant.ofEpochMilli(millis));
+        assertThat(decoded.id()).isEqualTo(id);
     }
 
     @Test

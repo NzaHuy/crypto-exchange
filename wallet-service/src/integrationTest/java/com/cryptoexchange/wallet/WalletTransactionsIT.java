@@ -9,9 +9,11 @@ import com.cryptoexchange.common.util.CursorUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.Base64;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -43,7 +45,7 @@ class WalletTransactionsIT extends AbstractWalletIT {
             "IT-01: Multi-page forward cursor navigation traversable without gaps or duplicates")
     void it01_multiPageCursorNavigation() throws Exception {
         UUID userId = UUID.randomUUID();
-        Instant baseTime = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        Instant baseTime = Instant.parse("2026-11-26T10:00:00.123456Z");
 
         // Seed 5 transactions with distinct timestamps (tx5 newest, tx1 oldest)
         UUID tx1 = UUID.randomUUID();
@@ -65,7 +67,7 @@ class WalletTransactionsIT extends AbstractWalletIT {
         // --- Page 1 (limit=2): Expected tx5, tx4 ---
         MvcResult page1Result =
                 mockMvc.perform(
-                                get("/transactions")
+                                get("/api/v1/wallet/transactions")
                                         .header(HeaderConstants.X_USER_ID, userId.toString())
                                         .param("limit", "2")
                                         .accept(MediaType.APPLICATION_JSON))
@@ -83,7 +85,7 @@ class WalletTransactionsIT extends AbstractWalletIT {
         // --- Page 2 (cursor1, limit=2): Expected tx3, tx2 ---
         MvcResult page2Result =
                 mockMvc.perform(
-                                get("/transactions")
+                                get("/api/v1/wallet/transactions")
                                         .header(HeaderConstants.X_USER_ID, userId.toString())
                                         .param("cursor", cursor1)
                                         .param("limit", "2")
@@ -101,7 +103,7 @@ class WalletTransactionsIT extends AbstractWalletIT {
 
         // --- Page 3 (cursor2, limit=2): Expected tx1 (last item) ---
         mockMvc.perform(
-                        get("/transactions")
+                        get("/api/v1/wallet/transactions")
                                 .header(HeaderConstants.X_USER_ID, userId.toString())
                                 .param("cursor", cursor2)
                                 .param("limit", "2")
@@ -224,7 +226,7 @@ class WalletTransactionsIT extends AbstractWalletIT {
             "IT-05: Tie-breaker on identical timestamps resolves deterministically without data loss")
     void it05_tieBreakerIdenticalTimestamps() throws Exception {
         UUID userId = UUID.randomUUID();
-        Instant exactTimestamp = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        Instant exactTimestamp = Instant.parse("2026-11-26T15:30:00.654321Z");
 
         UUID idLow = UUID.fromString("00000000-0000-0000-0000-000000000001");
         UUID idHigh = UUID.fromString("00000000-0000-0000-0000-000000000002");
@@ -405,7 +407,7 @@ class WalletTransactionsIT extends AbstractWalletIT {
     @DisplayName("IT-11: Backward compatibility with timestamp-only cursor")
     void it11_backwardCompatibility_timestampOnlyCursor() throws Exception {
         UUID userId = UUID.randomUUID();
-        Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        Instant now = Instant.parse("2026-11-26T12:00:00Z");
 
         UUID tx1 = UUID.randomUUID();
         UUID tx2 = UUID.randomUUID();
@@ -420,6 +422,36 @@ class WalletTransactionsIT extends AbstractWalletIT {
                         get("/transactions")
                                 .header(HeaderConstants.X_USER_ID, userId.toString())
                                 .param("cursor", timestampOnlyCursor)
+                                .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].id").value(tx1.toString()))
+                .andExpect(jsonPath("$.pagination.hasMore").value(false));
+    }
+
+    @Test
+    @DisplayName("IT-12: Backward compatibility with legacy epoch millis composite cursor")
+    void it12_backwardCompatibility_legacyEpochMillisCursor() throws Exception {
+        UUID userId = UUID.randomUUID();
+        Instant now = Instant.ofEpochMilli(1700000000000L);
+
+        UUID tx1 = UUID.randomUUID();
+        UUID tx2 = UUID.randomUUID();
+
+        seedTransaction(tx1, userId, "DEPOSIT", USDT, new BigDecimal("100"), now.minusSeconds(10));
+        seedTransaction(tx2, userId, "DEPOSIT", USDT, new BigDecimal("200"), now);
+
+        // Legacy epoch millis composite cursor: "<millis>_<uuid>" Base64 URL encoded
+        String legacyRaw = now.toEpochMilli() + "_" + tx2;
+        String legacyCursor =
+                Base64.getUrlEncoder()
+                        .withoutPadding()
+                        .encodeToString(legacyRaw.getBytes(StandardCharsets.UTF_8));
+
+        mockMvc.perform(
+                        get("/transactions")
+                                .header(HeaderConstants.X_USER_ID, userId.toString())
+                                .param("cursor", legacyCursor)
                                 .accept(MediaType.APPLICATION_JSON))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.length()").value(1))

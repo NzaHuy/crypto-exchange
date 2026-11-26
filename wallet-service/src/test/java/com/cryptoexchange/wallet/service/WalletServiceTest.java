@@ -11,6 +11,7 @@ import static org.mockito.Mockito.when;
 import com.cryptoexchange.common.enums.ErrorCode;
 import com.cryptoexchange.common.exception.BusinessException;
 import com.cryptoexchange.common.util.CursorUtils;
+import com.cryptoexchange.common.util.CursorUtils.DecodedCursor;
 import com.cryptoexchange.wallet.domain.Balance;
 import com.cryptoexchange.wallet.domain.LedgerDirection;
 import com.cryptoexchange.wallet.domain.LedgerEntry;
@@ -596,7 +597,7 @@ class WalletServiceTest {
                         now,
                         now);
 
-        when(walletRepository.findTransactions(userId, null, null, null, null, 51))
+        when(walletRepository.findTransactions(userId, null, null, null, 51))
                 .thenReturn(List.of(tx1));
 
         PaginatedTransactionsResponse response = walletService.getTransactions(userId, null);
@@ -655,7 +656,7 @@ class WalletServiceTest {
                         now);
 
         // Limit requested = 2, repository queried with 3 (limit + 1)
-        when(walletRepository.findTransactions(userId, null, null, null, null, 3))
+        when(walletRepository.findTransactions(userId, null, null, null, 3))
                 .thenReturn(List.of(tx1, tx2, tx3));
 
         TransactionQueryRequest request = new TransactionQueryRequest(null, 2, null, null);
@@ -669,10 +670,9 @@ class WalletServiceTest {
         assertThat(response.pagination().nextCursor()).isNotNull();
 
         // Verify decoded cursor matches last item of the page (tx2)
-        CursorUtils.DecodedCursor decoded = CursorUtils.decode(response.pagination().nextCursor());
+        DecodedCursor decoded = CursorUtils.decode(response.pagination().nextCursor());
         assertThat(decoded.id()).isEqualTo(txId2);
-        assertThat(decoded.timestamp())
-                .isEqualTo(Instant.ofEpochMilli(tx2.createdAt().toEpochMilli()));
+        assertThat(decoded.timestamp()).isEqualTo(tx2.createdAt());
     }
 
     @Test
@@ -684,9 +684,10 @@ class WalletServiceTest {
         String cursor = CursorUtils.encode(cursorTs, cursorId);
 
         TransactionQueryRequest request = new TransactionQueryRequest(cursor, 10, "deposit", "btc");
+        DecodedCursor decodedCursor = new DecodedCursor(cursorTs, cursorId);
 
         when(walletRepository.findTransactions(
-                        userId, cursorTs, cursorId, TransactionType.DEPOSIT, "BTC", 11))
+                        userId, decodedCursor, TransactionType.DEPOSIT, "BTC", 11))
                 .thenReturn(List.of());
 
         PaginatedTransactionsResponse response = walletService.getTransactions(userId, request);
@@ -696,6 +697,6 @@ class WalletServiceTest {
         assertThat(response.pagination().hasMore()).isFalse();
         assertThat(response.pagination().nextCursor()).isNull();
         verify(walletRepository)
-                .findTransactions(userId, cursorTs, cursorId, TransactionType.DEPOSIT, "BTC", 11);
+                .findTransactions(userId, decodedCursor, TransactionType.DEPOSIT, "BTC", 11);
     }
 }

@@ -19,7 +19,6 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /** REST controller exposing wallet management operations including asset deposits. */
@@ -93,22 +92,13 @@ public class WalletController {
      * Gateway).
      *
      * @param userId authenticated user identifier extracted from security context
-     * @param cursor optional opaque base64-encoded cursor token from previous page
-     * @param limit optional page size limit (1 to 100, default 50)
-     * @param type optional transaction type filter (DEPOSIT, WITHDRAWAL)
-     * @param asset optional cryptocurrency asset filter (e.g. BTC, USDT)
+     * @param query transaction history query parameters (cursor, limit, type, asset)
      * @return 200 OK with paginated transactions wrapped in an ApiResponse envelope
      */
     @GetMapping({"/api/v1/wallet/transactions", "/transactions"})
     public ResponseEntity<ApiResponse<List<TransactionResponse>>> getTransactions(
-            @AuthenticationPrincipal UUID userId,
-            @RequestParam(required = false) String cursor,
-            @RequestParam(required = false) Integer limit,
-            @RequestParam(required = false) String type,
-            @RequestParam(required = false) String asset) {
-        PaginatedTransactionsResponse result =
-                walletService.getTransactions(
-                        userId, new TransactionQueryRequest(cursor, limit, type, asset));
+            @AuthenticationPrincipal UUID userId, TransactionQueryRequest query) {
+        PaginatedTransactionsResponse result = walletService.getTransactions(userId, query);
         return ResponseEntity.ok(ApiResponse.ok(result.items(), result.pagination()));
     }
 }

@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.cryptoexchange.common.util.CursorUtils.DecodedCursor;
 import com.cryptoexchange.wallet.domain.Balance;
 import com.cryptoexchange.wallet.domain.LedgerDirection;
 import com.cryptoexchange.wallet.domain.LedgerEntry;
@@ -337,7 +338,7 @@ class WalletRepositoryTest {
         when(jdbcTemplate.query(anyString(), any(RowMapper.class), any(Object[].class)))
                 .thenReturn(List.of());
 
-        List<Transaction> result = repository.findTransactions(userId, null, null, null, null, 51);
+        List<Transaction> result = repository.findTransactions(userId, null, null, null, 51);
 
         assertThat(result).isEmpty();
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
@@ -367,7 +368,11 @@ class WalletRepositoryTest {
 
         List<Transaction> result =
                 repository.findTransactions(
-                        userId, cursorTs, cursorId, TransactionType.DEPOSIT, "BTC", 21);
+                        userId,
+                        new DecodedCursor(cursorTs, cursorId),
+                        TransactionType.DEPOSIT,
+                        "BTC",
+                        21);
 
         assertThat(result).isEmpty();
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
@@ -402,7 +407,8 @@ class WalletRepositoryTest {
                 .thenReturn(List.of());
 
         List<Transaction> result =
-                repository.findTransactions(userId, cursorTs, null, null, null, 11);
+                repository.findTransactions(
+                        userId, new DecodedCursor(cursorTs, null), null, null, 11);
 
         assertThat(result).isEmpty();
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);

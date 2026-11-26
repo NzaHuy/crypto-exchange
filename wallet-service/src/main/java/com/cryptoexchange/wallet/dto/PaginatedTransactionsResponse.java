@@ -1,6 +1,7 @@
 package com.cryptoexchange.wallet.dto;
 
 import com.cryptoexchange.common.response.PaginationMeta;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -18,6 +19,6 @@ public record PaginatedTransactionsResponse(
 
     @Override
     public List<TransactionResponse> items() {
-        return items == null ? List.of() : List.copyOf(items);
+        return Collections.unmodifiableList(items);
     }
 }

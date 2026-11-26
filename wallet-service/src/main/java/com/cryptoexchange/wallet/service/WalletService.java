@@ -274,12 +274,9 @@ public class WalletService {
             }
         }
 
-        Instant cursorTimestamp = decodedCursor != null ? decodedCursor.timestamp() : null;
-        UUID cursorId = decodedCursor != null ? decodedCursor.id() : null;
-
         List<Transaction> transactions =
                 walletRepository.findTransactions(
-                        userId, cursorTimestamp, cursorId, transactionType, assetName, limit + 1);
+                        userId, decodedCursor, transactionType, assetName, limit + 1);
 
         boolean hasMore = transactions.size() > limit;
         List<Transaction> pageItems = hasMore ? transactions.subList(0, limit) : transactions;
