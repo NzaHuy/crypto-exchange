@@ -42,9 +42,6 @@ public class TradeRepository {
                     .map(interval -> "candles_" + interval.getCode())
                     .toList();
 
-    /** Alias for {@link #ALL_CONTINUOUS_AGGREGATE_VIEWS} for backward compatibility. */
-    public static final List<String> ALL_CAGG_VIEWS = ALL_CONTINUOUS_AGGREGATE_VIEWS;
-
     private static final String SELECT_RECENT_TRADES_SQL =
             """
             SELECT trade_id, trade_sequence, symbol, price, quantity, quote_quantity, maker_side, executed_at
