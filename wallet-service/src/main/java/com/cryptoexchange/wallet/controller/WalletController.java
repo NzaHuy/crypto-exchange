@@ -5,6 +5,9 @@ import com.cryptoexchange.wallet.dto.BalanceResponse;
 import com.cryptoexchange.wallet.dto.DepositRequest;
 import com.cryptoexchange.wallet.dto.DepositResponse;
 import com.cryptoexchange.wallet.dto.DepositResult;
+import com.cryptoexchange.wallet.dto.PaginatedTransactionsResponse;
+import com.cryptoexchange.wallet.dto.TransactionQueryRequest;
+import com.cryptoexchange.wallet.dto.TransactionResponse;
 import com.cryptoexchange.wallet.service.WalletService;
 import jakarta.validation.Valid;
 import java.util.List;
@@ -16,6 +19,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /** REST controller exposing wallet management operations including asset deposits. */
@@ -79,5 +83,32 @@ public class WalletController {
             @AuthenticationPrincipal UUID userId, @PathVariable String asset) {
         BalanceResponse balance = walletService.getBalance(userId, asset);
         return ResponseEntity.ok(ApiResponse.ok(balance));
+    }
+
+    /**
+     * Retrieves paginated transaction history for the authenticated user, supporting keyset cursor
+     * pagination and filtering by type and asset.
+     *
+     * <p>Mapped to /api/v1/wallet/transactions (spec canonical) and /transactions (rewritten by API
+     * Gateway).
+     *
+     * @param userId authenticated user identifier extracted from security context
+     * @param cursor optional opaque base64-encoded cursor token from previous page
+     * @param limit optional page size limit (1 to 100, default 50)
+     * @param type optional transaction type filter (DEPOSIT, WITHDRAWAL)
+     * @param asset optional cryptocurrency asset filter (e.g. BTC, USDT)
+     * @return 200 OK with paginated transactions wrapped in an ApiResponse envelope
+     */
+    @GetMapping({"/api/v1/wallet/transactions", "/transactions"})
+    public ResponseEntity<ApiResponse<List<TransactionResponse>>> getTransactions(
+            @AuthenticationPrincipal UUID userId,
+            @RequestParam(required = false) String cursor,
+            @RequestParam(required = false) Integer limit,
+            @RequestParam(required = false) String type,
+            @RequestParam(required = false) String asset) {
+        PaginatedTransactionsResponse result =
+                walletService.getTransactions(
+                        userId, new TransactionQueryRequest(cursor, limit, type, asset));
+        return ResponseEntity.ok(ApiResponse.ok(result.items(), result.pagination()));
     }
 }

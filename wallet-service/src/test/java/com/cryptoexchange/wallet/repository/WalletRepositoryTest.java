@@ -327,4 +327,94 @@ class WalletRepositoryTest {
         assertThat(result).isEmpty();
         verify(jdbcTemplate).query(anyString(), any(RowMapper.class), eq(userId));
     }
+
+    @Test
+    @DisplayName(
+            "findTransactions should build correct SQL and params for first page without filters")
+    @SuppressWarnings("unchecked")
+    void findTransactions_firstPageNoFilters() {
+        UUID userId = UUID.randomUUID();
+        when(jdbcTemplate.query(anyString(), any(RowMapper.class), any(Object[].class)))
+                .thenReturn(List.of());
+
+        List<Transaction> result = repository.findTransactions(userId, null, null, null, null, 51);
+
+        assertThat(result).isEmpty();
+        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<Object[]> paramsCaptor = ArgumentCaptor.forClass(Object[].class);
+        verify(jdbcTemplate)
+                .query(sqlCaptor.capture(), any(RowMapper.class), paramsCaptor.capture());
+
+        assertThat(sqlCaptor.getValue())
+                .contains("WHERE user_id = ?")
+                .doesNotContain("created_at <")
+                .doesNotContain("type =")
+                .doesNotContain("asset =")
+                .contains("ORDER BY created_at DESC, id DESC LIMIT ?");
+        assertThat(paramsCaptor.getValue()).containsExactly(userId, 51);
+    }
+
+    @Test
+    @DisplayName(
+            "findTransactions should build composite cursor clause when timestamp and id are present")
+    @SuppressWarnings("unchecked")
+    void findTransactions_withCompositeCursorAndFilters() {
+        UUID userId = UUID.randomUUID();
+        Instant cursorTs = Instant.now();
+        UUID cursorId = UUID.randomUUID();
+        when(jdbcTemplate.query(anyString(), any(RowMapper.class), any(Object[].class)))
+                .thenReturn(List.of());
+
+        List<Transaction> result =
+                repository.findTransactions(
+                        userId, cursorTs, cursorId, TransactionType.DEPOSIT, "BTC", 21);
+
+        assertThat(result).isEmpty();
+        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<Object[]> paramsCaptor = ArgumentCaptor.forClass(Object[].class);
+        verify(jdbcTemplate)
+                .query(sqlCaptor.capture(), any(RowMapper.class), paramsCaptor.capture());
+
+        assertThat(sqlCaptor.getValue())
+                .contains("WHERE user_id = ?")
+                .contains("AND ((created_at < ?) OR (created_at = ? AND id < ?))")
+                .contains("AND type = ?")
+                .contains("AND asset = ?")
+                .contains("ORDER BY created_at DESC, id DESC LIMIT ?");
+        assertThat(paramsCaptor.getValue())
+                .containsExactly(
+                        userId,
+                        Timestamp.from(cursorTs),
+                        Timestamp.from(cursorTs),
+                        cursorId,
+                        "DEPOSIT",
+                        "BTC",
+                        21);
+    }
+
+    @Test
+    @DisplayName("findTransactions should build timestamp-only clause when cursorId is null")
+    @SuppressWarnings("unchecked")
+    void findTransactions_withTimestampOnlyCursor() {
+        UUID userId = UUID.randomUUID();
+        Instant cursorTs = Instant.now();
+        when(jdbcTemplate.query(anyString(), any(RowMapper.class), any(Object[].class)))
+                .thenReturn(List.of());
+
+        List<Transaction> result =
+                repository.findTransactions(userId, cursorTs, null, null, null, 11);
+
+        assertThat(result).isEmpty();
+        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<Object[]> paramsCaptor = ArgumentCaptor.forClass(Object[].class);
+        verify(jdbcTemplate)
+                .query(sqlCaptor.capture(), any(RowMapper.class), paramsCaptor.capture());
+
+        assertThat(sqlCaptor.getValue())
+                .contains("WHERE user_id = ?")
+                .contains("AND created_at < ?")
+                .doesNotContain("created_at = ? AND id < ?")
+                .contains("ORDER BY created_at DESC, id DESC LIMIT ?");
+        assertThat(paramsCaptor.getValue()).containsExactly(userId, Timestamp.from(cursorTs), 11);
+    }
 }

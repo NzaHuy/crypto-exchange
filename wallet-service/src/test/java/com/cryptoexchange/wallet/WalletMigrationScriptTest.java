@@ -35,4 +35,20 @@ class WalletMigrationScriptTest {
                     .contains("WHERE status = 'PENDING'");
         }
     }
+
+    @Test
+    @DisplayName("V3__transactions_user_pagination_index.sql exists and contains expected index")
+    void shouldContainExpectedV3Migration() throws Exception {
+        try (InputStream stream =
+                getClass()
+                        .getResourceAsStream(
+                                "/db/migration/V3__transactions_user_pagination_index.sql")) {
+            assertThat(stream).isNotNull();
+            String sql = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+
+            assertThat(sql)
+                    .contains("CREATE INDEX idx_transactions_user_pagination")
+                    .contains("transactions(user_id, created_at DESC, id DESC)");
+        }
+    }
 }

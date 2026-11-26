@@ -10,6 +10,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -185,6 +186,64 @@ public class WalletRepository {
                 jdbcTemplate.query(
                         FIND_COMPLETED_TRANSACTION_BY_TX_HASH_SQL, TRANSACTION_ROW_MAPPER, txHash);
         return transactions.isEmpty() ? Optional.empty() : Optional.of(transactions.getFirst());
+    }
+
+    /**
+     * Retrieves a page of user transactions ordered by created_at DESC, id DESC with keyset cursor
+     * pagination and optional filtering by type and asset.
+     *
+     * @param userId user identifier
+     * @param cursorTimestamp boundary timestamp from cursor, or null if first page
+     * @param cursorId boundary transaction id from cursor, or null if timestamp-only cursor or
+     *     first page
+     * @param type optional transaction type filter
+     * @param asset optional cryptocurrency asset filter
+     * @param limit limit plus one count to determine hasMore
+     * @return list of matching transactions up to limit items
+     */
+    public List<Transaction> findTransactions(
+            UUID userId,
+            Instant cursorTimestamp,
+            UUID cursorId,
+            TransactionType type,
+            String asset,
+            int limit) {
+        Objects.requireNonNull(userId, "userId must not be null");
+
+        StringBuilder sql =
+                new StringBuilder(
+                        "SELECT id, user_id, type, asset, amount, fee, status, tx_hash, created_at, updated_at "
+                                + "FROM transactions WHERE user_id = ?");
+        List<Object> params = new ArrayList<>();
+        params.add(userId);
+
+        if (cursorTimestamp != null) {
+            Timestamp ts = Timestamp.from(cursorTimestamp);
+            if (cursorId != null) {
+                sql.append(" AND ((created_at < ?) OR (created_at = ? AND id < ?))");
+                params.add(ts);
+                params.add(ts);
+                params.add(cursorId);
+            } else {
+                sql.append(" AND created_at < ?");
+                params.add(ts);
+            }
+        }
+
+        if (type != null) {
+            sql.append(" AND type = ?");
+            params.add(type.name());
+        }
+
+        if (asset != null && !asset.isBlank()) {
+            sql.append(" AND asset = ?");
+            params.add(asset.trim());
+        }
+
+        sql.append(" ORDER BY created_at DESC, id DESC LIMIT ?");
+        params.add(limit);
+
+        return jdbcTemplate.query(sql.toString(), TRANSACTION_ROW_MAPPER, params.toArray());
     }
 
     private static Balance mapBalanceRow(ResultSet rs, int rowNum) throws SQLException {

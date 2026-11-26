@@ -2,6 +2,8 @@ package com.cryptoexchange.wallet.service;
 
 import com.cryptoexchange.common.enums.ErrorCode;
 import com.cryptoexchange.common.exception.BusinessException;
+import com.cryptoexchange.common.response.PaginationMeta;
+import com.cryptoexchange.common.util.CursorUtils;
 import com.cryptoexchange.wallet.domain.Balance;
 import com.cryptoexchange.wallet.domain.LedgerDirection;
 import com.cryptoexchange.wallet.domain.LedgerEntry;
@@ -14,12 +16,15 @@ import com.cryptoexchange.wallet.domain.TransactionType;
 import com.cryptoexchange.wallet.dto.BalanceResponse;
 import com.cryptoexchange.wallet.dto.DepositRequest;
 import com.cryptoexchange.wallet.dto.DepositResult;
+import com.cryptoexchange.wallet.dto.PaginatedTransactionsResponse;
+import com.cryptoexchange.wallet.dto.TransactionQueryRequest;
 import com.cryptoexchange.wallet.dto.TransactionResponse;
 import com.cryptoexchange.wallet.repository.WalletRepository;
 import com.github.f4b6a3.uuid.UuidCreator;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -38,6 +43,8 @@ public class WalletService {
     private static final Logger log = LoggerFactory.getLogger(WalletService.class);
     private static final int MAX_SCALE = 8;
     private static final BigDecimal ZERO_FEE = new BigDecimal("0.00000000");
+    private static final int DEFAULT_LIMIT = 50;
+    private static final int MAX_LIMIT = 100;
 
     private final WalletRepository walletRepository;
 
@@ -212,5 +219,81 @@ public class WalletService {
 
         log.debug("Retrieved balance for user {} and asset {}", userId, assetName);
         return BalanceResponse.from(balance);
+    }
+
+    /**
+     * Retrieves a paginated list of transactions for an authenticated user using keyset cursor
+     * pagination, filterable by transaction type and asset.
+     *
+     * @param userId authenticated user identifier
+     * @param request transaction history query parameters
+     * @return paginated response containing transaction DTOs and cursor metadata
+     */
+    @Transactional(readOnly = true)
+    public PaginatedTransactionsResponse getTransactions(
+            UUID userId, TransactionQueryRequest request) {
+        Objects.requireNonNull(userId, "userId must not be null");
+        TransactionQueryRequest query =
+                request == null ? new TransactionQueryRequest(null, null, null, null) : request;
+
+        int limit = query.limit() == null ? DEFAULT_LIMIT : query.limit();
+        if (limit < 1 || limit > MAX_LIMIT) {
+            throw new BusinessException(
+                    ErrorCode.INVALID_INPUT, "Limit must be between 1 and %d".formatted(MAX_LIMIT));
+        }
+
+        TransactionType transactionType = null;
+        if (query.type() != null && !query.type().isBlank()) {
+            try {
+                transactionType =
+                        TransactionType.valueOf(query.type().trim().toUpperCase(Locale.ROOT));
+            } catch (IllegalArgumentException e) {
+                throw new BusinessException(
+                        ErrorCode.INVALID_INPUT, "Invalid transaction type: " + query.type());
+            }
+        }
+
+        String assetName = null;
+        if (query.asset() != null && !query.asset().isBlank()) {
+            SupportedAsset supportedAsset =
+                    SupportedAsset.fromString(query.asset().trim())
+                            .orElseThrow(
+                                    () ->
+                                            new BusinessException(
+                                                    ErrorCode.INVALID_INPUT,
+                                                    "Unsupported asset: " + query.asset()));
+            assetName = supportedAsset.name();
+        }
+
+        CursorUtils.DecodedCursor decodedCursor = null;
+        if (query.cursor() != null && !query.cursor().isBlank()) {
+            try {
+                decodedCursor = CursorUtils.decode(query.cursor());
+            } catch (IllegalArgumentException e) {
+                throw new BusinessException(ErrorCode.INVALID_INPUT, "Invalid pagination cursor");
+            }
+        }
+
+        Instant cursorTimestamp = decodedCursor != null ? decodedCursor.timestamp() : null;
+        UUID cursorId = decodedCursor != null ? decodedCursor.id() : null;
+
+        List<Transaction> transactions =
+                walletRepository.findTransactions(
+                        userId, cursorTimestamp, cursorId, transactionType, assetName, limit + 1);
+
+        boolean hasMore = transactions.size() > limit;
+        List<Transaction> pageItems = hasMore ? transactions.subList(0, limit) : transactions;
+
+        String nextCursor = null;
+        if (hasMore && !pageItems.isEmpty()) {
+            Transaction lastItem = pageItems.get(pageItems.size() - 1);
+            nextCursor = CursorUtils.encode(lastItem.createdAt(), lastItem.id());
+        }
+
+        List<TransactionResponse> responseDtos =
+                pageItems.stream().map(TransactionResponse::from).toList();
+
+        return new PaginatedTransactionsResponse(
+                responseDtos, new PaginationMeta(nextCursor, hasMore));
     }
 }
