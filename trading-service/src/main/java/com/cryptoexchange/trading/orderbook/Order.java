@@ -109,6 +109,45 @@ public final class Order {
                 timestamp);
     }
 
+    public static Order restore(
+            long orderId,
+            UUID externalOrderId,
+            UUID userId,
+            Symbol symbol,
+            OrderSide side,
+            OrderType type,
+            TimeInForce timeInForce,
+            long price,
+            long stopPrice,
+            long initialQuantity,
+            long remainingQuantity,
+            OrderStatus status,
+            long timestamp) {
+        if (remainingQuantity <= 0 || remainingQuantity > initialQuantity) {
+            throw new IllegalArgumentException(
+                    "remainingQuantity must be between 1 and initialQuantity, got: "
+                            + remainingQuantity
+                            + " / "
+                            + initialQuantity);
+        }
+        Order order =
+                new Order(
+                        orderId,
+                        externalOrderId,
+                        userId,
+                        symbol,
+                        side,
+                        type,
+                        timeInForce,
+                        price,
+                        stopPrice,
+                        initialQuantity,
+                        status,
+                        timestamp);
+        order.remainingQuantity = remainingQuantity;
+        return order;
+    }
+
     public Order(
             long orderId,
             UUID externalOrderId,

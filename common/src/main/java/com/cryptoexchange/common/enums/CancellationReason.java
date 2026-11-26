@@ -12,5 +12,8 @@ public enum CancellationReason {
     ADMIN_ACTION,
 
     /** Cancelled due to scheduled maintenance or trading market halt. */
-    MARKET_HALTED
+    MARKET_HALTED,
+
+    /** Cancelled by matching engine Self-Trade Prevention policy (CANCEL_MAKER). */
+    SELF_TRADE_PREVENTION
 }

@@ -5,4 +5,14 @@
         <Class name="com.cryptoexchange.trading.engine.MatchResult"/>
         <Bug pattern="EI_EXPOSE_REP,EI_EXPOSE_REP2"/>
     </Match>
+    <!-- MatchingEngineSnapshot defends collections in constructor via List.copyOf -->
+    <Match>
+        <Class name="com.cryptoexchange.trading.snapshot.MatchingEngineSnapshot"/>
+        <Bug pattern="EI_EXPOSE_REP,EI_EXPOSE_REP2"/>
+    </Match>
+    <!-- OrderCommandConsumer Spring-injected KafkaTemplate reference -->
+    <Match>
+        <Class name="com.cryptoexchange.trading.kafka.OrderCommandConsumer"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
 </FindBugsFilter>

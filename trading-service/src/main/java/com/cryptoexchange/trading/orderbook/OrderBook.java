@@ -10,6 +10,7 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectRBTreeMap;
 import it.unimi.dsi.fastutil.longs.LongComparator;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -493,5 +494,98 @@ public class OrderBook {
             }
         }
         return views;
+    }
+
+    /**
+     * Restores a resting limit order directly into the order book during snapshot recovery.
+     * Bypasses opposite-book crossing checks since resting snapshot orders are already valid.
+     *
+     * @param order resting order to restore
+     */
+    public void restoreOrder(Order order) {
+        if (order == null) {
+            throw new IllegalArgumentException("order must not be null");
+        }
+        if (!this.symbol.equals(order.getSymbol())) {
+            throw new IllegalArgumentException(
+                    "Order symbol "
+                            + order.getSymbol()
+                            + " does not match order book symbol "
+                            + this.symbol);
+        }
+        if (order.getType() != OrderType.LIMIT) {
+            throw new IllegalArgumentException("Only LIMIT orders can rest on the order book");
+        }
+        if (order.getTimeInForce() != TimeInForce.GTC) {
+            throw new IllegalArgumentException(
+                    "Only GTC limit orders are supported for resting book");
+        }
+        if (order.getStatus() != OrderStatus.NEW
+                && order.getStatus() != OrderStatus.PARTIALLY_FILLED) {
+            throw new IllegalArgumentException(
+                    "Only orders with NEW or PARTIALLY_FILLED status can be added to the resting book");
+        }
+        if (ordersById.containsKey(order.getOrderId())) {
+            throw new IllegalArgumentException("Duplicate orderId: " + order.getOrderId());
+        }
+
+        long newTotalSideVolume =
+                (order.getSide() == OrderSide.BUY)
+                        ? Math.addExact(this.totalBidVolume, order.getRemainingQuantity())
+                        : Math.addExact(this.totalAskVolume, order.getRemainingQuantity());
+
+        Long2ObjectRBTreeMap<PriceBucket> bookSide = bookSide(order.getSide());
+        long price = order.getPrice();
+
+        PriceBucket bucket = bookSide.get(price);
+        boolean isNewBucket = false;
+        if (bucket == null) {
+            bucket = new PriceBucket(price);
+            isNewBucket = true;
+        }
+
+        bucket.append(order);
+
+        if (isNewBucket) {
+            bookSide.put(price, bucket);
+        }
+        ordersById.put(order.getOrderId(), order);
+
+        if (order.getSide() == OrderSide.BUY) {
+            this.totalBidVolume = newTotalSideVolume;
+        } else {
+            this.totalAskVolume = newTotalSideVolume;
+        }
+    }
+
+    /**
+     * Returns all resting orders for the specified side in price and FIFO arrival order.
+     *
+     * @param side BUY or SELL
+     * @return unmodifiable list of resting orders
+     */
+    public List<Order> getRestingOrders(OrderSide side) {
+        if (side == null) {
+            throw new IllegalArgumentException("side must not be null");
+        }
+        List<Order> result = new ArrayList<>();
+        Long2ObjectRBTreeMap<PriceBucket> bookSide = bookSide(side);
+        for (PriceBucket bucket : bookSide.values()) {
+            Order curr = bucket.head;
+            while (curr != null) {
+                result.add(curr);
+                curr = curr.next;
+            }
+        }
+        return Collections.unmodifiableList(result);
+    }
+
+    /** Clears all resting orders and resets volumes to 0. */
+    public void clear() {
+        this.bids.clear();
+        this.asks.clear();
+        this.ordersById.clear();
+        this.totalBidVolume = 0L;
+        this.totalAskVolume = 0L;
     }
 }

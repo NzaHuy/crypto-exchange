@@ -10,7 +10,10 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectRBTreeMap;
 import it.unimi.dsi.fastutil.longs.LongComparator;
 import java.time.Instant;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -379,5 +382,99 @@ public class StopOrderBook {
                             + " does not match ordersById size "
                             + ordersById.size());
         }
+    }
+
+    /**
+     * Restores an untriggered stop order directly into the stop heap during snapshot recovery.
+     *
+     * @param order the stop order to restore
+     */
+    public void restoreOrder(Order order) {
+        if (order == null) {
+            throw new IllegalArgumentException("order must not be null");
+        }
+        if (!this.symbol.equals(order.getSymbol())) {
+            throw new IllegalArgumentException(
+                    "Order symbol "
+                            + order.getSymbol()
+                            + " does not match stop order book symbol "
+                            + this.symbol);
+        }
+        if (order.getType() != OrderType.STOP_LIMIT) {
+            throw new IllegalArgumentException(
+                    "Only STOP_LIMIT orders can be added to StopOrderBook");
+        }
+        if (order.getStatus() != OrderStatus.UNTRIGGERED) {
+            throw new IllegalArgumentException(
+                    "Only orders with UNTRIGGERED status can be added to StopOrderBook");
+        }
+        if (order.getStopPrice() <= 0) {
+            throw new IllegalArgumentException("stopPrice must be strictly positive");
+        }
+        if (ordersById.containsKey(order.getOrderId())) {
+            throw new IllegalArgumentException("Duplicate orderId: " + order.getOrderId());
+        }
+
+        long newTotalSideVolume =
+                (order.getSide() == OrderSide.BUY)
+                        ? Math.addExact(this.totalBidVolume, order.getRemainingQuantity())
+                        : Math.addExact(this.totalAskVolume, order.getRemainingQuantity());
+
+        Long2ObjectRBTreeMap<StopBucket> heapSide = heapSide(order.getSide());
+        long stopPrice = order.getStopPrice();
+
+        StopBucket bucket = heapSide.get(stopPrice);
+        boolean isNewBucket = false;
+        if (bucket == null) {
+            bucket = new StopBucket(stopPrice);
+            isNewBucket = true;
+        }
+
+        bucket.append(order);
+
+        if (isNewBucket) {
+            heapSide.put(stopPrice, bucket);
+        }
+        ordersById.put(order.getOrderId(), order);
+
+        if (order.getSide() == OrderSide.BUY) {
+            this.totalBidVolume = newTotalSideVolume;
+        } else {
+            this.totalAskVolume = newTotalSideVolume;
+        }
+    }
+
+    /**
+     * Returns all untriggered stop orders for the specified side in stopPrice priority and FIFO
+     * arrival order.
+     *
+     * @param side BUY or SELL
+     * @return unmodifiable list of stop orders
+     */
+    public List<Order> getStopOrders(OrderSide side) {
+        if (side == null) {
+            throw new IllegalArgumentException("side must not be null");
+        }
+        List<Order> result = new ArrayList<>();
+        Long2ObjectRBTreeMap<StopBucket> heapSide = heapSide(side);
+        for (StopBucket bucket : heapSide.values()) {
+            Order curr = bucket.head;
+            while (curr != null) {
+                result.add(curr);
+                curr = curr.next;
+            }
+        }
+        return Collections.unmodifiableList(result);
+    }
+
+    /** Clears all stop orders and resets volumes to 0. */
+    public void clear() {
+        this.stopBids.clear();
+        this.stopAsks.clear();
+        this.ordersById.clear();
+        this.totalBidVolume = 0L;
+        this.totalAskVolume = 0L;
+        this.tempBids.clear();
+        this.tempAsks.clear();
     }
 }
