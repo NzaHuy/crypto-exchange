@@ -32,7 +32,6 @@ import org.springframework.stereotype.Component;
 public class BinanceHistoricalCandleSeeder {
 
     private static final Logger log = LoggerFactory.getLogger(BinanceHistoricalCandleSeeder.class);
-    private static final String CAGG_VIEW_1M = "candles_1m";
 
     private final BinanceProperties properties;
     private final BinanceRestClient restClient;
@@ -201,23 +200,20 @@ public class BinanceHistoricalCandleSeeder {
         }
 
         log.info(
-                "Seeded {} klines ({} synthetic trades inserted) for symbol {}. Refreshing continuous aggregate {}...",
+                "Seeded {} klines ({} synthetic trades inserted) for symbol {}. Refreshing continuous aggregates...",
                 totalKlines,
                 totalTrades,
-                symbol.value(),
-                CAGG_VIEW_1M);
+                symbol.value());
 
         try {
-            tradeRepository.refreshContinuousAggregate(
-                    CAGG_VIEW_1M, targetStartTime, targetEndTime.plus(Duration.ofMinutes(1)));
+            tradeRepository.refreshAllContinuousAggregates(
+                    targetStartTime, targetEndTime.plus(Duration.ofMinutes(1)));
             log.info(
-                    "Continuous aggregate {} refreshed successfully for symbol {}.",
-                    CAGG_VIEW_1M,
+                    "All continuous aggregates refreshed successfully for symbol {}.",
                     symbol.value());
         } catch (Exception e) {
             log.warn(
-                    "Failed to refresh continuous aggregate {} for symbol {}: {}. Will rely on scheduled policy.",
-                    CAGG_VIEW_1M,
+                    "Failed to refresh continuous aggregates for symbol {}: {}. Will rely on scheduled policies.",
                     symbol.value(),
                     e.getMessage());
         }

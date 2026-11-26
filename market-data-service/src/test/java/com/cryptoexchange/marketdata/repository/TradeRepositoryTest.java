@@ -2,6 +2,7 @@ package com.cryptoexchange.marketdata.repository;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -27,6 +28,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.dao.DataRetrievalFailureException;
 import org.springframework.jdbc.core.BatchPreparedStatementSetter;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -181,6 +183,56 @@ class TradeRepositoryTest {
                 .isInstanceOf(NullPointerException.class);
         assertThatThrownBy(() -> repository.refreshContinuousAggregate("candles_1m", now, null))
                 .isInstanceOf(NullPointerException.class);
+    }
+
+    @Test
+    @DisplayName(
+            "refreshAllContinuousAggregates should refresh all 6 supported continuous aggregate views")
+    void refreshAllContinuousAggregatesShouldRefreshAllViews() {
+        Instant from = Instant.parse("2026-11-01T00:00:00Z");
+        Instant to = Instant.parse("2026-11-02T00:00:00Z");
+
+        repository.refreshAllContinuousAggregates(from, to);
+
+        for (String viewName : TradeRepository.ALL_CONTINUOUS_AGGREGATE_VIEWS) {
+            verify(jdbcTemplate)
+                    .update(
+                            eq(
+                                    "CALL refresh_continuous_aggregate(?::regclass, ?::timestamptz, ?::timestamptz)"),
+                            eq(viewName),
+                            eq("2026-11-01T00:00Z"),
+                            eq("2026-11-02T00:00Z"));
+        }
+    }
+
+    @Test
+    @DisplayName("refreshAllContinuousAggregates should reject null arguments")
+    void refreshAllContinuousAggregatesShouldRejectNulls() {
+        Instant now = Instant.now();
+        assertThatThrownBy(() -> repository.refreshAllContinuousAggregates(null, now))
+                .isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> repository.refreshAllContinuousAggregates(now, null))
+                .isInstanceOf(NullPointerException.class);
+    }
+
+    @Test
+    @DisplayName(
+            "refreshAllContinuousAggregates should continue refreshing other views when one fails")
+    void refreshAllContinuousAggregatesShouldIsolateFailures() {
+        Instant from = Instant.parse("2026-11-01T00:00:00Z");
+        Instant to = Instant.parse("2026-11-02T00:00:00Z");
+
+        when(jdbcTemplate.update(anyString(), eq("candles_5m"), anyString(), anyString()))
+                .thenThrow(new DataRetrievalFailureException("Simulated CAGG failure"));
+
+        assertDoesNotThrow(() -> repository.refreshAllContinuousAggregates(from, to));
+
+        // Verify remaining views were still invoked
+        verify(jdbcTemplate).update(anyString(), eq("candles_1m"), anyString(), anyString());
+        verify(jdbcTemplate).update(anyString(), eq("candles_15m"), anyString(), anyString());
+        verify(jdbcTemplate).update(anyString(), eq("candles_1h"), anyString(), anyString());
+        verify(jdbcTemplate).update(anyString(), eq("candles_4h"), anyString(), anyString());
+        verify(jdbcTemplate).update(anyString(), eq("candles_1d"), anyString(), anyString());
     }
 
     @Test

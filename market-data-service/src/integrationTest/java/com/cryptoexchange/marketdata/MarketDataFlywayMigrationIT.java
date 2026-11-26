@@ -2,6 +2,7 @@ package com.cryptoexchange.marketdata;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.cryptoexchange.marketdata.repository.TradeRepository;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.Socket;
@@ -74,10 +75,10 @@ class MarketDataFlywayMigrationIT {
     @Autowired private JdbcTemplate jdbcTemplate;
 
     @Test
-    @DisplayName("Flyway applies V1 and V2 migrations successfully on marketdata_db")
+    @DisplayName("Flyway applies V1, V2, and V3 migrations successfully on marketdata_db")
     void shouldApplyMigrationsSuccessfully() {
         MigrationInfo[] applied = flyway.info().applied();
-        assertThat(applied).hasSizeGreaterThanOrEqualTo(2);
+        assertThat(applied).hasSizeGreaterThanOrEqualTo(3);
         assertThat(applied[0].getVersion().getVersion()).isEqualTo("1");
         assertThat(applied[0].getDescription()).isEqualTo("init");
         assertThat(applied[0].getState().isApplied()).isTrue();
@@ -85,6 +86,11 @@ class MarketDataFlywayMigrationIT {
         assertThat(applied[1].getVersion().getVersion()).isEqualTo("2");
         assertThat(applied[1].getDescription()).isEqualTo("optimize trades sequence index");
         assertThat(applied[1].getState().isApplied()).isTrue();
+
+        assertThat(applied[2].getVersion().getVersion()).isEqualTo("3");
+        assertThat(applied[2].getDescription())
+                .isEqualTo("timescaledb continuous aggregates and policies");
+        assertThat(applied[2].getState().isApplied()).isTrue();
     }
 
     @Test
@@ -107,19 +113,41 @@ class MarketDataFlywayMigrationIT {
                         Integer.class);
         assertThat(hypertableCount).isEqualTo(1);
 
-        // Verify candles_1m continuous aggregate view is registered
-        Integer caggCount =
-                jdbcTemplate.queryForObject(
-                        "SELECT count(*) FROM timescaledb_information.continuous_aggregates WHERE"
-                                + " view_name = 'candles_1m'",
-                        Integer.class);
-        assertThat(caggCount).isEqualTo(1);
+        // Verify all 6 continuous aggregate views are registered in TimescaleDB metadata
+        List<String> caggViews =
+                jdbcTemplate.queryForList(
+                        "SELECT view_name FROM timescaledb_information.continuous_aggregates",
+                        String.class);
+        assertThat(caggViews)
+                .containsExactlyInAnyOrderElementsOf(
+                        TradeRepository.ALL_CONTINUOUS_AGGREGATE_VIEWS);
 
-        // Verify composite index for time-series ordering exists
-        List<String> indexes =
+        // Verify composite index on trades table
+        List<String> tradesIndexes =
                 jdbcTemplate.queryForList(
                         "SELECT indexname FROM pg_indexes WHERE tablename = 'trades'",
                         String.class);
-        assertThat(indexes).contains("idx_trades_symbol_executed_at_seq");
+        assertThat(tradesIndexes).contains("idx_trades_symbol_executed_at_seq");
+
+        // Verify compound indexes on all continuous aggregate materialized views
+        for (String viewName : caggViews) {
+            List<String> viewIndexes =
+                    jdbcTemplate.queryForList(
+                            "SELECT indexname FROM pg_indexes WHERE indexname = ?",
+                            String.class,
+                            "idx_" + viewName + "_symbol_bucket");
+            assertThat(viewIndexes).contains("idx_" + viewName + "_symbol_bucket");
+        }
+
+        // Verify Real-Time Aggregation is enabled (materialized_only = false) for all continuous
+        // aggregates
+        for (String viewName : caggViews) {
+            Boolean materializedOnly =
+                    jdbcTemplate.queryForObject(
+                            "SELECT materialized_only FROM timescaledb_information.continuous_aggregates WHERE view_name = ?",
+                            Boolean.class,
+                            viewName);
+            assertThat(materializedOnly).isFalse();
+        }
     }
 }
