@@ -203,4 +203,132 @@ class WalletBalanceIT extends AbstractWalletIT {
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("TOKEN_INVALID"));
     }
+
+    @Test
+    @DisplayName(
+            "IT-07: Deposit asset -> GET /balances/{asset} returns 200 OK with correct 8-decimal strings")
+    void it07_depositAsset_getSingleBalanceReturns200Ok() throws Exception {
+        UUID userId = UUID.randomUUID();
+
+        // Deposit 1.75 BTC
+        mockMvc.perform(
+                        post("/deposit")
+                                .header(HeaderConstants.X_USER_ID, userId.toString())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(
+                                        objectMapper.writeValueAsString(
+                                                new DepositRequest(
+                                                        BTC, new BigDecimal("1.75000000"), null))))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(
+                        get("/balances/" + BTC)
+                                .header(HeaderConstants.X_USER_ID, userId.toString())
+                                .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.asset").value(BTC))
+                .andExpect(jsonPath("$.data.available").value("1.75000000"))
+                .andExpect(jsonPath("$.data.locked").value("0.00000000"))
+                .andExpect(jsonPath("$.data.total").value("1.75000000"));
+    }
+
+    @Test
+    @DisplayName("IT-08: Query supported asset with no balance record returns 404 WALLET_NOT_FOUND")
+    void it08_nonExistentAssetBalance_returns404WalletNotFound() throws Exception {
+        UUID userId = UUID.randomUUID();
+
+        mockMvc.perform(
+                        get("/balances/" + ETH)
+                                .header(HeaderConstants.X_USER_ID, userId.toString())
+                                .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("WALLET_NOT_FOUND"))
+                .andExpect(jsonPath("$.message").value("Wallet balance not found for asset: ETH"));
+    }
+
+    @Test
+    @DisplayName("IT-09: Lowercase asset symbol in path is normalized and returns 200 OK")
+    void it09_caseInsensitiveAndTrim_returns200Ok() throws Exception {
+        UUID userId = UUID.randomUUID();
+
+        // Deposit 500 USDT
+        mockMvc.perform(
+                        post("/deposit")
+                                .header(HeaderConstants.X_USER_ID, userId.toString())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(
+                                        objectMapper.writeValueAsString(
+                                                new DepositRequest(
+                                                        USDT,
+                                                        new BigDecimal("500.00000000"),
+                                                        null))))
+                .andExpect(status().isCreated());
+
+        // Query with lowercase 'usdt'
+        mockMvc.perform(
+                        get("/balances/usdt")
+                                .header(HeaderConstants.X_USER_ID, userId.toString())
+                                .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.asset").value(USDT))
+                .andExpect(jsonPath("$.data.available").value("500.00000000"))
+                .andExpect(jsonPath("$.data.total").value("500.00000000"));
+    }
+
+    @Test
+    @DisplayName("IT-10: Query unsupported asset returns 400 INVALID_INPUT")
+    void it10_unsupportedAsset_returns400InvalidInput() throws Exception {
+        UUID userId = UUID.randomUUID();
+
+        mockMvc.perform(
+                        get("/balances/DOGE")
+                                .header(HeaderConstants.X_USER_ID, userId.toString())
+                                .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+                .andExpect(jsonPath("$.message").value("Unsupported asset: DOGE"));
+    }
+
+    @Test
+    @DisplayName("IT-11: Direct canonical path /api/v1/wallet/balances/{asset} returns 200 OK")
+    void it11_canonicalPathSingleBalance_returns200Ok() throws Exception {
+        UUID userId = UUID.randomUUID();
+
+        mockMvc.perform(
+                        post("/deposit")
+                                .header(HeaderConstants.X_USER_ID, userId.toString())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(
+                                        objectMapper.writeValueAsString(
+                                                new DepositRequest(
+                                                        SOL, new BigDecimal("12.34000000"), null))))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(
+                        get("/api/v1/wallet/balances/" + SOL)
+                                .header(HeaderConstants.X_USER_ID, userId.toString())
+                                .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.asset").value(SOL))
+                .andExpect(jsonPath("$.data.available").value("12.34000000"))
+                .andExpect(jsonPath("$.data.total").value("12.34000000"));
+    }
+
+    @Test
+    @DisplayName(
+            "IT-12: Single balance unauthorized requests (missing or invalid header) return HTTP 401")
+    void it12_unauthorizedSingleBalance_return401() throws Exception {
+        // Missing header -> 401 UNAUTHORIZED
+        mockMvc.perform(get("/balances/BTC").accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+
+        // Malformed header -> 401 TOKEN_INVALID
+        mockMvc.perform(
+                        get("/balances/BTC")
+                                .header(HeaderConstants.X_USER_ID, "malformed-uuid")
+                                .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("TOKEN_INVALID"));
+    }
 }

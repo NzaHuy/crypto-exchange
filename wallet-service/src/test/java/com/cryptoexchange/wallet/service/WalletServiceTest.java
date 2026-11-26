@@ -349,4 +349,138 @@ class WalletServiceTest {
                 .isInstanceOf(NullPointerException.class)
                 .hasMessageContaining("userId must not be null");
     }
+
+    @Test
+    @DisplayName(
+            "Should successfully retrieve single balance mapped to BalanceResponse with formatted amounts")
+    void getBalance_success() {
+        UUID userId = UUID.randomUUID();
+        Instant now = Instant.now();
+        Balance btcBalance =
+                new Balance(
+                        UUID.randomUUID(),
+                        userId,
+                        "BTC",
+                        new BigDecimal("2.50000000"),
+                        new BigDecimal("0.50000000"),
+                        1L,
+                        now,
+                        now);
+
+        when(walletRepository.findBalance(userId, "BTC")).thenReturn(Optional.of(btcBalance));
+
+        BalanceResponse response = walletService.getBalance(userId, "BTC");
+
+        assertThat(response).isNotNull();
+        assertThat(response.asset()).isEqualTo("BTC");
+        assertThat(response.available()).isEqualTo("2.50000000");
+        assertThat(response.locked()).isEqualTo("0.50000000");
+        assertThat(response.total()).isEqualTo("3.00000000");
+
+        verify(walletRepository).findBalance(userId, "BTC");
+    }
+
+    @Test
+    @DisplayName("Should normalize asset symbol with trimming and uppercase conversion")
+    void getBalance_caseInsensitiveAndTrim_success() {
+        UUID userId = UUID.randomUUID();
+        Instant now = Instant.now();
+        Balance btcBalance =
+                new Balance(
+                        UUID.randomUUID(),
+                        userId,
+                        "BTC",
+                        new BigDecimal("1.00000000"),
+                        BigDecimal.ZERO,
+                        1L,
+                        now,
+                        now);
+
+        when(walletRepository.findBalance(userId, "BTC")).thenReturn(Optional.of(btcBalance));
+
+        BalanceResponse response = walletService.getBalance(userId, "  btc  ");
+
+        assertThat(response.asset()).isEqualTo("BTC");
+        assertThat(response.available()).isEqualTo("1.00000000");
+        verify(walletRepository).findBalance(userId, "BTC");
+    }
+
+    @Test
+    @DisplayName(
+            "Should throw BusinessException WALLET_NOT_FOUND when user has no balance record for asset")
+    void getBalance_notFound_throwsWalletNotFound() {
+        UUID userId = UUID.randomUUID();
+        when(walletRepository.findBalance(userId, "BTC")).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> walletService.getBalance(userId, "BTC"))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(
+                        ex -> {
+                            BusinessException be = (BusinessException) ex;
+                            assertThat(be.getErrorCode()).isEqualTo(ErrorCode.WALLET_NOT_FOUND);
+                            assertThat(be.getMessage())
+                                    .contains("Wallet balance not found for asset: BTC");
+                        });
+
+        verify(walletRepository).findBalance(userId, "BTC");
+    }
+
+    @Test
+    @DisplayName("Should throw BusinessException INVALID_INPUT when asset is not supported")
+    void getBalance_unsupportedAsset_throwsInvalidInput() {
+        UUID userId = UUID.randomUUID();
+
+        assertThatThrownBy(() -> walletService.getBalance(userId, "DOGE"))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(
+                        ex -> {
+                            BusinessException be = (BusinessException) ex;
+                            assertThat(be.getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT);
+                            assertThat(be.getMessage()).contains("Unsupported asset: DOGE");
+                        });
+
+        verify(walletRepository, never()).findBalance(any(), any());
+    }
+
+    @Test
+    @DisplayName("Should throw BusinessException INVALID_INPUT when asset is blank")
+    void getBalance_blankAsset_throwsInvalidInput() {
+        UUID userId = UUID.randomUUID();
+
+        assertThatThrownBy(() -> walletService.getBalance(userId, "   "))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(
+                        ex -> {
+                            BusinessException be = (BusinessException) ex;
+                            assertThat(be.getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT);
+                            assertThat(be.getMessage()).contains("Asset symbol must not be blank");
+                        });
+
+        verify(walletRepository, never()).findBalance(any(), any());
+    }
+
+    @Test
+    @DisplayName("Should throw BusinessException INVALID_INPUT when asset is null")
+    void getBalance_nullAsset_throwsInvalidInput() {
+        UUID userId = UUID.randomUUID();
+
+        assertThatThrownBy(() -> walletService.getBalance(userId, null))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(
+                        ex -> {
+                            BusinessException be = (BusinessException) ex;
+                            assertThat(be.getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT);
+                            assertThat(be.getMessage()).contains("Asset symbol must not be blank");
+                        });
+
+        verify(walletRepository, never()).findBalance(any(), any());
+    }
+
+    @Test
+    @DisplayName("Should throw NullPointerException when getBalance called with null userId")
+    void getBalance_nullUserId_throwsException() {
+        assertThatThrownBy(() -> walletService.getBalance(null, "BTC"))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessageContaining("userId must not be null");
+    }
 }
