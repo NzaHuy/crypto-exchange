@@ -68,14 +68,7 @@ public class WalletService {
         Objects.requireNonNull(userId, "userId must not be null");
         Objects.requireNonNull(request, "request must not be null");
 
-        SupportedAsset supportedAsset =
-                SupportedAsset.fromString(request.asset())
-                        .orElseThrow(
-                                () ->
-                                        new BusinessException(
-                                                ErrorCode.INVALID_INPUT,
-                                                "Unsupported asset: " + request.asset()));
-        String asset = supportedAsset.name();
+        String asset = validateAndNormalizeAsset(request.asset());
 
         BigDecimal amount = request.amount();
         if (amount.compareTo(BigDecimal.ZERO) <= 0) {
@@ -194,18 +187,7 @@ public class WalletService {
     @Transactional(readOnly = true)
     public BalanceResponse getBalance(UUID userId, String asset) {
         Objects.requireNonNull(userId, "userId must not be null");
-        if (asset == null || asset.isBlank()) {
-            throw new BusinessException(ErrorCode.INVALID_INPUT, "Asset symbol must not be blank");
-        }
-
-        SupportedAsset supportedAsset =
-                SupportedAsset.fromString(asset)
-                        .orElseThrow(
-                                () ->
-                                        new BusinessException(
-                                                ErrorCode.INVALID_INPUT,
-                                                "Unsupported asset: " + asset));
-        String assetName = supportedAsset.name();
+        String assetName = validateAndNormalizeAsset(asset);
 
         Balance balance =
                 walletRepository
@@ -255,14 +237,7 @@ public class WalletService {
 
         String assetName = null;
         if (query.asset() != null && !query.asset().isBlank()) {
-            SupportedAsset supportedAsset =
-                    SupportedAsset.fromString(query.asset().trim())
-                            .orElseThrow(
-                                    () ->
-                                            new BusinessException(
-                                                    ErrorCode.INVALID_INPUT,
-                                                    "Unsupported asset: " + query.asset()));
-            assetName = supportedAsset.name();
+            assetName = validateAndNormalizeAsset(query.asset());
         }
 
         CursorUtils.DecodedCursor decodedCursor = null;
@@ -292,5 +267,17 @@ public class WalletService {
 
         return new PaginatedTransactionsResponse(
                 responseDtos, new PaginationMeta(nextCursor, hasMore));
+    }
+
+    private String validateAndNormalizeAsset(String rawAsset) {
+        if (rawAsset == null || rawAsset.isBlank()) {
+            throw new BusinessException(ErrorCode.INVALID_INPUT, "Asset symbol must not be blank");
+        }
+        return SupportedAsset.fromString(rawAsset.trim())
+                .orElseThrow(
+                        () ->
+                                new BusinessException(
+                                        ErrorCode.INVALID_INPUT, "Unsupported asset: " + rawAsset))
+                .name();
     }
 }

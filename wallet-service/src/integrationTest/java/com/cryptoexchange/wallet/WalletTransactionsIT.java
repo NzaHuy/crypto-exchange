@@ -1,11 +1,13 @@
 package com.cryptoexchange.wallet;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.cryptoexchange.common.constant.HeaderConstants;
 import com.cryptoexchange.common.util.CursorUtils;
+import com.cryptoexchange.wallet.dto.DepositRequest;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
@@ -457,6 +459,57 @@ class WalletTransactionsIT extends AbstractWalletIT {
                 .andExpect(jsonPath("$.data.length()").value(1))
                 .andExpect(jsonPath("$.data[0].id").value(tx1.toString()))
                 .andExpect(jsonPath("$.pagination.hasMore").value(false));
+    }
+
+    @Test
+    @DisplayName(
+            "IT-13: Full lifecycle: create multiple deposits via API -> paginate -> verify cursor navigation")
+    void it13_depositLifecycleAndCursorNavigation() throws Exception {
+        UUID userId = UUID.randomUUID();
+
+        // 1. Create 3 deposits via deposit endpoint
+        for (int i = 1; i <= 3; i++) {
+            DepositRequest depositReq =
+                    new DepositRequest(
+                            USDT,
+                            new BigDecimal(i * 100),
+                            "tx-hash-lifecycle-" + i + "-" + UUID.randomUUID());
+            mockMvc.perform(
+                            post("/api/v1/wallet/deposit")
+                                    .header(HeaderConstants.X_USER_ID, userId.toString())
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content(objectMapper.writeValueAsString(depositReq)))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.data.transaction.asset").value(USDT));
+        }
+
+        // 2. Fetch page 1 with limit=2 from /api/v1/wallet/transactions
+        MvcResult page1Result =
+                mockMvc.perform(
+                                get("/api/v1/wallet/transactions")
+                                        .header(HeaderConstants.X_USER_ID, userId.toString())
+                                        .param("limit", "2")
+                                        .accept(MediaType.APPLICATION_JSON))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.data.length()").value(2))
+                        .andExpect(jsonPath("$.pagination.hasMore").value(true))
+                        .andExpect(jsonPath("$.pagination.nextCursor").isNotEmpty())
+                        .andReturn();
+
+        JsonNode page1Node = objectMapper.readTree(page1Result.getResponse().getContentAsString());
+        String nextCursor = page1Node.path("pagination").path("nextCursor").asText();
+
+        // 3. Fetch page 2 using nextCursor
+        mockMvc.perform(
+                        get("/api/v1/wallet/transactions")
+                                .header(HeaderConstants.X_USER_ID, userId.toString())
+                                .param("cursor", nextCursor)
+                                .param("limit", "2")
+                                .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.pagination.hasMore").value(false))
+                .andExpect(jsonPath("$.pagination.nextCursor").isEmpty());
     }
 
     private void seedTransaction(
