@@ -52,4 +52,21 @@ class BackupCodeGeneratorTest {
         assertThat(BackupCodeGenerator.generateCodes(0)).isEmpty();
         assertThat(BackupCodeGenerator.generateCodes(-5)).isEmpty();
     }
+
+    @Test
+    @DisplayName("format() formats raw 8-character codes with hyphen delimiter")
+    void format_addsHyphenToRawCode() {
+        assertThat(BackupCodeGenerator.format("3k7p9w2m")).isEqualTo("3K7P-9W2M");
+        assertThat(BackupCodeGenerator.format("3K7P-9W2M")).isEqualTo("3K7P-9W2M");
+        assertThat(BackupCodeGenerator.format("short")).isEqualTo("SHORT");
+        assertThat(BackupCodeGenerator.format(null)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("normalize() strips whitespace, hyphens, and uppercases input")
+    void normalize_stripsHyphensAndWhitespace() {
+        assertThat(BackupCodeGenerator.normalize(" 3k7p-9w2m ")).isEqualTo("3K7P9W2M");
+        assertThat(BackupCodeGenerator.normalize("3K7P 9W2M")).isEqualTo("3K7P9W2M");
+        assertThat(BackupCodeGenerator.normalize(null)).isEmpty();
+    }
 }

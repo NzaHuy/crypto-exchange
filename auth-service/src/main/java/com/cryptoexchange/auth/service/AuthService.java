@@ -21,11 +21,10 @@ import com.cryptoexchange.auth.repository.UserRepository;
 import com.cryptoexchange.auth.security.JwtTokenProvider;
 import com.cryptoexchange.auth.util.BackupCodeGenerator;
 import com.cryptoexchange.auth.util.Base32Utils;
+import com.cryptoexchange.auth.util.TotpKeyUriBuilder;
 import com.cryptoexchange.common.enums.ErrorCode;
 import com.cryptoexchange.common.exception.DuplicateResourceException;
 import com.cryptoexchange.common.exception.UnauthorizedException;
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -187,19 +186,7 @@ public class AuthService {
      */
     @Transactional
     public TwoFactorSetupResponse setup2fa(UUID userId) {
-        if (userId == null) {
-            throw new UnauthorizedException(ErrorCode.UNAUTHORIZED, "Authentication required");
-        }
-
-        User user =
-                userRepository
-                        .findByIdForUpdate(userId)
-                        .filter(User::isActive)
-                        .orElseThrow(
-                                () ->
-                                        new UnauthorizedException(
-                                                ErrorCode.UNAUTHORIZED,
-                                                "User account not found or inactive"));
+        User user = findActiveUserByIdForUpdate(userId);
 
         if (twoFactorSecretRepository.existsByUserIdAndEnabledTrue(userId)) {
             throw new DuplicateResourceException(
@@ -234,17 +221,24 @@ public class AuthService {
 
         backupCodeRepository.saveAll(backupCodeEntities);
 
-        String encodedIssuer =
-                URLEncoder.encode(twoFactorIssuer, StandardCharsets.UTF_8).replace("+", "%20");
-        String encodedEmail =
-                URLEncoder.encode(user.getEmail(), StandardCharsets.UTF_8).replace("+", "%20");
-        String qrCodeUri =
-                String.format(
-                        "otpauth://totp/%s:%s?secret=%s&issuer=%s&algorithm=SHA1&digits=6&period=30",
-                        encodedIssuer, encodedEmail, secret, encodedIssuer);
+        String qrCodeUri = TotpKeyUriBuilder.build(twoFactorIssuer, user.getEmail(), secret);
 
         log.info("Two-factor authentication setup initiated for userId={}", userId);
         return new TwoFactorSetupResponse(secret, qrCodeUri, formattedBackupCodes);
+    }
+
+    private User findActiveUserByIdForUpdate(UUID userId) {
+        if (userId == null) {
+            throw new UnauthorizedException(ErrorCode.UNAUTHORIZED, "Authentication required");
+        }
+        return userRepository
+                .findByIdForUpdate(userId)
+                .filter(User::isActive)
+                .orElseThrow(
+                        () ->
+                                new UnauthorizedException(
+                                        ErrorCode.UNAUTHORIZED,
+                                        "User account not found or inactive"));
     }
 
     private User findActiveUserById(UUID userId) {
