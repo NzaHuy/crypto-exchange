@@ -105,6 +105,20 @@ public class TwoFactorSecret {
         this.enabled = false;
     }
 
+    /**
+     * Updates the encrypted secret for re-enrollment while remaining in unverified status.
+     *
+     * @param newSecretEncrypted new AES-GCM encrypted TOTP secret key
+     */
+    public void resetSecret(String newSecretEncrypted) {
+        if (newSecretEncrypted == null || newSecretEncrypted.isBlank()) {
+            throw new IllegalArgumentException("secretEncrypted must not be blank");
+        }
+        this.secretEncrypted = newSecretEncrypted;
+        this.enabled = false;
+        this.verifiedAt = null;
+    }
+
     public UUID getId() {
         return id;
     }

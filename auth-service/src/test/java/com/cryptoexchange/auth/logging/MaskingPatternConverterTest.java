@@ -51,6 +51,11 @@ class MaskingPatternConverterTest {
         assertThat(MaskingPatternConverter.maskSensitiveData(jsonLog))
                 .isEqualTo(
                         "{\"accessToken\": \"[PROTECTED]\", \"totp\": \"[PROTECTED]\", \"rawRefreshToken\": \"[PROTECTED]\"}");
+
+        String twoFactorLog =
+                "{\"qrCodeUri\": \"otpauth://totp/CryptoExchange:alice?secret=JBSWY3DPEHPK3PXP\", \"backupCodes\": [\"3K7P-9W2M\", \"5X8Q-1Z4Y\"]}";
+        assertThat(MaskingPatternConverter.maskSensitiveData(twoFactorLog))
+                .isEqualTo("{\"qrCodeUri\": \"[PROTECTED]\", \"backupCodes\": [[PROTECTED]]}");
     }
 
     @Test

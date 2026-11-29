@@ -17,3 +17,7 @@ dependencies {
     runtimeOnly(libs.findLibrary("postgresql").get())
     testImplementation(libs.findLibrary("spring-security-test").get())
 }
+
+spotbugs {
+    excludeFilter.set(file("spotbugs-exclude.xml"))
+}

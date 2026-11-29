@@ -6,9 +6,11 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.cryptoexchange.auth.config.TwoFactorProperties;
 import com.cryptoexchange.auth.domain.User;
 import com.cryptoexchange.auth.domain.UserRole;
 import com.cryptoexchange.auth.dto.UserProfileResponse;
+import com.cryptoexchange.auth.repository.BackupCodeRepository;
 import com.cryptoexchange.auth.repository.RefreshTokenRepository;
 import com.cryptoexchange.auth.repository.TwoFactorSecretRepository;
 import com.cryptoexchange.auth.repository.UserRepository;
@@ -32,6 +34,8 @@ class AuthServiceGetProfileTest {
     @Mock private UserRepository userRepository;
     @Mock private RefreshTokenRepository refreshTokenRepository;
     @Mock private TwoFactorSecretRepository twoFactorSecretRepository;
+    @Mock private BackupCodeRepository backupCodeRepository;
+    @Mock private TwoFactorEncryptionService twoFactorEncryptionService;
     @Mock private PasswordEncoder passwordEncoder;
     @Mock private JwtTokenProvider jwtTokenProvider;
 
@@ -44,8 +48,11 @@ class AuthServiceGetProfileTest {
                         userRepository,
                         refreshTokenRepository,
                         twoFactorSecretRepository,
+                        backupCodeRepository,
+                        twoFactorEncryptionService,
                         passwordEncoder,
-                        jwtTokenProvider);
+                        jwtTokenProvider,
+                        new TwoFactorProperties(null, "CryptoExchange"));
     }
 
     @Test

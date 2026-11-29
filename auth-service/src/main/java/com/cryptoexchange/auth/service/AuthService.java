@@ -1,23 +1,33 @@
 package com.cryptoexchange.auth.service;
 
+import com.cryptoexchange.auth.config.TwoFactorProperties;
+import com.cryptoexchange.auth.domain.BackupCode;
 import com.cryptoexchange.auth.domain.RefreshToken;
+import com.cryptoexchange.auth.domain.TwoFactorSecret;
 import com.cryptoexchange.auth.domain.User;
 import com.cryptoexchange.auth.dto.LoginRequest;
 import com.cryptoexchange.auth.dto.LoginResponse;
 import com.cryptoexchange.auth.dto.LogoutRequest;
 import com.cryptoexchange.auth.dto.RefreshTokenRequest;
 import com.cryptoexchange.auth.dto.RegisterRequest;
+import com.cryptoexchange.auth.dto.TwoFactorSetupResponse;
 import com.cryptoexchange.auth.dto.UpdateProfileRequest;
 import com.cryptoexchange.auth.dto.UserProfileResponse;
 import com.cryptoexchange.auth.dto.UserResponse;
+import com.cryptoexchange.auth.repository.BackupCodeRepository;
 import com.cryptoexchange.auth.repository.RefreshTokenRepository;
 import com.cryptoexchange.auth.repository.TwoFactorSecretRepository;
 import com.cryptoexchange.auth.repository.UserRepository;
 import com.cryptoexchange.auth.security.JwtTokenProvider;
+import com.cryptoexchange.auth.util.BackupCodeGenerator;
+import com.cryptoexchange.auth.util.Base32Utils;
+import com.cryptoexchange.auth.util.TotpKeyUriBuilder;
 import com.cryptoexchange.common.enums.ErrorCode;
 import com.cryptoexchange.common.exception.DuplicateResourceException;
 import com.cryptoexchange.common.exception.UnauthorizedException;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -36,20 +46,32 @@ public class AuthService {
     private final UserRepository userRepository;
     private final RefreshTokenRepository refreshTokenRepository;
     private final TwoFactorSecretRepository twoFactorSecretRepository;
+    private final BackupCodeRepository backupCodeRepository;
+    private final TwoFactorEncryptionService twoFactorEncryptionService;
     private final PasswordEncoder passwordEncoder;
     private final JwtTokenProvider jwtTokenProvider;
+    private final String twoFactorIssuer;
 
     public AuthService(
             UserRepository userRepository,
             RefreshTokenRepository refreshTokenRepository,
             TwoFactorSecretRepository twoFactorSecretRepository,
+            BackupCodeRepository backupCodeRepository,
+            TwoFactorEncryptionService twoFactorEncryptionService,
             PasswordEncoder passwordEncoder,
-            JwtTokenProvider jwtTokenProvider) {
+            JwtTokenProvider jwtTokenProvider,
+            TwoFactorProperties twoFactorProperties) {
         this.userRepository = userRepository;
         this.refreshTokenRepository = refreshTokenRepository;
         this.twoFactorSecretRepository = twoFactorSecretRepository;
+        this.backupCodeRepository = backupCodeRepository;
+        this.twoFactorEncryptionService = twoFactorEncryptionService;
         this.passwordEncoder = passwordEncoder;
         this.jwtTokenProvider = jwtTokenProvider;
+        this.twoFactorIssuer =
+                twoFactorProperties != null && twoFactorProperties.issuer() != null
+                        ? twoFactorProperties.issuer()
+                        : "CryptoExchange";
     }
 
     /**
@@ -147,6 +169,76 @@ public class AuthService {
         User savedUser = userRepository.save(user);
 
         return buildUserProfileResponse(savedUser);
+    }
+
+    /**
+     * Initiates two-factor authentication enrollment for an authenticated user.
+     *
+     * <p>Pessimistically locks the user row to serialize concurrent setup requests. Generates a
+     * cryptographically secure 20-byte Base32 TOTP secret, encrypts it with AES-256-GCM, and
+     * creates or replaces an unverified TwoFactorSecret entry. Purges any prior unverified backup
+     * codes and generates 10 single-use codes hashed with BCrypt.
+     *
+     * @param userId authenticated user identifier
+     * @return TwoFactorSetupResponse containing plaintext secret, QR URI, and 10 backup codes
+     * @throws UnauthorizedException if user is missing or inactive
+     * @throws DuplicateResourceException if 2FA is already enabled and active
+     */
+    @Transactional
+    public TwoFactorSetupResponse setup2fa(UUID userId) {
+        User user = findActiveUserByIdForUpdate(userId);
+
+        if (twoFactorSecretRepository.existsByUserIdAndEnabledTrue(userId)) {
+            throw new DuplicateResourceException(
+                    ErrorCode.DUPLICATE_RESOURCE,
+                    "Two-factor authentication is already enabled for this account");
+        }
+
+        String secret = Base32Utils.generateSecret(20);
+        String encryptedSecret = twoFactorEncryptionService.encrypt(secret);
+
+        Optional<TwoFactorSecret> existingSecretOpt =
+                twoFactorSecretRepository.findByUserId(userId);
+        if (existingSecretOpt.isPresent()) {
+            TwoFactorSecret existingSecret = existingSecretOpt.get();
+            existingSecret.resetSecret(encryptedSecret);
+            twoFactorSecretRepository.save(existingSecret);
+        } else {
+            TwoFactorSecret newSecret = TwoFactorSecret.create(userId, encryptedSecret);
+            twoFactorSecretRepository.save(newSecret);
+        }
+
+        backupCodeRepository.deleteByUserIdAndUsedFalse(userId);
+
+        List<String> formattedBackupCodes =
+                BackupCodeGenerator.generateCodes(BackupCodeGenerator.DEFAULT_CODE_COUNT);
+        List<BackupCode> backupCodeEntities = new ArrayList<>(formattedBackupCodes.size());
+
+        for (String code : formattedBackupCodes) {
+            String codeHash = passwordEncoder.encode(code);
+            backupCodeEntities.add(BackupCode.create(userId, codeHash));
+        }
+
+        backupCodeRepository.saveAll(backupCodeEntities);
+
+        String qrCodeUri = TotpKeyUriBuilder.build(twoFactorIssuer, user.getEmail(), secret);
+
+        log.info("Two-factor authentication setup initiated for userId={}", userId);
+        return new TwoFactorSetupResponse(secret, qrCodeUri, formattedBackupCodes);
+    }
+
+    private User findActiveUserByIdForUpdate(UUID userId) {
+        if (userId == null) {
+            throw new UnauthorizedException(ErrorCode.UNAUTHORIZED, "Authentication required");
+        }
+        return userRepository
+                .findByIdForUpdate(userId)
+                .filter(User::isActive)
+                .orElseThrow(
+                        () ->
+                                new UnauthorizedException(
+                                        ErrorCode.UNAUTHORIZED,
+                                        "User account not found or inactive"));
     }
 
     private User findActiveUserById(UUID userId) {

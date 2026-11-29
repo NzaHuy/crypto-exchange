@@ -10,12 +10,14 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.cryptoexchange.auth.config.TwoFactorProperties;
 import com.cryptoexchange.auth.domain.User;
 import com.cryptoexchange.auth.domain.UserRole;
 import com.cryptoexchange.auth.dto.LoginRequest;
 import com.cryptoexchange.auth.dto.LoginResponse;
 import com.cryptoexchange.auth.dto.RegisterRequest;
 import com.cryptoexchange.auth.dto.UserResponse;
+import com.cryptoexchange.auth.repository.BackupCodeRepository;
 import com.cryptoexchange.auth.repository.RefreshTokenRepository;
 import com.cryptoexchange.auth.repository.TwoFactorSecretRepository;
 import com.cryptoexchange.auth.repository.UserRepository;
@@ -40,6 +42,8 @@ class AuthServiceTest {
     @Mock private UserRepository userRepository;
     @Mock private RefreshTokenRepository refreshTokenRepository;
     @Mock private TwoFactorSecretRepository twoFactorSecretRepository;
+    @Mock private BackupCodeRepository backupCodeRepository;
+    @Mock private TwoFactorEncryptionService twoFactorEncryptionService;
     @Mock private PasswordEncoder passwordEncoder;
     @Mock private JwtTokenProvider jwtTokenProvider;
 
@@ -52,8 +56,11 @@ class AuthServiceTest {
                         userRepository,
                         refreshTokenRepository,
                         twoFactorSecretRepository,
+                        backupCodeRepository,
+                        twoFactorEncryptionService,
                         passwordEncoder,
-                        jwtTokenProvider);
+                        jwtTokenProvider,
+                        new TwoFactorProperties(null, "CryptoExchange"));
     }
 
     @Test

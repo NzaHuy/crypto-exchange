@@ -28,6 +28,11 @@ jwt:
   private-key: ${AUTH_JWT_PRIVATE_KEY:}
   public-key: ${AUTH_JWT_PUBLIC_KEY:}
 
+auth:
+  2fa:
+    aes-key: ${AUTH_2FA_AES_KEY:}
+    issuer: CryptoExchange
+
 management:
   endpoints:
     web:
