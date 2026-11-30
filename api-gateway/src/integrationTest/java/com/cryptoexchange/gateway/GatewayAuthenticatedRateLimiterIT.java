@@ -98,7 +98,7 @@ class GatewayAuthenticatedRateLimiterIT {
         registry.add("gateway.rate-limit.enabled", () -> "true");
         registry.add("gateway.rate-limit.authenticated.orders.replenish-rate", () -> "10");
         registry.add("gateway.rate-limit.authenticated.orders.burst-capacity", () -> "10");
-        registry.add("gateway.rate-limit.authenticated.general.replenish-rate", () -> "5");
+        registry.add("gateway.rate-limit.authenticated.general.replenish-rate", () -> "1");
         registry.add("gateway.rate-limit.authenticated.general.burst-capacity", () -> "5");
 
         if (isPortReachable(6379)) {
@@ -136,7 +136,27 @@ class GatewayAuthenticatedRateLimiterIT {
 
         // Warm up connection pool, route matching, and Redis Lua script cache
         stubPublicPairsSuccess();
+        stubWalletBalanceSuccess();
+        stubOrderCreationSuccess();
+        wireMockServer.stubFor(
+                get(urlEqualTo("/orders"))
+                        .willReturn(okJson("[]").withHeader("Content-Type", "application/json")));
+
+        String warmupToken = createValidToken("warmup-user");
         webTestClient.get().uri("/api/v1/trading/pairs/BTC_USDT").exchange().expectStatus().isOk();
+        webTestClient
+                .get()
+                .uri("/api/v1/wallet/balances")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + warmupToken)
+                .exchange();
+        webTestClient
+                .get()
+                .uri("/api/v1/trading/orders")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + warmupToken)
+                .exchange();
+
+        // Clear warmup rate limit keys in Redis
+        redisTemplate.keys("rl:*").flatMap(redisTemplate::delete).collectList().block();
     }
 
     private String createValidToken(String userId) {
@@ -390,16 +410,23 @@ class GatewayAuthenticatedRateLimiterIT {
         stubWalletBalanceSuccess();
         String userToken = createValidToken("dual-bucket-user");
 
-        // Consume 5 general quota tokens
+        // Consume 5 general quota tokens via rapid concurrent burst
+        List<CompletableFuture<Void>> futures = new ArrayList<>(5);
         for (int i = 0; i < 5; i++) {
-            webTestClient
-                    .get()
-                    .uri("/api/v1/wallet/balances")
-                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken)
-                    .exchange()
-                    .expectStatus()
-                    .isOk();
+            futures.add(
+                    CompletableFuture.runAsync(
+                            () ->
+                                    webTestClient
+                                            .get()
+                                            .uri("/api/v1/wallet/balances")
+                                            .header(
+                                                    HttpHeaders.AUTHORIZATION,
+                                                    "Bearer " + userToken)
+                                            .exchange()
+                                            .expectStatus()
+                                            .isOk()));
         }
+        CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).join();
 
         // General quota is now exhausted (returns 429)
         webTestClient
