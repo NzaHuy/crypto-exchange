@@ -32,6 +32,7 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -79,7 +80,12 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
 
     private final ConcurrentHashMap<Symbol, MatchingEngine> engines = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Symbol, Long> engineSnapshotOffsets = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Symbol, Integer> engineSnapshotPartitions =
+            new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Symbol, Long> engineLatestOffsets = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Symbol, Integer> enginePartitions = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Integer, Long> partitionLatestOffsets =
+            new ConcurrentHashMap<>();
     private final ConcurrentHashMap<TopicPartition, Long> partitionWatermarks =
             new ConcurrentHashMap<>();
     private final ConcurrentHashMap<TopicPartition, Boolean> partitionCaughtUp =
@@ -153,10 +159,15 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
                         MatchingEngineSnapshot snapshot = snapshotOpt.get();
                         engine.restoreFromSnapshot(snapshot);
                         engineSnapshotOffsets.put(s, snapshot.lastKafkaOffset());
+                        engineSnapshotPartitions.put(s, snapshot.kafkaPartition());
                         engineLatestOffsets.put(s, snapshot.lastKafkaOffset());
+                        enginePartitions.put(s, snapshot.kafkaPartition());
+                        partitionLatestOffsets.merge(
+                                snapshot.kafkaPartition(), snapshot.lastKafkaOffset(), Math::max);
                         log.info(
-                                "Restored engine for {} from snapshot at offset {}",
+                                "Restored engine for {} from snapshot at partition {} offset {}",
                                 s,
+                                snapshot.kafkaPartition(),
                                 snapshot.lastKafkaOffset());
                     }
                     return engine;
@@ -194,43 +205,52 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
             }
         }
 
-        long minResumeOffset = Long.MAX_VALUE;
-        boolean anySnapshotFound = false;
-        for (Long snapshotOffset : engineSnapshotOffsets.values()) {
-            if (snapshotOffset != null && snapshotOffset >= 0L) {
-                anySnapshotFound = true;
-                minResumeOffset = Math.min(minResumeOffset, snapshotOffset + 1L);
-            }
-        }
-
+        Map<TopicPartition, Long> partitionResumeOffsets = new HashMap<>();
         for (TopicPartition partition : assignments.keySet()) {
+            long minResumeOffset = Long.MAX_VALUE;
+            boolean anySnapshotFound = false;
+            for (Map.Entry<Symbol, Long> entry : engineSnapshotOffsets.entrySet()) {
+                Long snapshotOffset = entry.getValue();
+                int snapshotPartition = engineSnapshotPartitions.getOrDefault(entry.getKey(), 0);
+                if (snapshotOffset != null
+                        && snapshotOffset >= 0L
+                        && snapshotPartition == partition.partition()) {
+                    anySnapshotFound = true;
+                    minResumeOffset = Math.min(minResumeOffset, snapshotOffset + 1L);
+                }
+            }
             if (anySnapshotFound) {
                 log.info("Seeking partition {} to resume offset {}", partition, minResumeOffset);
                 callback.seek(partition.topic(), partition.partition(), minResumeOffset);
+                partitionResumeOffsets.put(partition, minResumeOffset);
             } else {
                 log.info("No snapshots found. Seeking partition {} to beginning", partition);
                 callback.seekToBeginning(partition.topic(), partition.partition());
             }
         }
 
-        initializeWatermarksOnAssignment(assignments.keySet(), anySnapshotFound, minResumeOffset);
+        initializeWatermarksOnAssignment(assignments.keySet(), partitionResumeOffsets);
     }
 
     private void initializeWatermarksOnAssignment(
-            Set<TopicPartition> partitions, boolean hasResumeOffset, long resumeOffset) {
+            Set<TopicPartition> partitions, Map<TopicPartition, Long> partitionResumeOffsets) {
         if (consumerFactory == null || partitions.isEmpty()) {
             return;
         }
         try (Consumer<String, OrderCommand> metaConsumer = consumerFactory.createConsumer()) {
             Map<TopicPartition, Long> endOffsets = metaConsumer.endOffsets(partitions);
             Map<TopicPartition, Long> beginningOffsets =
-                    hasResumeOffset ? Map.of() : metaConsumer.beginningOffsets(partitions);
+                    partitionResumeOffsets.size() == partitions.size()
+                            ? Map.of()
+                            : metaConsumer.beginningOffsets(partitions);
 
             long maxEnd = -1L;
             for (TopicPartition tp : partitions) {
                 long endOffset = endOffsets.getOrDefault(tp, 0L);
                 long startOffset =
-                        hasResumeOffset ? resumeOffset : beginningOffsets.getOrDefault(tp, 0L);
+                        partitionResumeOffsets.containsKey(tp)
+                                ? partitionResumeOffsets.get(tp)
+                                : beginningOffsets.getOrDefault(tp, 0L);
                 maxEnd = Math.max(maxEnd, endOffset);
                 partitionWatermarks.put(tp, endOffset);
                 partitionCaughtUp.put(tp, endOffset <= startOffset);
@@ -251,7 +271,7 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
 
     @KafkaListener(
             topics = KafkaTopicConstants.ORDER_COMMANDS,
-            groupId = "${trading.kafka.consumer.group-id:matching-engine-group}",
+            groupId = "${spring.kafka.consumer.group-id:matching-engine-group}",
             containerFactory = "orderCommandKafkaListenerContainerFactory")
     public void onMessage(
             ConsumerRecord<String, OrderCommand> record,
@@ -289,12 +309,14 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
         // events.
         processCommand(command);
 
+        this.enginePartitions.put(command.symbol(), record.partition());
         this.engineLatestOffsets.put(command.symbol(), offset);
+        this.partitionLatestOffsets.put(record.partition(), offset);
         this.lastProcessedOffset.set(offset);
         long count = processedCommands.incrementAndGet();
 
         if (count % snapshotInterval == 0) {
-            triggerSnapshots(offset);
+            triggerPartitionSnapshots(record.partition(), offset);
         }
 
         acknowledge(ack);
@@ -570,23 +592,39 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
 
     public void triggerSnapshots(long lastKafkaOffset) {
         for (MatchingEngine engine : engines.values()) {
-            MatchingEngineSnapshot snapshot = engine.takeSnapshot(lastKafkaOffset);
-            CompletableFuture<Void> future = snapshotService.saveSnapshotAsync(snapshot);
-            if (future != null) {
-                inFlightSnapshots.add(future);
-                future.whenComplete(
-                        (ignored, ex) -> {
-                            inFlightSnapshots.remove(future);
-                            if (ex == null) {
-                                engineSnapshotOffsets.put(engine.getSymbol(), lastKafkaOffset);
-                            } else {
-                                log.error(
-                                        "Async snapshot persistence failed for {}",
-                                        engine.getSymbol(),
-                                        ex);
-                            }
-                        });
+            int partition = enginePartitions.getOrDefault(engine.getSymbol(), 0);
+            saveEngineSnapshotAsync(engine, partition, lastKafkaOffset);
+        }
+    }
+
+    private void triggerPartitionSnapshots(int partition, long lastKafkaOffset) {
+        for (MatchingEngine engine : engines.values()) {
+            Integer enginePartition = enginePartitions.get(engine.getSymbol());
+            if (enginePartition != null && enginePartition == partition) {
+                saveEngineSnapshotAsync(engine, partition, lastKafkaOffset);
             }
+        }
+    }
+
+    private void saveEngineSnapshotAsync(
+            MatchingEngine engine, int partition, long lastKafkaOffset) {
+        MatchingEngineSnapshot snapshot = engine.takeSnapshot(partition, lastKafkaOffset);
+        CompletableFuture<Void> future = snapshotService.saveSnapshotAsync(snapshot);
+        if (future != null) {
+            inFlightSnapshots.add(future);
+            future.whenComplete(
+                    (ignored, ex) -> {
+                        inFlightSnapshots.remove(future);
+                        if (ex == null) {
+                            engineSnapshotOffsets.put(engine.getSymbol(), lastKafkaOffset);
+                            engineSnapshotPartitions.put(engine.getSymbol(), partition);
+                        } else {
+                            log.error(
+                                    "Async snapshot persistence failed for {}",
+                                    engine.getSymbol(),
+                                    ex);
+                        }
+                    });
         }
     }
 
@@ -599,9 +637,13 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
             if (offsetToSave < 0L) {
                 continue;
             }
-            MatchingEngineSnapshot snapshot = engine.takeSnapshot(offsetToSave);
+            int partition = enginePartitions.getOrDefault(engine.getSymbol(), 0);
+            long partitionOffset = partitionLatestOffsets.getOrDefault(partition, offsetToSave);
+            long effectiveOffset = Math.max(offsetToSave, partitionOffset);
+            MatchingEngineSnapshot snapshot = engine.takeSnapshot(partition, effectiveOffset);
             snapshotService.saveSnapshot(snapshot);
-            engineSnapshotOffsets.put(engine.getSymbol(), offsetToSave);
+            engineSnapshotOffsets.put(engine.getSymbol(), effectiveOffset);
+            engineSnapshotPartitions.put(engine.getSymbol(), partition);
         }
     }
 

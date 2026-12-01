@@ -2,6 +2,7 @@ package com.cryptoexchange.trading.snapshot;
 
 import com.cryptoexchange.common.model.Symbol;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.annotation.PreDestroy;
 import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
@@ -16,6 +17,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.stream.Stream;
 import java.util.zip.CRC32;
 import org.slf4j.Logger;
@@ -39,6 +42,9 @@ public class SnapshotService {
     private final Path snapshotDirectory;
     private final boolean enabled;
     private final ConcurrentHashMap<Symbol, Object> symbolLocks = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Symbol, CompletableFuture<Void>> asyncQueues =
+            new ConcurrentHashMap<>();
+    private final ExecutorService virtualExecutor = Executors.newVirtualThreadPerTaskExecutor();
 
     public SnapshotService(
             ObjectMapper objectMapper,
@@ -87,10 +93,9 @@ public class SnapshotService {
                                 .writerWithDefaultPrettyPrinter()
                                 .writeValueAsBytes(signedSnapshot);
 
-                String baseName = SNAPSHOT_PREFIX + snapshot.symbol().value() + SNAPSHOT_SUFFIX;
-                Path targetFile = snapshotDirectory.resolve(baseName);
-                Path tempFile = snapshotDirectory.resolve(baseName + ".tmp");
-                Path backupFile = snapshotDirectory.resolve(baseName + ".bak");
+                Path targetFile = resolveSnapshotFile(snapshot.symbol());
+                Path tempFile = resolveTempFile(snapshot.symbol());
+                Path backupFile = resolveBackupFile(snapshot.symbol());
 
                 // 1. Write to temporary file
                 Files.write(
@@ -118,8 +123,9 @@ public class SnapshotService {
                         StandardCopyOption.REPLACE_EXISTING);
 
                 log.info(
-                        "Successfully persisted snapshot for {} at offset {} (checksum: {})",
+                        "Successfully persisted snapshot for {} (partition {}, offset {}, checksum {})",
                         snapshot.symbol(),
+                        snapshot.kafkaPartition(),
                         snapshot.lastKafkaOffset(),
                         checksum);
             } catch (IOException e) {
@@ -131,26 +137,23 @@ public class SnapshotService {
     }
 
     /**
-     * Asynchronously persists a matching engine snapshot using a Java 21 Virtual Thread.
+     * Asynchronously persists a matching engine snapshot in strict FIFO submission order per symbol
+     * using Java 21 Virtual Threads, preventing older snapshots from overwriting newer ones.
      *
      * @param snapshot the matching engine snapshot to persist
      * @return CompletableFuture completing when write finishes
      */
     public CompletableFuture<Void> saveSnapshotAsync(MatchingEngineSnapshot snapshot) {
         Objects.requireNonNull(snapshot, "snapshot must not be null");
-        CompletableFuture<Void> future = new CompletableFuture<>();
-        Thread.ofVirtual()
-                .name("snapshot-writer-" + snapshot.symbol().value())
-                .start(
-                        () -> {
-                            try {
-                                saveSnapshot(snapshot);
-                                future.complete(null);
-                            } catch (Exception e) {
-                                future.completeExceptionally(e);
-                            }
-                        });
-        return future;
+        return asyncQueues.compute(
+                snapshot.symbol(),
+                (symbol, previous) -> {
+                    CompletableFuture<Void> base =
+                            (previous != null)
+                                    ? previous.exceptionally(ignored -> null)
+                                    : CompletableFuture.completedFuture(null);
+                    return base.thenRunAsync(() -> saveSnapshot(snapshot), virtualExecutor);
+                });
     }
 
     /**
@@ -163,16 +166,16 @@ public class SnapshotService {
     public Optional<MatchingEngineSnapshot> loadSnapshot(Symbol symbol) {
         Objects.requireNonNull(symbol, "symbol must not be null");
 
-        String baseName = SNAPSHOT_PREFIX + symbol.value() + SNAPSHOT_SUFFIX;
-        Path targetFile = snapshotDirectory.resolve(baseName);
-        Path backupFile = snapshotDirectory.resolve(baseName + ".bak");
+        Path targetFile = resolveSnapshotFile(symbol);
+        Path backupFile = resolveBackupFile(symbol);
 
         // Try primary file
         Optional<MatchingEngineSnapshot> primary = readAndVerifySnapshot(targetFile);
         if (primary.isPresent()) {
             log.info(
-                    "Loaded valid primary snapshot for {} at offset {}",
+                    "Loaded valid primary snapshot for {} at partition {} offset {}",
                     symbol,
+                    primary.get().kafkaPartition(),
                     primary.get().lastKafkaOffset());
             return primary;
         }
@@ -181,8 +184,9 @@ public class SnapshotService {
         Optional<MatchingEngineSnapshot> backup = readAndVerifySnapshot(backupFile);
         if (backup.isPresent()) {
             log.warn(
-                    "Recovered valid snapshot for {} from backup file at offset {}",
+                    "Recovered valid snapshot for {} from backup file at partition {} offset {}",
                     symbol,
+                    backup.get().kafkaPartition(),
                     backup.get().lastKafkaOffset());
             return backup;
         }
@@ -232,6 +236,24 @@ public class SnapshotService {
         return snapshots;
     }
 
+    @PreDestroy
+    void shutdownExecutor() {
+        virtualExecutor.close();
+    }
+
+    private Path resolveSnapshotFile(Symbol symbol) {
+        return snapshotDirectory.resolve(SNAPSHOT_PREFIX + symbol.value() + SNAPSHOT_SUFFIX);
+    }
+
+    private Path resolveTempFile(Symbol symbol) {
+        return snapshotDirectory.resolve(
+                SNAPSHOT_PREFIX + symbol.value() + SNAPSHOT_SUFFIX + ".tmp");
+    }
+
+    private Path resolveBackupFile(Symbol symbol) {
+        return snapshotDirectory.resolve(SNAPSHOT_PREFIX + symbol.value() + BACKUP_SUFFIX);
+    }
+
     private static String extractSymbolName(String fileName) {
         if (!fileName.startsWith(SNAPSHOT_PREFIX)) {
             return null;
@@ -256,6 +278,15 @@ public class SnapshotService {
             byte[] fileBytes = Files.readAllBytes(file);
             MatchingEngineSnapshot loaded =
                     objectMapper.readValue(fileBytes, MatchingEngineSnapshot.class);
+
+            if (loaded.version() != MatchingEngineSnapshot.CURRENT_VERSION) {
+                log.error(
+                        "Unsupported snapshot version {} in file {} (expected {})",
+                        loaded.version(),
+                        file,
+                        MatchingEngineSnapshot.CURRENT_VERSION);
+                return Optional.empty();
+            }
 
             long calculatedChecksum = computeChecksum(loaded);
             if (calculatedChecksum != loaded.checksum()) {

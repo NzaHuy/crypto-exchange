@@ -712,4 +712,57 @@ class OrderCommandConsumerTest {
         assertThat(consumer.getState()).isEqualTo(EngineLifecycleState.ACTIVE);
         assertThat(readinessIndicator.isReady()).isTrue();
     }
+
+    @Test
+    @DisplayName(
+            "onPartitionsAssigned seeks each partition independently using its own snapshot offsets")
+    void onPartitionsAssignedSeeksEachPartitionIndependently() {
+        Symbol eth = Symbol.of("ETH_USDT");
+        MatchingEngineSnapshot btcSnapshot =
+                new MatchingEngineSnapshot(
+                        MatchingEngineSnapshot.CURRENT_VERSION,
+                        SYMBOL,
+                        1000L,
+                        0,
+                        500L,
+                        0L,
+                        0L,
+                        0L,
+                        List.of(),
+                        List.of(),
+                        List.of(),
+                        List.of(),
+                        1L);
+        MatchingEngineSnapshot ethSnapshot =
+                new MatchingEngineSnapshot(
+                        MatchingEngineSnapshot.CURRENT_VERSION,
+                        eth,
+                        1000L,
+                        1,
+                        12L,
+                        0L,
+                        0L,
+                        0L,
+                        List.of(),
+                        List.of(),
+                        List.of(),
+                        List.of(),
+                        2L);
+        when(snapshotService.loadAllSnapshots())
+                .thenReturn(Map.of(SYMBOL, btcSnapshot, eth, ethSnapshot));
+        when(snapshotService.loadSnapshot(SYMBOL)).thenReturn(Optional.of(btcSnapshot));
+        when(snapshotService.loadSnapshot(eth)).thenReturn(Optional.of(ethSnapshot));
+
+        TopicPartition tp0 = new TopicPartition(KafkaTopicConstants.ORDER_COMMANDS, 0);
+        TopicPartition tp1 = new TopicPartition(KafkaTopicConstants.ORDER_COMMANDS, 1);
+        TopicPartition tp2 = new TopicPartition(KafkaTopicConstants.ORDER_COMMANDS, 2);
+        ConsumerSeekAware.ConsumerSeekCallback callback =
+                mock(ConsumerSeekAware.ConsumerSeekCallback.class);
+
+        consumer.onPartitionsAssigned(Map.of(tp0, 0L, tp1, 0L, tp2, 0L), callback);
+
+        verify(callback).seek(KafkaTopicConstants.ORDER_COMMANDS, 0, 501L);
+        verify(callback).seek(KafkaTopicConstants.ORDER_COMMANDS, 1, 13L);
+        verify(callback).seekToBeginning(KafkaTopicConstants.ORDER_COMMANDS, 2);
+    }
 }

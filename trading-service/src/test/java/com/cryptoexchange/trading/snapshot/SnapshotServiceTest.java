@@ -202,7 +202,7 @@ class SnapshotServiceTest {
     }
 
     @Test
-    @DisplayName("concurrent saveSnapshotAsync calls for same symbol serialize safely")
+    @DisplayName("concurrent saveSnapshotAsync calls for same symbol execute in strict FIFO order")
     void concurrentSaveSnapshotAsyncIsSafe() {
         List<CompletableFuture<Void>> futures =
                 LongStream.rangeClosed(1L, 10L)
@@ -212,7 +212,20 @@ class SnapshotServiceTest {
 
         Optional<MatchingEngineSnapshot> loadedOpt = snapshotService.loadSnapshot(SYMBOL);
         assertThat(loadedOpt).isPresent();
-        assertThat(loadedOpt.get().lastKafkaOffset()).isBetween(1L, 10L);
+        assertThat(loadedOpt.get().lastKafkaOffset()).isEqualTo(10L);
+    }
+
+    @Test
+    @DisplayName("loadSnapshot rejects unsupported snapshot version")
+    void loadSnapshotRejectsUnsupportedVersion() throws IOException {
+        MatchingEngineSnapshot badVersion =
+                new MatchingEngineSnapshot(
+                        99, SYMBOL, 1000L, 0, 100L, 0L, 0L, 0L, List.of(), List.of(), List.of(),
+                        List.of(), 0L);
+        byte[] json = objectMapper.writeValueAsBytes(badVersion);
+        Files.write(tempDir.resolve("snapshot-BTC_USDT.json"), json);
+
+        assertThat(snapshotService.loadSnapshot(SYMBOL)).isEmpty();
     }
 
     @Test

@@ -9,6 +9,7 @@ public record MatchingEngineSnapshot(
         int version,
         Symbol symbol,
         long snapshotTimestamp,
+        int kafkaPartition,
         long lastKafkaOffset,
         long tradeSequence,
         long orderSequence,
@@ -29,11 +30,41 @@ public record MatchingEngineSnapshot(
         stopAsks = (stopAsks != null) ? List.copyOf(stopAsks) : List.of();
     }
 
+    public MatchingEngineSnapshot(
+            int version,
+            Symbol symbol,
+            long snapshotTimestamp,
+            long lastKafkaOffset,
+            long tradeSequence,
+            long orderSequence,
+            long lastTradedPrice,
+            List<RestingOrderDto> bids,
+            List<RestingOrderDto> asks,
+            List<RestingOrderDto> stopBids,
+            List<RestingOrderDto> stopAsks,
+            long checksum) {
+        this(
+                version,
+                symbol,
+                snapshotTimestamp,
+                0,
+                lastKafkaOffset,
+                tradeSequence,
+                orderSequence,
+                lastTradedPrice,
+                bids,
+                asks,
+                stopBids,
+                stopAsks,
+                checksum);
+    }
+
     public MatchingEngineSnapshot withChecksum(long newChecksum) {
         return new MatchingEngineSnapshot(
                 version,
                 symbol,
                 snapshotTimestamp,
+                kafkaPartition,
                 lastKafkaOffset,
                 tradeSequence,
                 orderSequence,

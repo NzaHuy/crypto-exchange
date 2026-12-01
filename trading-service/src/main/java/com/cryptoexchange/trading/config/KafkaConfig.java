@@ -2,9 +2,11 @@ package com.cryptoexchange.trading.config;
 
 import com.cryptoexchange.common.command.OrderCommand;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
+import org.apache.kafka.common.serialization.Serializer;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -55,14 +57,11 @@ public class KafkaConfig {
 
     private static KafkaTemplate<String, Object> createDeadLetterTemplate(
             KafkaTemplate<String, Object> primaryTemplate, ObjectMapper objectMapper) {
+        Map<Class<?>, Serializer<?>> delegates = new LinkedHashMap<>();
+        delegates.put(byte[].class, new ByteArraySerializer());
+        delegates.put(Object.class, new JsonSerializer<>(objectMapper));
         DelegatingByTypeSerializer valueSerializer =
-                new DelegatingByTypeSerializer(
-                        Map.of(
-                                byte[].class,
-                                new ByteArraySerializer(),
-                                Object.class,
-                                new JsonSerializer<>(objectMapper)),
-                        true);
+                new DelegatingByTypeSerializer(delegates, true);
         DefaultKafkaProducerFactory<String, Object> dltProducerFactory =
                 new DefaultKafkaProducerFactory<>(
                         primaryTemplate.getProducerFactory().getConfigurationProperties(),
