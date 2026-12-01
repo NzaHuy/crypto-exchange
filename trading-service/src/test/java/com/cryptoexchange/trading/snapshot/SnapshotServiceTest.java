@@ -229,6 +229,18 @@ class SnapshotServiceTest {
     }
 
     @Test
+    @DisplayName("hasAnyCorruptedSnapshot detects unrecoverable snapshot files on disk")
+    void hasAnyCorruptedSnapshotDetectsCorruptedFiles() throws IOException {
+        snapshotService.saveSnapshot(createSampleSnapshot(100L));
+        assertThat(snapshotService.hasAnyCorruptedSnapshot()).isFalse();
+
+        Files.writeString(tempDir.resolve("snapshot-ETH_USDT.json"), "corrupt-primary");
+        Files.writeString(tempDir.resolve("snapshot-ETH_USDT.json.bak"), "corrupt-backup");
+
+        assertThat(snapshotService.hasAnyCorruptedSnapshot()).isTrue();
+    }
+
+    @Test
     @DisplayName("getters return configured values")
     void gettersReturnConfiguredValues() {
         assertThat(snapshotService.getSnapshotDirectory()).isEqualTo(tempDir);

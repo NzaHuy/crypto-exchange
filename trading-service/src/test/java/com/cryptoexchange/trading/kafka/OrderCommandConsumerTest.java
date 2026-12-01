@@ -852,4 +852,130 @@ class OrderCommandConsumerTest {
         verify(callback).seekToBeginning(KafkaTopicConstants.ORDER_COMMANDS, 0);
         assertThat(consumer.getOrCreateEngine(SYMBOL).getOrderSequence()).isZero();
     }
+
+    @Test
+    @DisplayName("onPartitionsAssigned seeks to beginning when any snapshot on disk is corrupted")
+    void onPartitionsAssignedSeeksToBeginningWhenCorruptedSnapshotExists() {
+        MatchingEngineSnapshot btcSnapshot =
+                new MatchingEngineSnapshot(
+                        MatchingEngineSnapshot.CURRENT_VERSION,
+                        SYMBOL,
+                        1000L,
+                        0,
+                        150L,
+                        0L,
+                        0L,
+                        0L,
+                        List.of(),
+                        List.of(),
+                        List.of(),
+                        List.of(),
+                        1L);
+        when(snapshotService.loadAllSnapshots()).thenReturn(Map.of(SYMBOL, btcSnapshot));
+        when(snapshotService.loadSnapshot(SYMBOL)).thenReturn(Optional.of(btcSnapshot));
+        when(snapshotService.hasAnyCorruptedSnapshot()).thenReturn(true);
+
+        TopicPartition tp = new TopicPartition(KafkaTopicConstants.ORDER_COMMANDS, 0);
+        ConsumerSeekAware.ConsumerSeekCallback callback =
+                mock(ConsumerSeekAware.ConsumerSeekCallback.class);
+        consumer.onPartitionsAssigned(Map.of(tp, 0L), callback);
+
+        verify(callback).seekToBeginning(KafkaTopicConstants.ORDER_COMMANDS, 0);
+    }
+
+    @Test
+    @DisplayName("replay does not regress a symbol snapshot offset backwards on shared partition")
+    void replayDoesNotRegressHigherSnapshotOffsetOnSharedPartition() {
+        Symbol eth = Symbol.of("ETH_USDT");
+        MatchingEngineSnapshot btcSnapshot =
+                new MatchingEngineSnapshot(
+                        MatchingEngineSnapshot.CURRENT_VERSION,
+                        SYMBOL,
+                        1000L,
+                        0,
+                        15L,
+                        1L,
+                        1L,
+                        0L,
+                        List.of(),
+                        List.of(),
+                        List.of(),
+                        List.of(),
+                        1L);
+        MatchingEngineSnapshot ethSnapshot =
+                new MatchingEngineSnapshot(
+                        MatchingEngineSnapshot.CURRENT_VERSION,
+                        eth,
+                        1000L,
+                        0,
+                        5L,
+                        0L,
+                        0L,
+                        0L,
+                        List.of(),
+                        List.of(),
+                        List.of(),
+                        List.of(),
+                        2L);
+        when(snapshotService.loadSnapshot(SYMBOL)).thenReturn(Optional.of(btcSnapshot));
+        when(snapshotService.loadSnapshot(eth)).thenReturn(Optional.of(ethSnapshot));
+        consumer.getOrCreateEngine(SYMBOL);
+        consumer.getOrCreateEngine(eth);
+
+        // Replay 5 commands for ETH_USDT at offsets 6..10 (hitting snapshotInterval = 5 at offset
+        // 10)
+        for (long off = 6L; off <= 10L; off++) {
+            PlaceOrderCommand ethCmd =
+                    new PlaceOrderCommand(
+                            UUID.randomUUID(),
+                            Instant.now(),
+                            "trace-eth-" + off,
+                            UUID.randomUUID(),
+                            UUID.randomUUID(),
+                            "client-eth",
+                            eth,
+                            OrderSide.BUY,
+                            OrderType.LIMIT,
+                            new BigDecimal("3000"),
+                            new BigDecimal("1.0"),
+                            TimeInForce.GTC,
+                            null);
+            consumer.onMessage(
+                    new ConsumerRecord<>(
+                            KafkaTopicConstants.ORDER_COMMANDS, 0, off, eth.value(), ethCmd),
+                    null,
+                    null);
+        }
+
+        // ETH snapshot updated to offset 10, while BTC snapshot at offset 15 is NOT overwritten
+        // with 10
+        verify(snapshotService)
+                .saveSnapshotAsync(
+                        argThat(s -> s.symbol().equals(eth) && s.lastKafkaOffset() == 10L));
+        verify(snapshotService, never()).saveSnapshotAsync(argThat(s -> s.symbol().equals(SYMBOL)));
+    }
+
+    @Test
+    @DisplayName(
+            "live command strictly past watermark transitions to ACTIVE before processing and publishes events")
+    void liveCommandPastWatermarkTransitionsBeforeProcessing() {
+        consumer.setState(EngineLifecycleState.RECOVERY);
+        consumer.setHighWatermark(10L); // Historical offsets 0..9; offset 9 went to .DLT
+
+        PlaceOrderCommand liveCmd =
+                createPlaceOrder(UUID.randomUUID(), OrderSide.BUY, "50000", "1.0");
+        consumer.onMessage(
+                new ConsumerRecord<>(
+                        KafkaTopicConstants.ORDER_COMMANDS, 0, 10L, SYMBOL.value(), liveCmd),
+                null,
+                null);
+
+        assertThat(consumer.getState()).isEqualTo(EngineLifecycleState.ACTIVE);
+        assertThat(readinessIndicator.isReady()).isTrue();
+        verify(kafkaTemplate)
+                .send(
+                        eq(KafkaTopicConstants.ORDER_EVENTS),
+                        eq(SYMBOL.value()),
+                        any(OrderAcceptedEvent.class));
+    }
 }

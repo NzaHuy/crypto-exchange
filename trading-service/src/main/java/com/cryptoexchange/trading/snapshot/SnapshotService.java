@@ -204,11 +204,33 @@ public class SnapshotService {
      */
     public Map<Symbol, MatchingEngineSnapshot> loadAllSnapshots() {
         Map<Symbol, MatchingEngineSnapshot> snapshots = new HashMap<>();
-        if (!Files.isDirectory(snapshotDirectory)) {
-            return snapshots;
+        for (Symbol symbol : discoverSnapshotSymbols()) {
+            loadSnapshot(symbol).ifPresent(snapshot -> snapshots.put(symbol, snapshot));
         }
+        return snapshots;
+    }
 
+    /**
+     * Checks whether any symbol snapshot files exist on disk whose primary and backup copies are
+     * both unreadable or corrupted.
+     *
+     * @return true if at least one symbol has snapshot files on disk but no valid recoverable
+     *     snapshot
+     */
+    public boolean hasAnyCorruptedSnapshot() {
+        for (Symbol symbol : discoverSnapshotSymbols()) {
+            if (loadSnapshot(symbol).isEmpty()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private Set<Symbol> discoverSnapshotSymbols() {
         Set<Symbol> discoveredSymbols = new HashSet<>();
+        if (!Files.isDirectory(snapshotDirectory)) {
+            return discoveredSymbols;
+        }
         try (Stream<Path> files = Files.list(snapshotDirectory)) {
             files.filter(Files::isRegularFile)
                     .map(path -> path.getFileName().toString())
@@ -227,13 +249,8 @@ public class SnapshotService {
                             });
         } catch (IOException e) {
             log.warn("Failed to list snapshot directory {}: {}", snapshotDirectory, e.getMessage());
-            return snapshots;
         }
-
-        for (Symbol symbol : discoveredSymbols) {
-            loadSnapshot(symbol).ifPresent(snapshot -> snapshots.put(symbol, snapshot));
-        }
-        return snapshots;
+        return discoveredSymbols;
     }
 
     @PreDestroy

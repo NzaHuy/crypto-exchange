@@ -221,18 +221,22 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
             }
         }
 
+        boolean anyCorruptedSnapshot = snapshotService.hasAnyCorruptedSnapshot();
         Map<TopicPartition, Long> partitionResumeOffsets = new HashMap<>();
         for (TopicPartition partition : assignments.keySet()) {
             long minResumeOffset = Long.MAX_VALUE;
             boolean anySnapshotFound = false;
-            for (Map.Entry<Symbol, Long> entry : engineSnapshotOffsets.entrySet()) {
-                Long snapshotOffset = entry.getValue();
-                int snapshotPartition = engineSnapshotPartitions.getOrDefault(entry.getKey(), 0);
-                if (snapshotOffset != null
-                        && snapshotOffset >= 0L
-                        && snapshotPartition == partition.partition()) {
-                    anySnapshotFound = true;
-                    minResumeOffset = Math.min(minResumeOffset, snapshotOffset + 1L);
+            if (!anyCorruptedSnapshot) {
+                for (Map.Entry<Symbol, Long> entry : engineSnapshotOffsets.entrySet()) {
+                    Long snapshotOffset = entry.getValue();
+                    int snapshotPartition =
+                            engineSnapshotPartitions.getOrDefault(entry.getKey(), 0);
+                    if (snapshotOffset != null
+                            && snapshotOffset >= 0L
+                            && snapshotPartition == partition.partition()) {
+                        anySnapshotFound = true;
+                        minResumeOffset = Math.min(minResumeOffset, snapshotOffset + 1L);
+                    }
                 }
             }
             if (anySnapshotFound) {
@@ -240,7 +244,9 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
                 callback.seek(partition.topic(), partition.partition(), minResumeOffset);
                 partitionResumeOffsets.put(partition, minResumeOffset);
             } else {
-                log.info("No snapshots found. Seeking partition {} to beginning", partition);
+                log.info(
+                        "No valid snapshots for full recovery. Seeking partition {} to beginning",
+                        partition);
                 callback.seekToBeginning(partition.topic(), partition.partition());
             }
         }
@@ -348,6 +354,11 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
             return;
         }
 
+        // If this record is strictly past the recovery watermark (e.g. a live order arriving after
+        // the trailing historical record went to .DLT), transition to ACTIVE before processing so
+        // its live domain events are not suppressed.
+        maybeTransitionToActiveOnLiveOffset(partition, offset);
+
         // Process while still in RECOVERY if this is the final historical record; transition to
         // ACTIVE happens strictly AFTER processing so replayed commands never emit duplicate
         // events.
@@ -427,6 +438,24 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
                 log.info("Initialized Kafka high watermark to offset {}", maxEnd);
             } catch (Exception e) {
                 log.warn("Could not query consumer endOffsets: {}", e.getMessage());
+            }
+        }
+    }
+
+    private void maybeTransitionToActiveOnLiveOffset(TopicPartition partition, long offset) {
+        if (this.state != EngineLifecycleState.RECOVERY) {
+            return;
+        }
+        Long watermark = partitionWatermarks.get(partition);
+        long effectiveWatermark = (watermark != null) ? watermark : highWatermark.get();
+        if (effectiveWatermark >= 0L && offset >= effectiveWatermark) {
+            if (watermark == null) {
+                transitionToActive("ACTIVE: Engine caught up before live offset " + offset);
+            } else {
+                partitionCaughtUp.put(partition, true);
+                if (allAssignedPartitionsCaughtUp()) {
+                    transitionToActive("ACTIVE: Engine caught up before live offset " + offset);
+                }
             }
         }
     }
@@ -642,6 +671,11 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
         for (MatchingEngine engine : engines.values()) {
             Integer enginePartition = enginePartitions.get(engine.getSymbol());
             if (enginePartition != null && enginePartition == partition) {
+                long existingSnapshotOffset =
+                        engineSnapshotOffsets.getOrDefault(engine.getSymbol(), -1L);
+                if (existingSnapshotOffset >= lastKafkaOffset) {
+                    continue;
+                }
                 saveEngineSnapshotAsync(engine, partition, lastKafkaOffset);
             }
         }
