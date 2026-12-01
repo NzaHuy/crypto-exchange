@@ -86,6 +86,8 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
     private final ConcurrentHashMap<Symbol, Integer> enginePartitions = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Integer, Long> partitionLatestOffsets =
             new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Integer, AtomicLong> partitionCommandCounts =
+            new ConcurrentHashMap<>();
     private final ConcurrentHashMap<TopicPartition, Long> partitionWatermarks =
             new ConcurrentHashMap<>();
     private final ConcurrentHashMap<TopicPartition, Boolean> partitionCaughtUp =
@@ -290,9 +292,12 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
             return;
         }
 
-        // Skip if this message was already included in a prior snapshot
+        // Skip if this message was already included in a prior snapshot on the same partition
         Long snapshotOffset = engineSnapshotOffsets.get(command.symbol());
-        if (snapshotOffset != null && offset <= snapshotOffset) {
+        Integer snapshotPartition = engineSnapshotPartitions.get(command.symbol());
+        if (snapshotOffset != null
+                && (snapshotPartition == null || snapshotPartition == record.partition())
+                && offset <= snapshotOffset) {
             log.debug(
                     "Skipping message at offset {} for {} (already in snapshot at offset {})",
                     offset,
@@ -313,9 +318,13 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
         this.engineLatestOffsets.put(command.symbol(), offset);
         this.partitionLatestOffsets.put(record.partition(), offset);
         this.lastProcessedOffset.set(offset);
-        long count = processedCommands.incrementAndGet();
+        processedCommands.incrementAndGet();
+        long partitionCount =
+                partitionCommandCounts
+                        .computeIfAbsent(record.partition(), ignored -> new AtomicLong(0L))
+                        .incrementAndGet();
 
-        if (count % snapshotInterval == 0) {
+        if (partitionCount % snapshotInterval == 0) {
             triggerPartitionSnapshots(record.partition(), offset);
         }
 
@@ -588,13 +597,6 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
         return UUID.nameUUIDFromBytes(
                 (symbol.value() + ":" + eventType + ":" + entityId)
                         .getBytes(StandardCharsets.UTF_8));
-    }
-
-    public void triggerSnapshots(long lastKafkaOffset) {
-        for (MatchingEngine engine : engines.values()) {
-            int partition = enginePartitions.getOrDefault(engine.getSymbol(), 0);
-            saveEngineSnapshotAsync(engine, partition, lastKafkaOffset);
-        }
     }
 
     private void triggerPartitionSnapshots(int partition, long lastKafkaOffset) {

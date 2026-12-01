@@ -664,30 +664,18 @@ public final class MatchingEngine {
         return takeSnapshot(0, lastKafkaOffset, this.lastEventTimestamp);
     }
 
-    public MatchingEngineSnapshot takeSnapshot(int kafkaPartition, long lastKafkaOffset) {
-        return takeSnapshot(kafkaPartition, lastKafkaOffset, this.lastEventTimestamp);
-    }
-
-    /**
-     * Captures a point-in-time snapshot of this matching engine state with an explicit timestamp.
-     *
-     * @param lastKafkaOffset the Kafka consumer offset corresponding to this state
-     * @param snapshotTimestamp deterministic snapshot timestamp in epoch milliseconds
-     * @return immutable MatchingEngineSnapshot
-     */
-    public MatchingEngineSnapshot takeSnapshot(long lastKafkaOffset, long snapshotTimestamp) {
-        return takeSnapshot(0, lastKafkaOffset, snapshotTimestamp);
-    }
-
     /**
      * Captures a deterministic point-in-time snapshot for a specific Kafka partition and offset.
      *
      * @param kafkaPartition the Kafka partition owning this symbol
      * @param lastKafkaOffset the Kafka consumer offset corresponding to this state
-     * @param snapshotTimestamp deterministic snapshot timestamp in epoch milliseconds
      * @return immutable MatchingEngineSnapshot
      */
-    public MatchingEngineSnapshot takeSnapshot(
+    public MatchingEngineSnapshot takeSnapshot(int kafkaPartition, long lastKafkaOffset) {
+        return takeSnapshot(kafkaPartition, lastKafkaOffset, this.lastEventTimestamp);
+    }
+
+    private MatchingEngineSnapshot takeSnapshot(
             int kafkaPartition, long lastKafkaOffset, long snapshotTimestamp) {
         List<RestingOrderDto> bids = toRestingOrderDtos(orderBook.getRestingOrders(OrderSide.BUY));
         List<RestingOrderDto> asks = toRestingOrderDtos(orderBook.getRestingOrders(OrderSide.SELL));

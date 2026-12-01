@@ -765,4 +765,56 @@ class OrderCommandConsumerTest {
         verify(callback).seek(KafkaTopicConstants.ORDER_COMMANDS, 1, 13L);
         verify(callback).seekToBeginning(KafkaTopicConstants.ORDER_COMMANDS, 2);
     }
+
+    @Test
+    @DisplayName("periodic snapshots trigger independently per partition command count")
+    void periodicSnapshotsTriggerPerPartition() {
+        Symbol eth = Symbol.of("ETH_USDT");
+        for (int i = 1; i <= 4; i++) {
+            PlaceOrderCommand btcCmd =
+                    createPlaceOrder(UUID.randomUUID(), OrderSide.BUY, "5000" + i, "1.0");
+            consumer.onMessage(
+                    new ConsumerRecord<>(
+                            KafkaTopicConstants.ORDER_COMMANDS, 0, i, SYMBOL.value(), btcCmd),
+                    null,
+                    null);
+
+            PlaceOrderCommand ethCmd =
+                    new PlaceOrderCommand(
+                            UUID.randomUUID(),
+                            Instant.now(),
+                            "trace-eth-" + i,
+                            UUID.randomUUID(),
+                            UUID.randomUUID(),
+                            "client-eth",
+                            eth,
+                            OrderSide.BUY,
+                            OrderType.LIMIT,
+                            new BigDecimal("300" + i),
+                            new BigDecimal("1.0"),
+                            TimeInForce.GTC,
+                            null);
+            consumer.onMessage(
+                    new ConsumerRecord<>(
+                            KafkaTopicConstants.ORDER_COMMANDS, 1, i, eth.value(), ethCmd),
+                    null,
+                    null);
+        }
+
+        // Neither partition has reached snapshotInterval (5) yet even though total commands == 8
+        verify(snapshotService, never()).saveSnapshotAsync(any());
+
+        PlaceOrderCommand btcCmd5 =
+                createPlaceOrder(UUID.randomUUID(), OrderSide.BUY, "50005", "1.0");
+        consumer.onMessage(
+                new ConsumerRecord<>(
+                        KafkaTopicConstants.ORDER_COMMANDS, 0, 5L, SYMBOL.value(), btcCmd5),
+                null,
+                null);
+
+        // Partition 0 reached 5 commands -> snapshot saved for BTC_USDT only (partition 0)
+        verify(snapshotService)
+                .saveSnapshotAsync(
+                        argThat(s -> s.symbol().equals(SYMBOL) && s.kafkaPartition() == 0));
+    }
 }
