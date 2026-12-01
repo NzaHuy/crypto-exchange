@@ -33,6 +33,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -43,6 +44,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.stream.Collectors;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.common.TopicPartition;
@@ -186,10 +188,22 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
         this.partitionCaughtUp.clear();
         this.highWatermark.set(-1L);
 
+        // Reset any existing in-memory engine state for the newly assigned partitions so a live
+        // consumer rebalance cannot double-apply replayed commands onto ahead-of-snapshot books.
+        awaitInFlightSnapshots();
+        Set<Integer> assignedPartitionIds =
+                assignments.keySet().stream()
+                        .map(TopicPartition::partition)
+                        .collect(Collectors.toSet());
+        Set<Symbol> resetSymbols = resetStateForPartitions(assignedPartitionIds);
+
         // Preload any persisted snapshots on disk first so snapshot offsets are known even if DB
         // is unavailable or does not yet contain all symbols.
         Map<Symbol, MatchingEngineSnapshot> diskSnapshots = snapshotService.loadAllSnapshots();
         for (Symbol symbol : diskSnapshots.keySet()) {
+            getOrCreateEngine(symbol);
+        }
+        for (Symbol symbol : resetSymbols) {
             getOrCreateEngine(symbol);
         }
 
@@ -232,6 +246,31 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
         }
 
         initializeWatermarksOnAssignment(assignments.keySet(), partitionResumeOffsets);
+    }
+
+    private Set<Symbol> resetStateForPartitions(Set<Integer> partitionIds) {
+        Set<Symbol> resetSymbols = new HashSet<>();
+        if (partitionIds.isEmpty()) {
+            return resetSymbols;
+        }
+        for (Integer partitionId : partitionIds) {
+            partitionLatestOffsets.remove(partitionId);
+            partitionCommandCounts.remove(partitionId);
+        }
+        for (Symbol symbol : List.copyOf(engines.keySet())) {
+            int ownerPartition =
+                    enginePartitions.getOrDefault(
+                            symbol, engineSnapshotPartitions.getOrDefault(symbol, 0));
+            if (partitionIds.contains(ownerPartition)) {
+                engines.remove(symbol);
+                engineSnapshotOffsets.remove(symbol);
+                engineSnapshotPartitions.remove(symbol);
+                engineLatestOffsets.remove(symbol);
+                enginePartitions.remove(symbol);
+                resetSymbols.add(symbol);
+            }
+        }
+        return resetSymbols;
     }
 
     private void initializeWatermarksOnAssignment(

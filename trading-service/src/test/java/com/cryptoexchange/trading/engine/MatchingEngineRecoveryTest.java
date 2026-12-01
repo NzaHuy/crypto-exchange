@@ -348,4 +348,135 @@ class MatchingEngineRecoveryTest {
         assertThat(cancelled.getStatus()).isEqualTo(OrderStatus.CANCELLED);
         assertThat(freshBook.getTotalBidVolume()).isZero();
     }
+
+    @Test
+    @DisplayName(
+            "N+M commands from scratch produces identical book state as N -> snapshot -> restore -> replay M")
+    void continuousStreamMatchesSnapshotPlusReplay() {
+        UUID userA = UUID.nameUUIDFromBytes("user-a".getBytes(StandardCharsets.UTF_8));
+        UUID userB = UUID.nameUUIDFromBytes("user-b".getBytes(StandardCharsets.UTF_8));
+
+        OrderBook fullBook = new OrderBook(SYMBOL);
+        StopOrderBook fullStopBook = new StopOrderBook(SYMBOL);
+        MatchingEngine fullEngine =
+                new MatchingEngine(SYMBOL, fullBook, fullStopBook, 0L, 0L, 0L, 500L, 1000);
+
+        OrderBook partBook = new OrderBook(SYMBOL);
+        StopOrderBook partStopBook = new StopOrderBook(SYMBOL);
+        MatchingEngine partEngine =
+                new MatchingEngine(SYMBOL, partBook, partStopBook, 0L, 0L, 0L, 500L, 1000);
+
+        List<Order> firstN =
+                List.of(
+                        new Order(
+                                fullEngine.nextOrderSequence(),
+                                UUID.nameUUIDFromBytes("ord-1".getBytes(StandardCharsets.UTF_8)),
+                                userA,
+                                SYMBOL,
+                                OrderSide.SELL,
+                                OrderType.LIMIT,
+                                TimeInForce.GTC,
+                                52_000_00000000L,
+                                2_00000000L,
+                                OrderStatus.NEW,
+                                1000L),
+                        new Order(
+                                fullEngine.nextOrderSequence(),
+                                UUID.nameUUIDFromBytes("ord-2".getBytes(StandardCharsets.UTF_8)),
+                                userB,
+                                SYMBOL,
+                                OrderSide.BUY,
+                                OrderType.LIMIT,
+                                TimeInForce.GTC,
+                                49_000_00000000L,
+                                3_00000000L,
+                                OrderStatus.NEW,
+                                1001L),
+                        Order.stopLimit(
+                                fullEngine.nextOrderSequence(),
+                                UUID.nameUUIDFromBytes("ord-3".getBytes(StandardCharsets.UTF_8)),
+                                userB,
+                                SYMBOL,
+                                OrderSide.BUY,
+                                53_000_00000000L,
+                                52_000_00000000L,
+                                1_00000000L,
+                                1002L));
+
+        for (Order o : firstN) {
+            fullEngine.processOrder(o);
+            partEngine.nextOrderSequence();
+            Order copy =
+                    o.isStopLimit()
+                            ? Order.stopLimit(
+                                    o.getOrderId(),
+                                    o.getExternalOrderId(),
+                                    o.getUserId(),
+                                    o.getSymbol(),
+                                    o.getSide(),
+                                    o.getPrice(),
+                                    o.getStopPrice(),
+                                    o.getInitialQuantity(),
+                                    o.getTimestamp())
+                            : new Order(
+                                    o.getOrderId(),
+                                    o.getExternalOrderId(),
+                                    o.getUserId(),
+                                    o.getSymbol(),
+                                    o.getSide(),
+                                    o.getType(),
+                                    o.getTimeInForce(),
+                                    o.getPrice(),
+                                    o.getInitialQuantity(),
+                                    OrderStatus.NEW,
+                                    o.getTimestamp());
+            partEngine.processOrder(copy);
+        }
+
+        MatchingEngineSnapshot snapshot = partEngine.takeSnapshot(2L);
+        OrderBook restoredBook = new OrderBook(SYMBOL);
+        StopOrderBook restoredStopBook = new StopOrderBook(SYMBOL);
+        MatchingEngine restoredEngine =
+                new MatchingEngine(SYMBOL, restoredBook, restoredStopBook, 0L, 0L, 0L, 500L, 1000);
+        restoredEngine.restoreFromSnapshot(snapshot);
+
+        // Replay M = 2 more orders (crossing trade that triggers the stop order)
+        Order m1 =
+                new Order(
+                        fullEngine.nextOrderSequence(),
+                        UUID.nameUUIDFromBytes("ord-4".getBytes(StandardCharsets.UTF_8)),
+                        userB,
+                        SYMBOL,
+                        OrderSide.BUY,
+                        OrderType.LIMIT,
+                        TimeInForce.GTC,
+                        52_000_00000000L,
+                        1_00000000L,
+                        OrderStatus.NEW,
+                        1003L);
+        Order m1Replay =
+                new Order(
+                        restoredEngine.nextOrderSequence(),
+                        m1.getExternalOrderId(),
+                        m1.getUserId(),
+                        m1.getSymbol(),
+                        m1.getSide(),
+                        m1.getType(),
+                        m1.getTimeInForce(),
+                        m1.getPrice(),
+                        m1.getInitialQuantity(),
+                        OrderStatus.NEW,
+                        m1.getTimestamp());
+
+        MatchResult fullRes = fullEngine.processOrder(m1);
+        MatchResult replayRes = restoredEngine.processOrder(m1Replay);
+
+        assertThat(replayRes.trades()).isEqualTo(fullRes.trades());
+        assertThat(replayRes.triggeredEvents()).isEqualTo(fullRes.triggeredEvents());
+        assertThat(restoredEngine.getTradeSequence()).isEqualTo(fullEngine.getTradeSequence());
+        assertThat(restoredEngine.getOrderSequence()).isEqualTo(fullEngine.getOrderSequence());
+        assertThat(restoredEngine.getLastTradedPrice()).isEqualTo(fullEngine.getLastTradedPrice());
+        assertThat(restoredBook.getDepth(10)).isEqualTo(fullBook.getDepth(10));
+        assertThat(restoredStopBook.totalOrdersCount()).isEqualTo(fullStopBook.totalOrdersCount());
+    }
 }

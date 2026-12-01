@@ -817,4 +817,39 @@ class OrderCommandConsumerTest {
                 .saveSnapshotAsync(
                         argThat(s -> s.symbol().equals(SYMBOL) && s.kafkaPartition() == 0));
     }
+
+    @Test
+    @DisplayName(
+            "onPartitionsAssigned resets ahead-of-snapshot in-memory engine state on rebalance")
+    void onPartitionsAssignedResetsInMemoryStateOnRebalance() {
+        // Process 2 commands in memory without taking a snapshot
+        consumer.onMessage(
+                new ConsumerRecord<>(
+                        KafkaTopicConstants.ORDER_COMMANDS,
+                        0,
+                        0L,
+                        SYMBOL.value(),
+                        createPlaceOrder(UUID.randomUUID(), OrderSide.BUY, "50000", "1.0")),
+                null,
+                null);
+        consumer.onMessage(
+                new ConsumerRecord<>(
+                        KafkaTopicConstants.ORDER_COMMANDS,
+                        0,
+                        1L,
+                        SYMBOL.value(),
+                        createPlaceOrder(UUID.randomUUID(), OrderSide.BUY, "50001", "1.0")),
+                null,
+                null);
+        assertThat(consumer.getOrCreateEngine(SYMBOL).getOrderSequence()).isEqualTo(2L);
+
+        // Rebalance happens -> onPartitionsAssigned must reset in-memory state back to disk
+        TopicPartition tp = new TopicPartition(KafkaTopicConstants.ORDER_COMMANDS, 0);
+        ConsumerSeekAware.ConsumerSeekCallback callback =
+                mock(ConsumerSeekAware.ConsumerSeekCallback.class);
+        consumer.onPartitionsAssigned(Map.of(tp, 0L), callback);
+
+        verify(callback).seekToBeginning(KafkaTopicConstants.ORDER_COMMANDS, 0);
+        assertThat(consumer.getOrCreateEngine(SYMBOL).getOrderSequence()).isZero();
+    }
 }
