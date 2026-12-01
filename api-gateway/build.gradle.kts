@@ -10,9 +10,15 @@ dependencies {
     implementation(libs.findLibrary("spring-boot-starter-data-redis").get())
     implementation(libs.findLibrary("micrometer-context-propagation").get())
     implementation(libs.findBundle("jjwt").get())
+    implementation(libs.findLibrary("spring-kafka").get())
     testImplementation(libs.findLibrary("wiremock").get())
     testImplementation(libs.findLibrary("testcontainers").get())
     testImplementation(libs.findLibrary("testcontainers-junit-jupiter").get())
+}
+
+tasks.withType<Test>().configureEach {
+    // Disable Kafka listener auto-startup across tests by default; GatewayBroadcastIT opts in.
+    systemProperty("spring.kafka.listener.auto-startup", "false")
 }
 
 spotbugs {

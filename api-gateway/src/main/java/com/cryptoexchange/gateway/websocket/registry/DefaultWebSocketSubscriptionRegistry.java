@@ -252,6 +252,15 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
     }
 
     @Override
+    public boolean hasSubscribers(String stream) {
+        if (stream == null || stream.isBlank() || isPrivateStream(stream)) {
+            return false;
+        }
+        Set<String> sessions = streamToSessions.get(normalizeStream(stream));
+        return sessions != null && !sessions.isEmpty();
+    }
+
+    @Override
     public <T> void broadcastUser(String userId, String stream, T data) {
         Set<String> sessions = userToSessions.get(userId);
         if (sessions == null || sessions.isEmpty()) {
