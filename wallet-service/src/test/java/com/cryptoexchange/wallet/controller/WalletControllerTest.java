@@ -12,9 +12,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.cryptoexchange.common.constant.HeaderConstants;
 import com.cryptoexchange.common.enums.ErrorCode;
 import com.cryptoexchange.common.exception.BusinessException;
+import com.cryptoexchange.common.response.PaginationMeta;
 import com.cryptoexchange.wallet.dto.BalanceResponse;
 import com.cryptoexchange.wallet.dto.DepositRequest;
 import com.cryptoexchange.wallet.dto.DepositResult;
+import com.cryptoexchange.wallet.dto.PaginatedTransactionsResponse;
+import com.cryptoexchange.wallet.dto.TransactionQueryRequest;
 import com.cryptoexchange.wallet.dto.TransactionResponse;
 import com.cryptoexchange.wallet.exception.GlobalExceptionHandler;
 import com.cryptoexchange.wallet.security.Http401AuthenticationEntryPoint;
@@ -326,6 +329,111 @@ class WalletControllerTest {
     void getBalance_malformedAuthHeader_returns401() throws Exception {
         mockMvc.perform(
                         get("/balances/BTC")
+                                .header(HeaderConstants.X_USER_ID, "not-a-valid-uuid")
+                                .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("TOKEN_INVALID"));
+    }
+
+    @Test
+    @DisplayName("GET /transactions should return 200 OK with paginated transactions and envelope")
+    void getTransactions_validRequest_returns200OkWithPagination() throws Exception {
+        TransactionResponse txResp =
+                buildTransactionResponse("BTC", new BigDecimal("1.50000000"), "tx-hash-btc");
+        PaginatedTransactionsResponse serviceResponse =
+                new PaginatedTransactionsResponse(
+                        List.of(txResp), new PaginationMeta("next-cursor-token", true));
+
+        when(walletService.getTransactions(eq(testUserId), any(TransactionQueryRequest.class)))
+                .thenReturn(serviceResponse);
+
+        mockMvc.perform(
+                        get("/transactions")
+                                .header(HeaderConstants.X_USER_ID, testUserId.toString())
+                                .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].id").value(txResp.id().toString()))
+                .andExpect(jsonPath("$.data[0].asset").value("BTC"))
+                .andExpect(jsonPath("$.data[0].amount").value("1.50000000"))
+                .andExpect(jsonPath("$.pagination.nextCursor").value("next-cursor-token"))
+                .andExpect(jsonPath("$.pagination.hasMore").value(true));
+
+        verify(walletService)
+                .getTransactions(
+                        eq(testUserId), eq(new TransactionQueryRequest(null, null, null, null)));
+    }
+
+    @Test
+    @DisplayName("GET /api/v1/wallet/transactions canonical path should return 200 OK")
+    void getTransactions_canonicalPath_returns200Ok() throws Exception {
+        PaginatedTransactionsResponse serviceResponse =
+                new PaginatedTransactionsResponse(List.of(), new PaginationMeta(null, false));
+
+        when(walletService.getTransactions(eq(testUserId), any(TransactionQueryRequest.class)))
+                .thenReturn(serviceResponse);
+
+        mockMvc.perform(
+                        get("/api/v1/wallet/transactions")
+                                .header(HeaderConstants.X_USER_ID, testUserId.toString())
+                                .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").isArray())
+                .andExpect(jsonPath("$.data").isEmpty())
+                .andExpect(jsonPath("$.pagination.hasMore").value(false));
+
+        verify(walletService)
+                .getTransactions(
+                        eq(testUserId), eq(new TransactionQueryRequest(null, null, null, null)));
+    }
+
+    @Test
+    @DisplayName("GET /transactions should pass all query params to walletService")
+    void getTransactions_withQueryParams_passesToService() throws Exception {
+        PaginatedTransactionsResponse serviceResponse =
+                new PaginatedTransactionsResponse(List.of(), new PaginationMeta(null, false));
+
+        when(walletService.getTransactions(eq(testUserId), any(TransactionQueryRequest.class)))
+                .thenReturn(serviceResponse);
+
+        mockMvc.perform(
+                        get("/transactions")
+                                .header(HeaderConstants.X_USER_ID, testUserId.toString())
+                                .param("cursor", "cursor-abc")
+                                .param("limit", "25")
+                                .param("type", "DEPOSIT")
+                                .param("asset", "USDT")
+                                .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk());
+
+        verify(walletService)
+                .getTransactions(
+                        eq(testUserId),
+                        eq(new TransactionQueryRequest("cursor-abc", 25, "DEPOSIT", "USDT")));
+    }
+
+    @Test
+    @DisplayName("GET /transactions should return 400 when service throws INVALID_INPUT")
+    void getTransactions_serviceThrowsInvalidInput_returns400() throws Exception {
+        when(walletService.getTransactions(eq(testUserId), any(TransactionQueryRequest.class)))
+                .thenThrow(
+                        new BusinessException(
+                                ErrorCode.INVALID_INPUT, "Limit must be between 1 and 100"));
+
+        mockMvc.perform(
+                        get("/transactions")
+                                .header(HeaderConstants.X_USER_ID, testUserId.toString())
+                                .param("limit", "150")
+                                .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+                .andExpect(jsonPath("$.message").value("Limit must be between 1 and 100"));
+    }
+
+    @Test
+    @DisplayName("GET /transactions with malformed auth header should return 401")
+    void getTransactions_malformedAuthHeader_returns401() throws Exception {
+        mockMvc.perform(
+                        get("/transactions")
                                 .header(HeaderConstants.X_USER_ID, "not-a-valid-uuid")
                                 .accept(MediaType.APPLICATION_JSON))
                 .andExpect(status().isUnauthorized())

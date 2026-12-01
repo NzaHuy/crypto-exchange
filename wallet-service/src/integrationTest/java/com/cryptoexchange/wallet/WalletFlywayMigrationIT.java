@@ -14,16 +14,19 @@ class WalletFlywayMigrationIT extends AbstractWalletIT {
     @Autowired private Flyway flyway;
 
     @Test
-    @DisplayName("Flyway applies V1 and V2 migrations successfully on wallet_db")
+    @DisplayName("Flyway applies V1, V2, and V3 migrations successfully on wallet_db")
     void shouldApplyMigrationsSuccessfully() {
         MigrationInfo[] applied = flyway.info().applied();
-        assertThat(applied).hasSizeGreaterThanOrEqualTo(2);
+        assertThat(applied).hasSizeGreaterThanOrEqualTo(3);
         assertThat(applied[0].getVersion().getVersion()).isEqualTo("1");
         assertThat(applied[0].getDescription()).isEqualTo("init");
         assertThat(applied[0].getState().isApplied()).isTrue();
         assertThat(applied[1].getVersion().getVersion()).isEqualTo("2");
         assertThat(applied[1].getDescription()).isEqualTo("transactions tx hash unique");
         assertThat(applied[1].getState().isApplied()).isTrue();
+        assertThat(applied[2].getVersion().getVersion()).isEqualTo("3");
+        assertThat(applied[2].getDescription()).isEqualTo("transactions user pagination index");
+        assertThat(applied[2].getState().isApplied()).isTrue();
     }
 
     @Override
@@ -113,5 +116,14 @@ class WalletFlywayMigrationIT extends AbstractWalletIT {
                                 + " indexname = 'uq_transactions_tx_hash'",
                         Integer.class);
         assertThat(txHashIndexCount).isEqualTo(1);
+
+        // Verify composite keyset pagination index on transactions(user_id, created_at DESC, id
+        // DESC)
+        Integer paginationIndexCount =
+                jdbcTemplate.queryForObject(
+                        "SELECT count(*) FROM pg_indexes WHERE tablename = 'transactions' AND"
+                                + " indexname = 'idx_transactions_user_pagination'",
+                        Integer.class);
+        assertThat(paginationIndexCount).isEqualTo(1);
     }
 }

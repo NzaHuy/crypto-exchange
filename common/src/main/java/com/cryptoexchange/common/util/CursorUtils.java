@@ -31,19 +31,19 @@ public final class CursorUtils {
     public record DecodedCursor(Instant timestamp, UUID id) {}
 
     /**
-     * Encodes an instant into a URL-safe Base64 cursor token.
+     * Encodes an instant into a URL-safe Base64 cursor token preserving sub-millisecond precision.
      *
      * @param timestamp instant to encode
      * @return base64 string cursor
      */
     public static String encode(Instant timestamp) {
         Objects.requireNonNull(timestamp, "timestamp must not be null");
-        return ENCODER.encodeToString(
-                String.valueOf(timestamp.toEpochMilli()).getBytes(StandardCharsets.UTF_8));
+        return ENCODER.encodeToString(timestamp.toString().getBytes(StandardCharsets.UTF_8));
     }
 
     /**
-     * Encodes a composite (timestamp, id) into a URL-safe Base64 cursor token.
+     * Encodes a composite (timestamp, id) into a URL-safe Base64 cursor token preserving
+     * sub-millisecond precision.
      *
      * @param timestamp instant of the boundary item
      * @param id unique identifier of the boundary item
@@ -52,7 +52,7 @@ public final class CursorUtils {
     public static String encode(Instant timestamp, UUID id) {
         Objects.requireNonNull(timestamp, "timestamp must not be null");
         Objects.requireNonNull(id, "id must not be null");
-        String raw = timestamp.toEpochMilli() + DELIMITER + id;
+        String raw = timestamp.toString() + DELIMITER + id;
         return ENCODER.encodeToString(raw.getBytes(StandardCharsets.UTF_8));
     }
 
@@ -71,6 +71,9 @@ public final class CursorUtils {
     /**
      * Decodes a composite or timestamp cursor token into a {@link DecodedCursor}.
      *
+     * <p>Supports both ISO-8601 timestamps (with nanosecond/microsecond precision) and legacy epoch
+     * milliseconds for backward compatibility.
+     *
      * @param cursor base64 cursor token
      * @return DecodedCursor containing timestamp and optional ID, or null if cursor is empty
      * @throws IllegalArgumentException if cursor is malformed
@@ -84,14 +87,23 @@ public final class CursorUtils {
             String raw = new String(decodedBytes, StandardCharsets.UTF_8);
             if (raw.contains(DELIMITER)) {
                 String[] parts = raw.split(DELIMITER, 2);
-                Instant ts = Instant.ofEpochMilli(Long.parseLong(parts[0]));
+                Instant ts = parseTimestamp(parts[0]);
                 UUID id = UUID.fromString(parts[1]);
                 return new DecodedCursor(ts, id);
             }
-            Instant ts = Instant.ofEpochMilli(Long.parseLong(raw));
+            Instant ts = parseTimestamp(raw);
             return new DecodedCursor(ts, null);
         } catch (IllegalArgumentException | DateTimeException e) {
             throw new IllegalArgumentException("Invalid cursor format: " + cursor, e);
+        }
+    }
+
+    private static Instant parseTimestamp(String rawTimestamp) {
+        try {
+            long millis = Long.parseLong(rawTimestamp);
+            return Instant.ofEpochMilli(millis);
+        } catch (NumberFormatException e) {
+            return Instant.parse(rawTimestamp);
         }
     }
 }

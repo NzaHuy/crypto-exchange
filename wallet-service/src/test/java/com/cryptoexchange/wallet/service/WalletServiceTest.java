@@ -10,6 +10,8 @@ import static org.mockito.Mockito.when;
 
 import com.cryptoexchange.common.enums.ErrorCode;
 import com.cryptoexchange.common.exception.BusinessException;
+import com.cryptoexchange.common.util.CursorUtils;
+import com.cryptoexchange.common.util.CursorUtils.DecodedCursor;
 import com.cryptoexchange.wallet.domain.Balance;
 import com.cryptoexchange.wallet.domain.LedgerDirection;
 import com.cryptoexchange.wallet.domain.LedgerEntry;
@@ -21,6 +23,8 @@ import com.cryptoexchange.wallet.domain.TransactionType;
 import com.cryptoexchange.wallet.dto.BalanceResponse;
 import com.cryptoexchange.wallet.dto.DepositRequest;
 import com.cryptoexchange.wallet.dto.DepositResult;
+import com.cryptoexchange.wallet.dto.PaginatedTransactionsResponse;
+import com.cryptoexchange.wallet.dto.TransactionQueryRequest;
 import com.cryptoexchange.wallet.dto.TransactionResponse;
 import com.cryptoexchange.wallet.repository.WalletRepository;
 import java.math.BigDecimal;
@@ -482,5 +486,217 @@ class WalletServiceTest {
         assertThatThrownBy(() -> walletService.getBalance(null, "BTC"))
                 .isInstanceOf(NullPointerException.class)
                 .hasMessageContaining("userId must not be null");
+    }
+
+    @Test
+    @DisplayName("Should throw NullPointerException when getTransactions called with null userId")
+    void getTransactions_nullUserId_throwsException() {
+        assertThatThrownBy(() -> walletService.getTransactions(null, null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessageContaining("userId must not be null");
+    }
+
+    @Test
+    @DisplayName("Should throw BusinessException INVALID_INPUT when limit is below 1")
+    void getTransactions_limitBelowOne_throwsInvalidInput() {
+        UUID userId = UUID.randomUUID();
+        TransactionQueryRequest request = new TransactionQueryRequest(null, 0, null, null);
+
+        assertThatThrownBy(() -> walletService.getTransactions(userId, request))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(
+                        ex -> {
+                            BusinessException be = (BusinessException) ex;
+                            assertThat(be.getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT);
+                            assertThat(be.getMessage()).contains("Limit must be between 1 and 100");
+                        });
+    }
+
+    @Test
+    @DisplayName("Should throw BusinessException INVALID_INPUT when limit exceeds 100")
+    void getTransactions_limitAboveMax_throwsInvalidInput() {
+        UUID userId = UUID.randomUUID();
+        TransactionQueryRequest request = new TransactionQueryRequest(null, 101, null, null);
+
+        assertThatThrownBy(() -> walletService.getTransactions(userId, request))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(
+                        ex -> {
+                            BusinessException be = (BusinessException) ex;
+                            assertThat(be.getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT);
+                            assertThat(be.getMessage()).contains("Limit must be between 1 and 100");
+                        });
+    }
+
+    @Test
+    @DisplayName("Should throw BusinessException INVALID_INPUT when type is invalid")
+    void getTransactions_invalidType_throwsInvalidInput() {
+        UUID userId = UUID.randomUUID();
+        TransactionQueryRequest request =
+                new TransactionQueryRequest(null, 50, "UNKNOWN_TYPE", null);
+
+        assertThatThrownBy(() -> walletService.getTransactions(userId, request))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(
+                        ex -> {
+                            BusinessException be = (BusinessException) ex;
+                            assertThat(be.getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT);
+                            assertThat(be.getMessage())
+                                    .contains("Invalid transaction type: UNKNOWN_TYPE");
+                        });
+    }
+
+    @Test
+    @DisplayName("Should throw BusinessException INVALID_INPUT when asset is unsupported")
+    void getTransactions_unsupportedAsset_throwsInvalidInput() {
+        UUID userId = UUID.randomUUID();
+        TransactionQueryRequest request = new TransactionQueryRequest(null, 50, null, "DOGE");
+
+        assertThatThrownBy(() -> walletService.getTransactions(userId, request))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(
+                        ex -> {
+                            BusinessException be = (BusinessException) ex;
+                            assertThat(be.getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT);
+                            assertThat(be.getMessage()).contains("Unsupported asset: DOGE");
+                        });
+    }
+
+    @Test
+    @DisplayName("Should throw BusinessException INVALID_INPUT when cursor is malformed")
+    void getTransactions_malformedCursor_throwsInvalidInput() {
+        UUID userId = UUID.randomUUID();
+        TransactionQueryRequest request =
+                new TransactionQueryRequest("not-valid-base64-!!!", 50, null, null);
+
+        assertThatThrownBy(() -> walletService.getTransactions(userId, request))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(
+                        ex -> {
+                            BusinessException be = (BusinessException) ex;
+                            assertThat(be.getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT);
+                            assertThat(be.getMessage()).contains("Invalid pagination cursor");
+                        });
+    }
+
+    @Test
+    @DisplayName("Should return transactions with hasMore=false when results <= limit")
+    void getTransactions_defaultLimitAndNoMore_returnsRecords() {
+        UUID userId = UUID.randomUUID();
+        Instant now = Instant.now();
+        Transaction tx1 =
+                new Transaction(
+                        UUID.randomUUID(),
+                        userId,
+                        TransactionType.DEPOSIT,
+                        "BTC",
+                        new BigDecimal("1.00000000"),
+                        BigDecimal.ZERO,
+                        TransactionStatus.COMPLETED,
+                        "tx-1",
+                        now,
+                        now);
+
+        when(walletRepository.findTransactions(userId, null, null, null, 51))
+                .thenReturn(List.of(tx1));
+
+        PaginatedTransactionsResponse response = walletService.getTransactions(userId, null);
+
+        assertThat(response).isNotNull();
+        assertThat(response.items()).hasSize(1);
+        assertThat(response.items().get(0).id()).isEqualTo(tx1.id());
+        assertThat(response.pagination().hasMore()).isFalse();
+        assertThat(response.pagination().nextCursor()).isNull();
+    }
+
+    @Test
+    @DisplayName("Should truncate results and generate nextCursor when results > limit")
+    void getTransactions_hasMore_truncatesAndGeneratesNextCursor() {
+        UUID userId = UUID.randomUUID();
+        Instant now = Instant.now();
+        UUID txId1 = UUID.randomUUID();
+        UUID txId2 = UUID.randomUUID();
+        UUID txId3 = UUID.randomUUID();
+
+        Transaction tx1 =
+                new Transaction(
+                        txId1,
+                        userId,
+                        TransactionType.DEPOSIT,
+                        "USDT",
+                        new BigDecimal("100"),
+                        BigDecimal.ZERO,
+                        TransactionStatus.COMPLETED,
+                        "tx-1",
+                        now.plusSeconds(2),
+                        now.plusSeconds(2));
+        Transaction tx2 =
+                new Transaction(
+                        txId2,
+                        userId,
+                        TransactionType.DEPOSIT,
+                        "USDT",
+                        new BigDecimal("200"),
+                        BigDecimal.ZERO,
+                        TransactionStatus.COMPLETED,
+                        "tx-2",
+                        now.plusSeconds(1),
+                        now.plusSeconds(1));
+        Transaction tx3 =
+                new Transaction(
+                        txId3,
+                        userId,
+                        TransactionType.DEPOSIT,
+                        "USDT",
+                        new BigDecimal("300"),
+                        BigDecimal.ZERO,
+                        TransactionStatus.COMPLETED,
+                        "tx-3",
+                        now,
+                        now);
+
+        // Limit requested = 2, repository queried with 3 (limit + 1)
+        when(walletRepository.findTransactions(userId, null, null, null, 3))
+                .thenReturn(List.of(tx1, tx2, tx3));
+
+        TransactionQueryRequest request = new TransactionQueryRequest(null, 2, null, null);
+        PaginatedTransactionsResponse response = walletService.getTransactions(userId, request);
+
+        assertThat(response).isNotNull();
+        assertThat(response.items()).hasSize(2); // Truncated to limit
+        assertThat(response.items().get(0).id()).isEqualTo(txId1);
+        assertThat(response.items().get(1).id()).isEqualTo(txId2);
+        assertThat(response.pagination().hasMore()).isTrue();
+        assertThat(response.pagination().nextCursor()).isNotNull();
+
+        // Verify decoded cursor matches last item of the page (tx2)
+        DecodedCursor decoded = CursorUtils.decode(response.pagination().nextCursor());
+        assertThat(decoded.id()).isEqualTo(txId2);
+        assertThat(decoded.timestamp()).isEqualTo(tx2.createdAt());
+    }
+
+    @Test
+    @DisplayName("Should decode composite cursor and pass normalized filters to repository")
+    void getTransactions_validFiltersAndCompositeCursor_queriesRepository() {
+        UUID userId = UUID.randomUUID();
+        Instant cursorTs = Instant.ofEpochMilli(1700000000000L);
+        UUID cursorId = UUID.randomUUID();
+        String cursor = CursorUtils.encode(cursorTs, cursorId);
+
+        TransactionQueryRequest request = new TransactionQueryRequest(cursor, 10, "deposit", "btc");
+        DecodedCursor decodedCursor = new DecodedCursor(cursorTs, cursorId);
+
+        when(walletRepository.findTransactions(
+                        userId, decodedCursor, TransactionType.DEPOSIT, "BTC", 11))
+                .thenReturn(List.of());
+
+        PaginatedTransactionsResponse response = walletService.getTransactions(userId, request);
+
+        assertThat(response).isNotNull();
+        assertThat(response.items()).isEmpty();
+        assertThat(response.pagination().hasMore()).isFalse();
+        assertThat(response.pagination().nextCursor()).isNull();
+        verify(walletRepository)
+                .findTransactions(userId, decodedCursor, TransactionType.DEPOSIT, "BTC", 11);
     }
 }

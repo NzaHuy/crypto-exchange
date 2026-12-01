@@ -5,6 +5,9 @@ import com.cryptoexchange.wallet.dto.BalanceResponse;
 import com.cryptoexchange.wallet.dto.DepositRequest;
 import com.cryptoexchange.wallet.dto.DepositResponse;
 import com.cryptoexchange.wallet.dto.DepositResult;
+import com.cryptoexchange.wallet.dto.PaginatedTransactionsResponse;
+import com.cryptoexchange.wallet.dto.TransactionQueryRequest;
+import com.cryptoexchange.wallet.dto.TransactionResponse;
 import com.cryptoexchange.wallet.service.WalletService;
 import jakarta.validation.Valid;
 import java.util.List;
@@ -79,5 +82,23 @@ public class WalletController {
             @AuthenticationPrincipal UUID userId, @PathVariable String asset) {
         BalanceResponse balance = walletService.getBalance(userId, asset);
         return ResponseEntity.ok(ApiResponse.ok(balance));
+    }
+
+    /**
+     * Retrieves paginated transaction history for the authenticated user, supporting keyset cursor
+     * pagination and filtering by type and asset.
+     *
+     * <p>Mapped to /api/v1/wallet/transactions (spec canonical) and /transactions (rewritten by API
+     * Gateway).
+     *
+     * @param userId authenticated user identifier extracted from security context
+     * @param query transaction history query parameters (cursor, limit, type, asset)
+     * @return 200 OK with paginated transactions wrapped in an ApiResponse envelope
+     */
+    @GetMapping({"/api/v1/wallet/transactions", "/transactions"})
+    public ResponseEntity<ApiResponse<List<TransactionResponse>>> getTransactions(
+            @AuthenticationPrincipal UUID userId, TransactionQueryRequest query) {
+        PaginatedTransactionsResponse result = walletService.getTransactions(userId, query);
+        return ResponseEntity.ok(ApiResponse.ok(result.items(), result.pagination()));
     }
 }
