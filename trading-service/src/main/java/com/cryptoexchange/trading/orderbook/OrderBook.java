@@ -66,6 +66,10 @@ public class OrderBook {
      *     LIMIT type, not GTC time-in-force, not in NEW status, or crosses the opposite book
      */
     public void addRestingOrder(Order order) {
+        insertRestingOrder(order, true);
+    }
+
+    private void insertRestingOrder(Order order, boolean checkCrossing) {
         if (order == null) {
             throw new IllegalArgumentException("order must not be null");
         }
@@ -92,23 +96,25 @@ public class OrderBook {
             throw new IllegalArgumentException("Duplicate orderId: " + order.getOrderId());
         }
 
-        if (order.getSide() == OrderSide.BUY
-                && getBestAsk() > 0
-                && order.getPrice() >= getBestAsk()) {
-            throw new IllegalArgumentException(
-                    "Resting BUY order price "
-                            + order.getPrice()
-                            + " crosses best ask "
-                            + getBestAsk());
-        }
-        if (order.getSide() == OrderSide.SELL
-                && getBestBid() > 0
-                && order.getPrice() <= getBestBid()) {
-            throw new IllegalArgumentException(
-                    "Resting SELL order price "
-                            + order.getPrice()
-                            + " crosses best bid "
-                            + getBestBid());
+        if (checkCrossing) {
+            if (order.getSide() == OrderSide.BUY
+                    && getBestAsk() > 0
+                    && order.getPrice() >= getBestAsk()) {
+                throw new IllegalArgumentException(
+                        "Resting BUY order price "
+                                + order.getPrice()
+                                + " crosses best ask "
+                                + getBestAsk());
+            }
+            if (order.getSide() == OrderSide.SELL
+                    && getBestBid() > 0
+                    && order.getPrice() <= getBestBid()) {
+                throw new IllegalArgumentException(
+                        "Resting SELL order price "
+                                + order.getPrice()
+                                + " crosses best bid "
+                                + getBestBid());
+            }
         }
 
         long newTotalSideVolume =
@@ -503,59 +509,7 @@ public class OrderBook {
      * @param order resting order to restore
      */
     public void restoreOrder(Order order) {
-        if (order == null) {
-            throw new IllegalArgumentException("order must not be null");
-        }
-        if (!this.symbol.equals(order.getSymbol())) {
-            throw new IllegalArgumentException(
-                    "Order symbol "
-                            + order.getSymbol()
-                            + " does not match order book symbol "
-                            + this.symbol);
-        }
-        if (order.getType() != OrderType.LIMIT) {
-            throw new IllegalArgumentException("Only LIMIT orders can rest on the order book");
-        }
-        if (order.getTimeInForce() != TimeInForce.GTC) {
-            throw new IllegalArgumentException(
-                    "Only GTC limit orders are supported for resting book");
-        }
-        if (order.getStatus() != OrderStatus.NEW
-                && order.getStatus() != OrderStatus.PARTIALLY_FILLED) {
-            throw new IllegalArgumentException(
-                    "Only orders with NEW or PARTIALLY_FILLED status can be added to the resting book");
-        }
-        if (ordersById.containsKey(order.getOrderId())) {
-            throw new IllegalArgumentException("Duplicate orderId: " + order.getOrderId());
-        }
-
-        long newTotalSideVolume =
-                (order.getSide() == OrderSide.BUY)
-                        ? Math.addExact(this.totalBidVolume, order.getRemainingQuantity())
-                        : Math.addExact(this.totalAskVolume, order.getRemainingQuantity());
-
-        Long2ObjectRBTreeMap<PriceBucket> bookSide = bookSide(order.getSide());
-        long price = order.getPrice();
-
-        PriceBucket bucket = bookSide.get(price);
-        boolean isNewBucket = false;
-        if (bucket == null) {
-            bucket = new PriceBucket(price);
-            isNewBucket = true;
-        }
-
-        bucket.append(order);
-
-        if (isNewBucket) {
-            bookSide.put(price, bucket);
-        }
-        ordersById.put(order.getOrderId(), order);
-
-        if (order.getSide() == OrderSide.BUY) {
-            this.totalBidVolume = newTotalSideVolume;
-        } else {
-            this.totalAskVolume = newTotalSideVolume;
-        }
+        insertRestingOrder(order, false);
     }
 
     /**

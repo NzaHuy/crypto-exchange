@@ -1,15 +1,22 @@
 package com.cryptoexchange.trading.config;
 
 import com.cryptoexchange.common.command.OrderCommand;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.Map;
 import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.serialization.ByteArraySerializer;
+import org.apache.kafka.common.serialization.StringSerializer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
 import org.springframework.kafka.core.ConsumerFactory;
+import org.springframework.kafka.core.DefaultKafkaProducerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.listener.ContainerProperties;
 import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
 import org.springframework.kafka.listener.DefaultErrorHandler;
+import org.springframework.kafka.support.serializer.DelegatingByTypeSerializer;
+import org.springframework.kafka.support.serializer.JsonSerializer;
 import org.springframework.util.backoff.FixedBackOff;
 
 /**
@@ -23,15 +30,19 @@ public class KafkaConfig {
     public ConcurrentKafkaListenerContainerFactory<String, OrderCommand>
             orderCommandKafkaListenerContainerFactory(
                     ConsumerFactory<String, OrderCommand> consumerFactory,
-                    KafkaTemplate<String, Object> kafkaTemplate) {
+                    KafkaTemplate<String, Object> kafkaTemplate,
+                    ObjectMapper objectMapper) {
         ConcurrentKafkaListenerContainerFactory<String, OrderCommand> factory =
                 new ConcurrentKafkaListenerContainerFactory<>();
         factory.setConsumerFactory(consumerFactory);
         factory.getContainerProperties().setAckMode(ContainerProperties.AckMode.MANUAL_IMMEDIATE);
+        factory.getContainerProperties().setIdleEventInterval(250L);
 
+        KafkaTemplate<String, Object> dltTemplate =
+                createDeadLetterTemplate(kafkaTemplate, objectMapper);
         DeadLetterPublishingRecoverer recoverer =
                 new DeadLetterPublishingRecoverer(
-                        kafkaTemplate,
+                        dltTemplate,
                         (record, ex) ->
                                 new TopicPartition(record.topic() + ".DLT", record.partition()));
 
@@ -40,5 +51,23 @@ public class KafkaConfig {
         factory.setCommonErrorHandler(errorHandler);
 
         return factory;
+    }
+
+    private static KafkaTemplate<String, Object> createDeadLetterTemplate(
+            KafkaTemplate<String, Object> primaryTemplate, ObjectMapper objectMapper) {
+        DelegatingByTypeSerializer valueSerializer =
+                new DelegatingByTypeSerializer(
+                        Map.of(
+                                byte[].class,
+                                new ByteArraySerializer(),
+                                Object.class,
+                                new JsonSerializer<>(objectMapper)),
+                        true);
+        DefaultKafkaProducerFactory<String, Object> dltProducerFactory =
+                new DefaultKafkaProducerFactory<>(
+                        primaryTemplate.getProducerFactory().getConfigurationProperties(),
+                        new StringSerializer(),
+                        valueSerializer);
+        return new KafkaTemplate<>(dltProducerFactory);
     }
 }

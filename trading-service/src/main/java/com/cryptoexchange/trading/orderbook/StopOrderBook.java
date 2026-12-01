@@ -390,58 +390,7 @@ public class StopOrderBook {
      * @param order the stop order to restore
      */
     public void restoreOrder(Order order) {
-        if (order == null) {
-            throw new IllegalArgumentException("order must not be null");
-        }
-        if (!this.symbol.equals(order.getSymbol())) {
-            throw new IllegalArgumentException(
-                    "Order symbol "
-                            + order.getSymbol()
-                            + " does not match stop order book symbol "
-                            + this.symbol);
-        }
-        if (order.getType() != OrderType.STOP_LIMIT) {
-            throw new IllegalArgumentException(
-                    "Only STOP_LIMIT orders can be added to StopOrderBook");
-        }
-        if (order.getStatus() != OrderStatus.UNTRIGGERED) {
-            throw new IllegalArgumentException(
-                    "Only orders with UNTRIGGERED status can be added to StopOrderBook");
-        }
-        if (order.getStopPrice() <= 0) {
-            throw new IllegalArgumentException("stopPrice must be strictly positive");
-        }
-        if (ordersById.containsKey(order.getOrderId())) {
-            throw new IllegalArgumentException("Duplicate orderId: " + order.getOrderId());
-        }
-
-        long newTotalSideVolume =
-                (order.getSide() == OrderSide.BUY)
-                        ? Math.addExact(this.totalBidVolume, order.getRemainingQuantity())
-                        : Math.addExact(this.totalAskVolume, order.getRemainingQuantity());
-
-        Long2ObjectRBTreeMap<StopBucket> heapSide = heapSide(order.getSide());
-        long stopPrice = order.getStopPrice();
-
-        StopBucket bucket = heapSide.get(stopPrice);
-        boolean isNewBucket = false;
-        if (bucket == null) {
-            bucket = new StopBucket(stopPrice);
-            isNewBucket = true;
-        }
-
-        bucket.append(order);
-
-        if (isNewBucket) {
-            heapSide.put(stopPrice, bucket);
-        }
-        ordersById.put(order.getOrderId(), order);
-
-        if (order.getSide() == OrderSide.BUY) {
-            this.totalBidVolume = newTotalSideVolume;
-        } else {
-            this.totalAskVolume = newTotalSideVolume;
-        }
+        addStopOrder(order);
     }
 
     /**

@@ -30,12 +30,17 @@ import com.cryptoexchange.trading.snapshot.SnapshotService;
 import jakarta.annotation.PreDestroy;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -43,8 +48,11 @@ import org.apache.kafka.common.TopicPartition;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.event.EventListener;
 import org.springframework.kafka.annotation.KafkaListener;
+import org.springframework.kafka.core.ConsumerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.event.ListenerContainerIdleEvent;
 import org.springframework.kafka.listener.ConsumerSeekAware;
 import org.springframework.kafka.support.Acknowledgment;
 import org.springframework.stereotype.Component;
@@ -60,15 +68,23 @@ import org.springframework.stereotype.Component;
 public class OrderCommandConsumer implements ConsumerSeekAware {
 
     private static final Logger log = LoggerFactory.getLogger(OrderCommandConsumer.class);
+    private static final long SHUTDOWN_ASYNC_WAIT_SECONDS = 5L;
 
     private final SnapshotService snapshotService;
     private final EngineReadinessIndicator readinessIndicator;
     private final KafkaTemplate<String, Object> kafkaTemplate;
     private final TradingPairRepository tradingPairRepository;
+    private final ConsumerFactory<String, OrderCommand> consumerFactory;
     private final long snapshotInterval;
 
     private final ConcurrentHashMap<Symbol, MatchingEngine> engines = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Symbol, Long> engineSnapshotOffsets = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Symbol, Long> engineLatestOffsets = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<TopicPartition, Long> partitionWatermarks =
+            new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<TopicPartition, Boolean> partitionCaughtUp =
+            new ConcurrentHashMap<>();
+    private final Set<CompletableFuture<Void>> inFlightSnapshots = ConcurrentHashMap.newKeySet();
 
     private volatile EngineLifecycleState state = EngineLifecycleState.RECOVERY;
     private final AtomicLong processedCommands = new AtomicLong(0L);
@@ -80,6 +96,7 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
             EngineReadinessIndicator readinessIndicator,
             KafkaTemplate<String, Object> kafkaTemplate,
             TradingPairRepository tradingPairRepository,
+            ConsumerFactory<String, OrderCommand> consumerFactory,
             @Value("${trading.snapshot.interval-commands:10000}") long snapshotInterval) {
         this.snapshotService =
                 Objects.requireNonNull(snapshotService, "snapshotService must not be null");
@@ -87,7 +104,8 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
                 Objects.requireNonNull(readinessIndicator, "readinessIndicator must not be null");
         this.kafkaTemplate = kafkaTemplate;
         this.tradingPairRepository = tradingPairRepository;
-        this.snapshotInterval = snapshotInterval;
+        this.consumerFactory = consumerFactory;
+        this.snapshotInterval = Math.max(1L, snapshotInterval);
     }
 
     public EngineLifecycleState getState() {
@@ -95,7 +113,7 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
     }
 
     public void setState(EngineLifecycleState state) {
-        this.state = state;
+        this.state = Objects.requireNonNull(state, "state must not be null");
     }
 
     public long getProcessedCommands() {
@@ -121,12 +139,21 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
                     OrderBook orderBook = new OrderBook(s);
                     StopOrderBook stopOrderBook = new StopOrderBook(s);
                     MatchingEngine engine =
-                            new MatchingEngine(s, orderBook, stopOrderBook, 0L, 0L, 0L, 500L, 1000);
+                            new MatchingEngine(
+                                    s,
+                                    orderBook,
+                                    stopOrderBook,
+                                    0L,
+                                    0L,
+                                    0L,
+                                    MatchingEngine.DEFAULT_SLIPPAGE_BPS,
+                                    MatchingEngine.DEFAULT_MAX_TRIGGER_CASCADE);
                     Optional<MatchingEngineSnapshot> snapshotOpt = snapshotService.loadSnapshot(s);
                     if (snapshotOpt.isPresent()) {
                         MatchingEngineSnapshot snapshot = snapshotOpt.get();
                         engine.restoreFromSnapshot(snapshot);
                         engineSnapshotOffsets.put(s, snapshot.lastKafkaOffset());
+                        engineLatestOffsets.put(s, snapshot.lastKafkaOffset());
                         log.info(
                                 "Restored engine for {} from snapshot at offset {}",
                                 s,
@@ -142,6 +169,16 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
         log.info("Partitions assigned: {}", assignments.keySet());
         this.state = EngineLifecycleState.RECOVERY;
         this.readinessIndicator.setReady(false, "RECOVERY: Engine is recovering state from Kafka");
+        this.partitionWatermarks.clear();
+        this.partitionCaughtUp.clear();
+        this.highWatermark.set(-1L);
+
+        // Preload any persisted snapshots on disk first so snapshot offsets are known even if DB
+        // is unavailable or does not yet contain all symbols.
+        Map<Symbol, MatchingEngineSnapshot> diskSnapshots = snapshotService.loadAllSnapshots();
+        for (Symbol symbol : diskSnapshots.keySet()) {
+            getOrCreateEngine(symbol);
+        }
 
         // Preload active symbols from repository if available
         if (tradingPairRepository != null) {
@@ -157,23 +194,58 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
             }
         }
 
-        // Seek each assigned partition based on stored snapshot offsets
-        for (TopicPartition partition : assignments.keySet()) {
-            long minResumeOffset = Long.MAX_VALUE;
-            boolean anySnapshotFound = false;
-
-            for (Map.Entry<Symbol, Long> entry : engineSnapshotOffsets.entrySet()) {
+        long minResumeOffset = Long.MAX_VALUE;
+        boolean anySnapshotFound = false;
+        for (Long snapshotOffset : engineSnapshotOffsets.values()) {
+            if (snapshotOffset != null && snapshotOffset >= 0L) {
                 anySnapshotFound = true;
-                minResumeOffset = Math.min(minResumeOffset, entry.getValue() + 1);
+                minResumeOffset = Math.min(minResumeOffset, snapshotOffset + 1L);
             }
+        }
 
-            if (anySnapshotFound && minResumeOffset != Long.MAX_VALUE) {
+        for (TopicPartition partition : assignments.keySet()) {
+            if (anySnapshotFound) {
                 log.info("Seeking partition {} to resume offset {}", partition, minResumeOffset);
                 callback.seek(partition.topic(), partition.partition(), minResumeOffset);
             } else {
                 log.info("No snapshots found. Seeking partition {} to beginning", partition);
                 callback.seekToBeginning(partition.topic(), partition.partition());
             }
+        }
+
+        initializeWatermarksOnAssignment(assignments.keySet(), anySnapshotFound, minResumeOffset);
+    }
+
+    private void initializeWatermarksOnAssignment(
+            Set<TopicPartition> partitions, boolean hasResumeOffset, long resumeOffset) {
+        if (consumerFactory == null || partitions.isEmpty()) {
+            return;
+        }
+        try (Consumer<String, OrderCommand> metaConsumer = consumerFactory.createConsumer()) {
+            Map<TopicPartition, Long> endOffsets = metaConsumer.endOffsets(partitions);
+            Map<TopicPartition, Long> beginningOffsets =
+                    hasResumeOffset ? Map.of() : metaConsumer.beginningOffsets(partitions);
+
+            long maxEnd = -1L;
+            for (TopicPartition tp : partitions) {
+                long endOffset = endOffsets.getOrDefault(tp, 0L);
+                long startOffset =
+                        hasResumeOffset ? resumeOffset : beginningOffsets.getOrDefault(tp, 0L);
+                maxEnd = Math.max(maxEnd, endOffset);
+                partitionWatermarks.put(tp, endOffset);
+                partitionCaughtUp.put(tp, endOffset <= startOffset);
+            }
+            if (maxEnd >= 0L) {
+                highWatermark.set(maxEnd);
+                log.info("Initialized recovery high watermark to offset {}", maxEnd);
+            }
+            if (allAssignedPartitionsCaughtUp()) {
+                transitionToActive("ACTIVE: Engine caught up at assignment (no pending replay)");
+            }
+        } catch (Exception e) {
+            log.warn(
+                    "Could not query initial Kafka endOffsets during assignment: {}",
+                    e.getMessage());
         }
     }
 
@@ -185,39 +257,17 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
             ConsumerRecord<String, OrderCommand> record,
             Acknowledgment ack,
             Consumer<?, ?> consumer) {
+        TopicPartition partition = new TopicPartition(record.topic(), record.partition());
         long offset = record.offset();
-        OrderCommand command = record.value();
 
+        initializeFallbackWatermarkIfNeeded(partition, consumer);
+
+        OrderCommand command = record.value();
         if (command == null) {
             log.warn("Received null OrderCommand at offset {}", offset);
-            if (ack != null) {
-                ack.acknowledge();
-            }
+            acknowledge(ack);
+            maybeTransitionToActive(partition, offset);
             return;
-        }
-
-        // Initialize High Watermark on first message if needed
-        if (highWatermark.get() < 0 && consumer != null) {
-            try {
-                Map<TopicPartition, Long> endOffsets = consumer.endOffsets(consumer.assignment());
-                long maxEnd =
-                        endOffsets.values().stream().mapToLong(Long::longValue).max().orElse(0L);
-                highWatermark.set(maxEnd);
-                log.info("Initialized Kafka high watermark to offset {}", maxEnd);
-            } catch (Exception e) {
-                log.warn("Could not query consumer endOffsets: {}", e.getMessage());
-            }
-        }
-
-        // Transition to ACTIVE once reaching High Watermark
-        if (this.state == EngineLifecycleState.RECOVERY) {
-            if (highWatermark.get() >= 0 && offset >= highWatermark.get() - 1) {
-                this.state = EngineLifecycleState.ACTIVE;
-                this.readinessIndicator.setReady(true, "ACTIVE: Engine ready at offset " + offset);
-                log.info(
-                        "Matching engine transitioned from RECOVERY to ACTIVE at offset {}",
-                        offset);
-            }
         }
 
         // Skip if this message was already included in a prior snapshot
@@ -228,22 +278,121 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
                     offset,
                     command.symbol(),
                     snapshotOffset);
-            if (ack != null) {
-                ack.acknowledge();
-            }
+            this.lastProcessedOffset.set(offset);
+            acknowledge(ack);
+            maybeTransitionToActive(partition, offset);
             return;
         }
 
+        // Process while still in RECOVERY if this is the final historical record; transition to
+        // ACTIVE happens strictly AFTER processing so replayed commands never emit duplicate
+        // events.
         processCommand(command);
 
+        this.engineLatestOffsets.put(command.symbol(), offset);
         this.lastProcessedOffset.set(offset);
         long count = processedCommands.incrementAndGet();
 
-        // Trigger periodic snapshot
         if (count % snapshotInterval == 0) {
             triggerSnapshots(offset);
         }
 
+        acknowledge(ack);
+        maybeTransitionToActive(partition, offset);
+    }
+
+    @EventListener
+    public void onContainerIdle(ListenerContainerIdleEvent event) {
+        if (this.state != EngineLifecycleState.RECOVERY) {
+            return;
+        }
+        Consumer<?, ?> consumer = event.getConsumer();
+        Collection<TopicPartition> partitions = event.getTopicPartitions();
+        if (consumer == null || partitions == null || partitions.isEmpty()) {
+            return;
+        }
+        try {
+            Map<TopicPartition, Long> endOffsets = consumer.endOffsets(partitions);
+            boolean caughtUp = true;
+            for (TopicPartition tp : partitions) {
+                long endOffset = endOffsets.getOrDefault(tp, 0L);
+                long position = consumer.position(tp);
+                partitionWatermarks.putIfAbsent(tp, endOffset);
+                boolean partitionDone = position >= endOffset;
+                partitionCaughtUp.put(tp, partitionDone);
+                if (!partitionDone) {
+                    caughtUp = false;
+                }
+            }
+            if (caughtUp) {
+                transitionToActive("ACTIVE: Engine caught up on idle container");
+            }
+        } catch (Exception e) {
+            log.warn("Could not evaluate recovery catch-up on idle event: {}", e.getMessage());
+        }
+    }
+
+    private void initializeFallbackWatermarkIfNeeded(
+            TopicPartition partition, Consumer<?, ?> consumer) {
+        if (this.state != EngineLifecycleState.RECOVERY
+                || partitionWatermarks.containsKey(partition)) {
+            return;
+        }
+        if (highWatermark.get() >= 0L) {
+            partitionWatermarks.put(partition, highWatermark.get());
+            partitionCaughtUp.putIfAbsent(partition, false);
+            return;
+        }
+        if (consumer != null) {
+            try {
+                Set<TopicPartition> assignment = consumer.assignment();
+                Map<TopicPartition, Long> endOffsets = consumer.endOffsets(assignment);
+                long maxEnd = 0L;
+                for (Map.Entry<TopicPartition, Long> entry : endOffsets.entrySet()) {
+                    partitionWatermarks.putIfAbsent(entry.getKey(), entry.getValue());
+                    partitionCaughtUp.putIfAbsent(entry.getKey(), false);
+                    maxEnd = Math.max(maxEnd, entry.getValue());
+                }
+                highWatermark.set(maxEnd);
+                log.info("Initialized Kafka high watermark to offset {}", maxEnd);
+            } catch (Exception e) {
+                log.warn("Could not query consumer endOffsets: {}", e.getMessage());
+            }
+        }
+    }
+
+    private void maybeTransitionToActive(TopicPartition partition, long processedOffset) {
+        if (this.state != EngineLifecycleState.RECOVERY) {
+            return;
+        }
+        Long watermark = partitionWatermarks.get(partition);
+        if (watermark == null) {
+            long globalWatermark = highWatermark.get();
+            if (globalWatermark >= 0L && processedOffset >= globalWatermark - 1L) {
+                transitionToActive("ACTIVE: Engine ready at offset " + processedOffset);
+            }
+            return;
+        }
+        if (processedOffset >= watermark - 1L) {
+            partitionCaughtUp.put(partition, true);
+            if (allAssignedPartitionsCaughtUp()) {
+                transitionToActive("ACTIVE: Engine ready at offset " + processedOffset);
+            }
+        }
+    }
+
+    private boolean allAssignedPartitionsCaughtUp() {
+        return !partitionCaughtUp.isEmpty()
+                && partitionCaughtUp.values().stream().allMatch(Boolean::booleanValue);
+    }
+
+    private void transitionToActive(String message) {
+        this.state = EngineLifecycleState.ACTIVE;
+        this.readinessIndicator.setReady(true, message);
+        log.info("Matching engine transitioned from RECOVERY to ACTIVE ({})", message);
+    }
+
+    private static void acknowledge(Acknowledgment ack) {
         if (ack != null) {
             ack.acknowledge();
         }
@@ -254,55 +403,7 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
 
         if (command instanceof PlaceOrderCommand placeCmd) {
             long internalOrderId = engine.nextOrderSequence();
-            long price =
-                    (placeCmd.price() != null) ? FixedPoint.fromBigDecimal(placeCmd.price()) : 0L;
-            long quantity = FixedPoint.fromBigDecimal(placeCmd.quantity());
-            long stopPrice =
-                    (placeCmd.stopPrice() != null)
-                            ? FixedPoint.fromBigDecimal(placeCmd.stopPrice())
-                            : 0L;
-            long timestamp = placeCmd.timestamp().toEpochMilli();
-
-            Order order;
-            if (placeCmd.type() == OrderType.MARKET) {
-                order =
-                        Order.market(
-                                internalOrderId,
-                                placeCmd.orderId(),
-                                placeCmd.userId(),
-                                placeCmd.symbol(),
-                                placeCmd.side(),
-                                quantity,
-                                timestamp);
-            } else if (placeCmd.type() == OrderType.STOP_LIMIT) {
-                order =
-                        Order.stopLimit(
-                                internalOrderId,
-                                placeCmd.orderId(),
-                                placeCmd.userId(),
-                                placeCmd.symbol(),
-                                placeCmd.side(),
-                                price,
-                                stopPrice,
-                                quantity,
-                                timestamp);
-            } else {
-                order =
-                        new Order(
-                                internalOrderId,
-                                placeCmd.orderId(),
-                                placeCmd.userId(),
-                                placeCmd.symbol(),
-                                placeCmd.side(),
-                                placeCmd.type(),
-                                placeCmd.timeInForce(),
-                                price,
-                                stopPrice,
-                                quantity,
-                                OrderStatus.NEW,
-                                timestamp);
-            }
-
+            Order order = toOrder(placeCmd, internalOrderId);
             MatchResult result = engine.processOrder(order);
 
             if (this.state == EngineLifecycleState.ACTIVE) {
@@ -316,6 +417,52 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
         }
     }
 
+    private static Order toOrder(PlaceOrderCommand placeCmd, long internalOrderId) {
+        long price = (placeCmd.price() != null) ? FixedPoint.fromBigDecimal(placeCmd.price()) : 0L;
+        long quantity = FixedPoint.fromBigDecimal(placeCmd.quantity());
+        long stopPrice =
+                (placeCmd.stopPrice() != null)
+                        ? FixedPoint.fromBigDecimal(placeCmd.stopPrice())
+                        : 0L;
+        long timestamp = placeCmd.timestamp().toEpochMilli();
+
+        if (placeCmd.type() == OrderType.MARKET) {
+            return Order.market(
+                    internalOrderId,
+                    placeCmd.orderId(),
+                    placeCmd.userId(),
+                    placeCmd.symbol(),
+                    placeCmd.side(),
+                    quantity,
+                    timestamp);
+        }
+        if (placeCmd.type() == OrderType.STOP_LIMIT) {
+            return Order.stopLimit(
+                    internalOrderId,
+                    placeCmd.orderId(),
+                    placeCmd.userId(),
+                    placeCmd.symbol(),
+                    placeCmd.side(),
+                    price,
+                    stopPrice,
+                    quantity,
+                    timestamp);
+        }
+        return new Order(
+                internalOrderId,
+                placeCmd.orderId(),
+                placeCmd.userId(),
+                placeCmd.symbol(),
+                placeCmd.side(),
+                placeCmd.type(),
+                placeCmd.timeInForce(),
+                price,
+                stopPrice,
+                quantity,
+                OrderStatus.NEW,
+                timestamp);
+    }
+
     private void publishEvents(PlaceOrderCommand command, MatchResult result) {
         if (kafkaTemplate == null) {
             return;
@@ -324,9 +471,8 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
         // 1. OrderAcceptedEvent for resting orders
         if (result.restedOnBook() || result.takerOrder().isStopLimit()) {
             UUID eventId =
-                    UUID.nameUUIDFromBytes(
-                            (command.symbol().value() + ":accepted:" + command.orderId())
-                                    .getBytes(StandardCharsets.UTF_8));
+                    deterministicEventId(
+                            command.symbol(), "accepted", command.orderId().toString());
             OrderAcceptedEvent acceptedEvent =
                     new OrderAcceptedEvent(
                             eventId,
@@ -360,37 +506,13 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
 
         // 4. Cancelled makers from Self-Trade Prevention
         for (Order cancelledMaker : result.cancelledMakers()) {
-            UUID eventId =
-                    UUID.nameUUIDFromBytes(
-                            (command.symbol().value()
-                                            + ":stp-cancel:"
-                                            + cancelledMaker.getExternalOrderId())
-                                    .getBytes(StandardCharsets.UTF_8));
-            BigDecimal priceBd = FixedPoint.toBigDecimal(cancelledMaker.getPrice());
-            BigDecimal remainingQtyBd =
-                    FixedPoint.toBigDecimal(cancelledMaker.getRemainingQuantity());
-            BigDecimal quoteAmountBd =
-                    (cancelledMaker.getSide() == OrderSide.BUY)
-                            ? FixedPoint.toBigDecimal(
-                                    FixedPoint.multiply(
-                                            cancelledMaker.getPrice(),
-                                            cancelledMaker.getRemainingQuantity()))
-                            : null;
-            OrderCancelledEvent cancelledEvent =
-                    new OrderCancelledEvent(
-                            eventId,
-                            command.timestamp(),
-                            command.traceId(),
-                            cancelledMaker.getExternalOrderId(),
-                            cancelledMaker.getUserId(),
-                            command.symbol(),
-                            cancelledMaker.getSide(),
-                            priceBd,
-                            remainingQtyBd,
-                            quoteAmountBd,
-                            CancellationReason.SELF_TRADE_PREVENTION);
-            kafkaTemplate.send(
-                    KafkaTopicConstants.ORDER_EVENTS, command.symbol().value(), cancelledEvent);
+            publishOrderCancelled(
+                    command.symbol(),
+                    command.timestamp(),
+                    command.traceId(),
+                    cancelledMaker,
+                    "stp-cancel",
+                    CancellationReason.SELF_TRADE_PREVENTION);
         }
     }
 
@@ -398,11 +520,24 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
         if (kafkaTemplate == null) {
             return;
         }
+        publishOrderCancelled(
+                command.symbol(),
+                command.timestamp(),
+                command.traceId(),
+                cancelled,
+                "cancelled",
+                CancellationReason.USER_REQUESTED);
+    }
 
+    private void publishOrderCancelled(
+            Symbol symbol,
+            Instant timestamp,
+            String traceId,
+            Order cancelled,
+            String eventType,
+            CancellationReason reason) {
         UUID eventId =
-                UUID.nameUUIDFromBytes(
-                        (command.symbol().value() + ":cancelled:" + command.orderId())
-                                .getBytes(StandardCharsets.UTF_8));
+                deterministicEventId(symbol, eventType, cancelled.getExternalOrderId().toString());
         BigDecimal priceBd = FixedPoint.toBigDecimal(cancelled.getPrice());
         BigDecimal remainingQtyBd = FixedPoint.toBigDecimal(cancelled.getRemainingQuantity());
         BigDecimal quoteAmountBd =
@@ -414,34 +549,71 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
         OrderCancelledEvent cancelledEvent =
                 new OrderCancelledEvent(
                         eventId,
-                        command.timestamp(),
-                        command.traceId(),
+                        timestamp,
+                        traceId,
                         cancelled.getExternalOrderId(),
                         cancelled.getUserId(),
-                        command.symbol(),
+                        symbol,
                         cancelled.getSide(),
                         priceBd,
                         remainingQtyBd,
                         quoteAmountBd,
-                        CancellationReason.USER_REQUESTED);
-        kafkaTemplate.send(
-                KafkaTopicConstants.ORDER_EVENTS, command.symbol().value(), cancelledEvent);
+                        reason);
+        kafkaTemplate.send(KafkaTopicConstants.ORDER_EVENTS, symbol.value(), cancelledEvent);
+    }
+
+    private static UUID deterministicEventId(Symbol symbol, String eventType, String entityId) {
+        return UUID.nameUUIDFromBytes(
+                (symbol.value() + ":" + eventType + ":" + entityId)
+                        .getBytes(StandardCharsets.UTF_8));
     }
 
     public void triggerSnapshots(long lastKafkaOffset) {
         for (MatchingEngine engine : engines.values()) {
             MatchingEngineSnapshot snapshot = engine.takeSnapshot(lastKafkaOffset);
-            snapshotService.saveSnapshotAsync(snapshot);
-            engineSnapshotOffsets.put(engine.getSymbol(), lastKafkaOffset);
+            CompletableFuture<Void> future = snapshotService.saveSnapshotAsync(snapshot);
+            if (future != null) {
+                inFlightSnapshots.add(future);
+                future.whenComplete(
+                        (ignored, ex) -> {
+                            inFlightSnapshots.remove(future);
+                            if (ex == null) {
+                                engineSnapshotOffsets.put(engine.getSymbol(), lastKafkaOffset);
+                            } else {
+                                log.error(
+                                        "Async snapshot persistence failed for {}",
+                                        engine.getSymbol(),
+                                        ex);
+                            }
+                        });
+            }
         }
     }
 
     @PreDestroy
     public void onShutdown() {
-        log.info("Shutdown detected. Persisting synchronous snapshots for all matching engines.");
+        log.info("Shutdown detected. Awaiting async snapshots and persisting latest state.");
+        awaitInFlightSnapshots();
         for (MatchingEngine engine : engines.values()) {
-            MatchingEngineSnapshot snapshot = engine.takeSnapshot(lastProcessedOffset.get());
+            long offsetToSave = engineLatestOffsets.getOrDefault(engine.getSymbol(), -1L);
+            if (offsetToSave < 0L) {
+                continue;
+            }
+            MatchingEngineSnapshot snapshot = engine.takeSnapshot(offsetToSave);
             snapshotService.saveSnapshot(snapshot);
+            engineSnapshotOffsets.put(engine.getSymbol(), offsetToSave);
+        }
+    }
+
+    private void awaitInFlightSnapshots() {
+        CompletableFuture<?>[] pending = inFlightSnapshots.toArray(CompletableFuture[]::new);
+        if (pending.length == 0) {
+            return;
+        }
+        try {
+            CompletableFuture.allOf(pending).get(SHUTDOWN_ASYNC_WAIT_SECONDS, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            log.warn("Timed out or interrupted awaiting async snapshots: {}", e.getMessage());
         }
     }
 }

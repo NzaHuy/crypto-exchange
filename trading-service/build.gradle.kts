@@ -14,7 +14,6 @@ dependencies {
     implementation(libs.findLibrary("uuid-creator").get())
     implementation(libs.findLibrary("spring-kafka").get())
     runtimeOnly(libs.findLibrary("postgresql").get())
-    testImplementation("org.springframework.kafka:spring-kafka-test")
 }
 
 spotbugs {

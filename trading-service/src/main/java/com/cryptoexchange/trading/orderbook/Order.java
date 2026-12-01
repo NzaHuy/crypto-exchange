@@ -143,7 +143,8 @@ public final class Order {
                         stopPrice,
                         initialQuantity,
                         status,
-                        timestamp);
+                        timestamp,
+                        true);
         order.remainingQuantity = remainingQuantity;
         return order;
     }
@@ -188,6 +189,36 @@ public final class Order {
             long quantity,
             OrderStatus status,
             long timestamp) {
+        this(
+                orderId,
+                externalOrderId,
+                userId,
+                symbol,
+                side,
+                type,
+                timeInForce,
+                price,
+                stopPrice,
+                quantity,
+                status,
+                timestamp,
+                false);
+    }
+
+    private Order(
+            long orderId,
+            UUID externalOrderId,
+            UUID userId,
+            Symbol symbol,
+            OrderSide side,
+            OrderType type,
+            TimeInForce timeInForce,
+            long price,
+            long stopPrice,
+            long quantity,
+            OrderStatus status,
+            long timestamp,
+            boolean restored) {
         if (orderId <= 0) {
             throw new IllegalArgumentException("orderId must be positive");
         }
@@ -214,8 +245,13 @@ public final class Order {
             if (price <= 0) {
                 throw new IllegalArgumentException("price must be positive");
             }
-            if (stopPrice != 0L) {
+            // Triggered STOP_LIMIT orders convert to LIMIT while preserving their original
+            // stopPrice, so snapshot restoration allows stopPrice >= 0 on LIMIT orders.
+            if (!restored && stopPrice != 0L) {
                 throw new IllegalArgumentException("LIMIT orders must not specify stopPrice");
+            }
+            if (restored && stopPrice < 0L) {
+                throw new IllegalArgumentException("stopPrice must not be negative");
             }
         }
         if (quantity <= 0) {

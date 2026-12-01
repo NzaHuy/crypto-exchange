@@ -41,7 +41,6 @@ trading:
   snapshot:
     directory: ${SNAPSHOT_DIR:data/snapshots}
     interval-commands: ${SNAPSHOT_INTERVAL_COMMANDS:10000}
-    retention-count: ${SNAPSHOT_RETENTION_COUNT:2}
     enabled: ${SNAPSHOT_ENABLED:true}
 
 server:

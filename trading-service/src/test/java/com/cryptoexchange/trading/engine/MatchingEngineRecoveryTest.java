@@ -272,6 +272,8 @@ class MatchingEngineRecoveryTest {
 
             assertThat(res1.trades()).hasSize(res2.trades().size());
             if (!res1.trades().isEmpty()) {
+                assertThat(res1.trades().getFirst().tradeId().version()).isEqualTo(7);
+                assertThat(res1.trades().getFirst().tradeId().variant()).isEqualTo(2);
                 assertThat(res1.trades().getFirst().tradeId())
                         .isEqualTo(res2.trades().getFirst().tradeId());
                 assertThat(res1.trades().getFirst().eventId())
@@ -287,5 +289,63 @@ class MatchingEngineRecoveryTest {
         assertThat(engine1.getLastTradedPrice()).isEqualTo(engine2.getLastTradedPrice());
         assertThat(engine1Book.getTotalAskVolume()).isEqualTo(engine2Book.getTotalAskVolume());
         assertThat(engine1Book.getTotalBidVolume()).isEqualTo(engine2Book.getTotalBidVolume());
+        assertThat(engine1.takeSnapshot(10L).snapshotTimestamp()).isEqualTo(1002L);
+    }
+
+    @Test
+    @DisplayName("snapshot and restore preserve triggered STOP_LIMIT orders resting on OrderBook")
+    void snapshotRestorePreservesTriggeredStopLimitRestingOnOrderBook() {
+        UUID user1 = UUID.randomUUID();
+        UUID user2 = UUID.randomUUID();
+        UUID triggeredStopExternalId = UUID.randomUUID();
+
+        // 1. Place conditional STOP_LIMIT buy order (stopPrice=50500, limitPrice=51000, qty=2)
+        engine.processOrder(
+                createStopLimitOrder(
+                        triggeredStopExternalId,
+                        user2,
+                        OrderSide.BUY,
+                        51_000_00000000L,
+                        50_500_00000000L,
+                        2_00000000L,
+                        1000L));
+
+        // 2. Execute a trade at 50500 (qty=1) so LTP reaches 50500 and triggers the stop order;
+        //    the triggered stop order has no remaining ask liquidity and rests on the bid book.
+        engine.processOrder(
+                createLimitOrder(
+                        UUID.randomUUID(),
+                        user1,
+                        OrderSide.SELL,
+                        50_500_00000000L,
+                        1_00000000L,
+                        1001L));
+        MatchResult triggerMatch =
+                engine.processOrder(
+                        createLimitOrder(
+                                UUID.randomUUID(),
+                                user2,
+                                OrderSide.BUY,
+                                50_500_00000000L,
+                                1_00000000L,
+                                1002L));
+
+        assertThat(triggerMatch.triggeredEvents()).hasSize(1);
+        assertThat(orderBook.getTotalBidVolume()).isEqualTo(2_00000000L);
+        assertThat(stopOrderBook.isEmpty()).isTrue();
+
+        // 3. Snapshot and restore into a fresh engine
+        MatchingEngineSnapshot snapshot = engine.takeSnapshot(42L);
+        OrderBook freshBook = new OrderBook(SYMBOL);
+        StopOrderBook freshStopBook = new StopOrderBook(SYMBOL);
+        MatchingEngine restored =
+                new MatchingEngine(SYMBOL, freshBook, freshStopBook, 0L, 0L, 0L, 500L, 1000);
+        restored.restoreFromSnapshot(snapshot);
+
+        assertThat(freshBook.getTotalBidVolume()).isEqualTo(2_00000000L);
+        Order cancelled = restored.cancelOrder(triggeredStopExternalId);
+        assertThat(cancelled).isNotNull();
+        assertThat(cancelled.getStatus()).isEqualTo(OrderStatus.CANCELLED);
+        assertThat(freshBook.getTotalBidVolume()).isZero();
     }
 }

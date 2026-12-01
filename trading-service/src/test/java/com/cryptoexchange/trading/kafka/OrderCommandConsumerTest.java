@@ -5,11 +5,13 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.cryptoexchange.common.command.CancelOrderCommand;
+import com.cryptoexchange.common.command.OrderCommand;
 import com.cryptoexchange.common.command.PlaceOrderCommand;
 import com.cryptoexchange.common.constant.KafkaTopicConstants;
 import com.cryptoexchange.common.enums.CancellationReason;
@@ -36,13 +38,16 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.common.TopicPartition;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.kafka.core.ConsumerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.event.ListenerContainerIdleEvent;
 import org.springframework.kafka.listener.ConsumerSeekAware;
 import org.springframework.kafka.support.Acknowledgment;
 
@@ -65,6 +70,9 @@ class OrderCommandConsumerTest {
         tradingPairRepository = mock(TradingPairRepository.class);
 
         when(snapshotService.loadSnapshot(any())).thenReturn(Optional.empty());
+        when(snapshotService.loadAllSnapshots()).thenReturn(Map.of());
+        when(snapshotService.saveSnapshotAsync(any()))
+                .thenReturn(CompletableFuture.completedFuture(null));
 
         consumer =
                 new OrderCommandConsumer(
@@ -72,6 +80,7 @@ class OrderCommandConsumerTest {
                         readinessIndicator,
                         kafkaTemplate,
                         tradingPairRepository,
+                        null,
                         5L);
     }
 
@@ -100,7 +109,7 @@ class OrderCommandConsumerTest {
 
         PlaceOrderCommand command =
                 createPlaceOrder(UUID.randomUUID(), OrderSide.BUY, "50000", "1.5");
-        ConsumerRecord<String, com.cryptoexchange.common.command.OrderCommand> record =
+        ConsumerRecord<String, OrderCommand> record =
                 new ConsumerRecord<>(
                         KafkaTopicConstants.ORDER_COMMANDS, 0, 10L, SYMBOL.value(), command);
         Acknowledgment ack = mock(Acknowledgment.class);
@@ -123,7 +132,7 @@ class OrderCommandConsumerTest {
 
         PlaceOrderCommand command =
                 createPlaceOrder(UUID.randomUUID(), OrderSide.BUY, "50000", "1.5");
-        ConsumerRecord<String, com.cryptoexchange.common.command.OrderCommand> record =
+        ConsumerRecord<String, OrderCommand> record =
                 new ConsumerRecord<>(
                         KafkaTopicConstants.ORDER_COMMANDS, 0, 20L, SYMBOL.value(), command);
         Acknowledgment ack = mock(Acknowledgment.class);
@@ -197,7 +206,7 @@ class OrderCommandConsumerTest {
 
         PlaceOrderCommand oldCommand =
                 createPlaceOrder(UUID.randomUUID(), OrderSide.BUY, "50000", "1.0");
-        ConsumerRecord<String, com.cryptoexchange.common.command.OrderCommand> record =
+        ConsumerRecord<String, OrderCommand> record =
                 new ConsumerRecord<>(
                         KafkaTopicConstants.ORDER_COMMANDS, 0, 40L, SYMBOL.value(), oldCommand);
         Acknowledgment ack = mock(Acknowledgment.class);
@@ -210,19 +219,23 @@ class OrderCommandConsumerTest {
     }
 
     @Test
-    @DisplayName("transitions from RECOVERY to ACTIVE when offset reaches high watermark")
+    @DisplayName(
+            "transitions from RECOVERY to ACTIVE AFTER processing final historical record without duplicate events")
     void transitionToActiveWhenOffsetReachesHighWatermark() {
         consumer.setState(EngineLifecycleState.RECOVERY);
         consumer.setHighWatermark(10L); // End offset is 10, meaning last existing record is 9
 
         PlaceOrderCommand command =
                 createPlaceOrder(UUID.randomUUID(), OrderSide.BUY, "50000", "1.0");
-        ConsumerRecord<String, com.cryptoexchange.common.command.OrderCommand> record =
+        ConsumerRecord<String, OrderCommand> record =
                 new ConsumerRecord<>(
                         KafkaTopicConstants.ORDER_COMMANDS, 0, 9L, SYMBOL.value(), command);
 
         consumer.onMessage(record, null, null);
 
+        // Final replayed record at offset 9 must NOT publish duplicate events, then transitions to
+        // ACTIVE
+        verifyNoInteractions(kafkaTemplate);
         assertThat(consumer.getState()).isEqualTo(EngineLifecycleState.ACTIVE);
         assertThat(readinessIndicator.isReady()).isTrue();
     }
@@ -245,12 +258,52 @@ class OrderCommandConsumerTest {
     }
 
     @Test
-    @DisplayName("onShutdown triggers synchronous snapshot for all active engines")
+    @DisplayName("onShutdown triggers synchronous snapshot with latest offset for active engines")
     void onShutdownTriggersSynchronousSnapshot() {
+        PlaceOrderCommand cmd = createPlaceOrder(UUID.randomUUID(), OrderSide.BUY, "50000", "1.0");
+        consumer.onMessage(
+                new ConsumerRecord<>(
+                        KafkaTopicConstants.ORDER_COMMANDS, 0, 7L, SYMBOL.value(), cmd),
+                null,
+                null);
+
+        consumer.onShutdown();
+
+        verify(snapshotService).saveSnapshot(argThat(snapshot -> snapshot.lastKafkaOffset() == 7L));
+    }
+
+    @Test
+    @DisplayName("onShutdown preserves restored snapshot offset and never overwrites with -1")
+    void onShutdownPreservesRestoredOffsetWhenNoNewCommandsArrived() {
+        MatchingEngineSnapshot snapshot =
+                new MatchingEngineSnapshot(
+                        MatchingEngineSnapshot.CURRENT_VERSION,
+                        SYMBOL,
+                        1000L,
+                        50L,
+                        0L,
+                        0L,
+                        0L,
+                        List.of(),
+                        List.of(),
+                        List.of(),
+                        List.of(),
+                        999L);
+        when(snapshotService.loadSnapshot(SYMBOL)).thenReturn(Optional.of(snapshot));
+        consumer.getOrCreateEngine(SYMBOL);
+
+        consumer.onShutdown();
+
+        verify(snapshotService).saveSnapshot(argThat(saved -> saved.lastKafkaOffset() == 50L));
+    }
+
+    @Test
+    @DisplayName("onShutdown skips engines with no processed or restored commands")
+    void onShutdownSkipsEnginesWithoutOffsets() {
         consumer.getOrCreateEngine(SYMBOL);
         consumer.onShutdown();
 
-        verify(snapshotService).saveSnapshot(any(MatchingEngineSnapshot.class));
+        verify(snapshotService, never()).saveSnapshot(any());
     }
 
     @Test
@@ -300,7 +353,7 @@ class OrderCommandConsumerTest {
     @Test
     @DisplayName("onMessage with null command acknowledges and returns early")
     void onMessageNullCommandAcknowledgesAndReturns() {
-        ConsumerRecord<String, com.cryptoexchange.common.command.OrderCommand> record =
+        ConsumerRecord<String, OrderCommand> record =
                 new ConsumerRecord<>(
                         KafkaTopicConstants.ORDER_COMMANDS, 0, 1L, SYMBOL.value(), null);
         Acknowledgment ack = mock(Acknowledgment.class);
@@ -593,7 +646,8 @@ class OrderCommandConsumerTest {
     @DisplayName("consumer works with null kafkaTemplate without throwing NPE")
     void consumerWorksWithNullKafkaTemplate() {
         OrderCommandConsumer consumerWithoutKafka =
-                new OrderCommandConsumer(snapshotService, readinessIndicator, null, null, 1000L);
+                new OrderCommandConsumer(
+                        snapshotService, readinessIndicator, null, null, null, 1000L);
         consumerWithoutKafka.setState(EngineLifecycleState.ACTIVE);
 
         UUID orderId = UUID.randomUUID();
@@ -611,5 +665,51 @@ class OrderCommandConsumerTest {
         consumerWithoutKafka.processCommand(cancel);
 
         assertThat(consumerWithoutKafka.getProcessedCommands()).isEqualTo(0L);
+    }
+
+    @Test
+    @DisplayName("onPartitionsAssigned transitions to ACTIVE immediately when topic is empty")
+    void onPartitionsAssignedTransitionsToActiveWhenEmptyTopic() {
+        ConsumerFactory<String, OrderCommand> factory = mock(ConsumerFactory.class);
+        Consumer<String, OrderCommand> metaConsumer = mock(Consumer.class);
+        when(factory.createConsumer()).thenReturn(metaConsumer);
+        TopicPartition tp = new TopicPartition(KafkaTopicConstants.ORDER_COMMANDS, 0);
+        when(metaConsumer.endOffsets(Set.of(tp))).thenReturn(Map.of(tp, 0L));
+        when(metaConsumer.beginningOffsets(Set.of(tp))).thenReturn(Map.of(tp, 0L));
+
+        OrderCommandConsumer consumerWithFactory =
+                new OrderCommandConsumer(
+                        snapshotService,
+                        readinessIndicator,
+                        kafkaTemplate,
+                        tradingPairRepository,
+                        factory,
+                        5L);
+        ConsumerSeekAware.ConsumerSeekCallback callback =
+                mock(ConsumerSeekAware.ConsumerSeekCallback.class);
+
+        consumerWithFactory.onPartitionsAssigned(Map.of(tp, 0L), callback);
+
+        verify(callback).seekToBeginning(KafkaTopicConstants.ORDER_COMMANDS, 0);
+        assertThat(consumerWithFactory.getState()).isEqualTo(EngineLifecycleState.ACTIVE);
+        assertThat(readinessIndicator.isReady()).isTrue();
+    }
+
+    @Test
+    @DisplayName("onContainerIdle transitions from RECOVERY to ACTIVE when consumer caught up")
+    void onContainerIdleTransitionsToActiveWhenCaughtUp() {
+        consumer.setState(EngineLifecycleState.RECOVERY);
+        Consumer<?, ?> kafkaConsumer = mock(Consumer.class);
+        TopicPartition tp = new TopicPartition(KafkaTopicConstants.ORDER_COMMANDS, 0);
+        when(kafkaConsumer.endOffsets(List.of(tp))).thenReturn(Map.of(tp, 5L));
+        when(kafkaConsumer.position(tp)).thenReturn(5L);
+
+        ListenerContainerIdleEvent event =
+                new ListenerContainerIdleEvent(
+                        new Object(), new Object(), 250L, "id", List.of(tp), kafkaConsumer, false);
+        consumer.onContainerIdle(event);
+
+        assertThat(consumer.getState()).isEqualTo(EngineLifecycleState.ACTIVE);
+        assertThat(readinessIndicator.isReady()).isTrue();
     }
 }

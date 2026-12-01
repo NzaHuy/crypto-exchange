@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.stream.LongStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -31,7 +32,7 @@ class SnapshotServiceTest {
     @BeforeEach
     void setUp() {
         objectMapper = new ObjectMapper();
-        snapshotService = new SnapshotService(objectMapper, tempDir.toString(), true, 2);
+        snapshotService = new SnapshotService(objectMapper, tempDir.toString(), true);
     }
 
     private MatchingEngineSnapshot createSampleSnapshot(long offset) {
@@ -182,10 +183,36 @@ class SnapshotServiceTest {
     @DisplayName("saveSnapshot does not write file when enabled is false")
     void saveSnapshotDisabled() {
         SnapshotService disabledService =
-                new SnapshotService(objectMapper, tempDir.toString(), false, 2);
+                new SnapshotService(objectMapper, tempDir.toString(), false);
         disabledService.saveSnapshot(createSampleSnapshot(100L));
 
         assertThat(Files.exists(tempDir.resolve("snapshot-BTC_USDT.json"))).isFalse();
+    }
+
+    @Test
+    @DisplayName("loadAllSnapshots discovers and loads valid snapshots from directory")
+    void loadAllSnapshotsDiscoversValidFiles() throws IOException {
+        snapshotService.saveSnapshot(createSampleSnapshot(300L));
+        Files.writeString(tempDir.resolve("unrelated.txt"), "ignore");
+        Files.writeString(tempDir.resolve("snapshot-BAD_SYMBOL!.json"), "ignore");
+
+        var all = snapshotService.loadAllSnapshots();
+        assertThat(all).containsKey(SYMBOL);
+        assertThat(all.get(SYMBOL).lastKafkaOffset()).isEqualTo(300L);
+    }
+
+    @Test
+    @DisplayName("concurrent saveSnapshotAsync calls for same symbol serialize safely")
+    void concurrentSaveSnapshotAsyncIsSafe() {
+        List<CompletableFuture<Void>> futures =
+                LongStream.rangeClosed(1L, 10L)
+                        .mapToObj(i -> snapshotService.saveSnapshotAsync(createSampleSnapshot(i)))
+                        .toList();
+        CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new)).join();
+
+        Optional<MatchingEngineSnapshot> loadedOpt = snapshotService.loadSnapshot(SYMBOL);
+        assertThat(loadedOpt).isPresent();
+        assertThat(loadedOpt.get().lastKafkaOffset()).isBetween(1L, 10L);
     }
 
     @Test
@@ -193,6 +220,5 @@ class SnapshotServiceTest {
     void gettersReturnConfiguredValues() {
         assertThat(snapshotService.getSnapshotDirectory()).isEqualTo(tempDir);
         assertThat(snapshotService.isEnabled()).isTrue();
-        assertThat(snapshotService.getRetentionCount()).isEqualTo(2);
     }
 }

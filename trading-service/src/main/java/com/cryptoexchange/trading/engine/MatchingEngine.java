@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 /**
  * Deterministic single-threaded matching engine per trading pair using price-time priority.
@@ -52,6 +53,7 @@ public final class MatchingEngine {
     private long tradeSequence;
     private long orderSequence;
     private long lastTradedPrice;
+    private long lastEventTimestamp;
     private final Map<UUID, Long> externalOrderIdToInternalId = new HashMap<>();
     private final ArrayDeque<Order> triggerQueue = new ArrayDeque<>();
 
@@ -286,6 +288,9 @@ public final class MatchingEngine {
                             + takerOrder.getSymbol()
                             + " does not match engine symbol "
                             + this.symbol);
+        }
+        if (takerOrder.getTimestamp() > this.lastEventTimestamp) {
+            this.lastEventTimestamp = takerOrder.getTimestamp();
         }
 
         // Handle conditional STOP_LIMIT placement
@@ -566,16 +571,13 @@ public final class MatchingEngine {
                     UUID.nameUUIDFromBytes(
                             (this.symbol.value() + ":trade-event:" + this.tradeSequence)
                                     .getBytes(StandardCharsets.UTF_8));
-            UUID tradeId =
-                    UUID.nameUUIDFromBytes(
-                            (this.symbol.value() + ":trade:" + this.tradeSequence)
-                                    .getBytes(StandardCharsets.UTF_8));
             Instant tradeTimestamp =
                     (takerOrder.getTriggerTimestamp() != null)
                             ? takerOrder.getTriggerTimestamp()
                             : ((takerOrder.getTimestamp() > 0)
                                     ? Instant.ofEpochMilli(takerOrder.getTimestamp())
                                     : Instant.EPOCH);
+            UUID tradeId = deterministicTradeId(tradeTimestamp);
 
             TradeExecutedEvent tradeEvent =
                     new TradeExecutedEvent(
@@ -634,12 +636,42 @@ public final class MatchingEngine {
     }
 
     /**
-     * Captures a point-in-time snapshot of this matching engine state.
+     * Generates a deterministic RFC 9562 UUID v7 from the deterministic message trade timestamp,
+     * symbol, and monotonic {@code tradeSequence} for sequential database B-tree indexing without
+     * wall-clock or random entropy.
+     */
+    private UUID deterministicTradeId(Instant tradeTimestamp) {
+        long unixTsMs = Math.max(0L, tradeTimestamp.toEpochMilli()) & 0xFFFF_FFFF_FFFFL;
+        UUID hashUuid =
+                UUID.nameUUIDFromBytes(
+                        (this.symbol.value() + ":trade:" + this.tradeSequence)
+                                .getBytes(StandardCharsets.UTF_8));
+        long msb = (unixTsMs << 16) | 0x7000L | (this.tradeSequence & 0x0FFFL);
+        long lsb =
+                (hashUuid.getLeastSignificantBits() & 0x3FFF_FFFF_FFFF_FFFFL)
+                        | 0x8000_0000_0000_0000L;
+        return new UUID(msb, lsb);
+    }
+
+    /**
+     * Captures a deterministic point-in-time snapshot of this matching engine state using the last
+     * processed deterministic message timestamp.
      *
      * @param lastKafkaOffset the Kafka consumer offset corresponding to this state
      * @return immutable MatchingEngineSnapshot
      */
     public MatchingEngineSnapshot takeSnapshot(long lastKafkaOffset) {
+        return takeSnapshot(lastKafkaOffset, this.lastEventTimestamp);
+    }
+
+    /**
+     * Captures a point-in-time snapshot of this matching engine state with an explicit timestamp.
+     *
+     * @param lastKafkaOffset the Kafka consumer offset corresponding to this state
+     * @param snapshotTimestamp deterministic snapshot timestamp in epoch milliseconds
+     * @return immutable MatchingEngineSnapshot
+     */
+    public MatchingEngineSnapshot takeSnapshot(long lastKafkaOffset, long snapshotTimestamp) {
         List<RestingOrderDto> bids = toRestingOrderDtos(orderBook.getRestingOrders(OrderSide.BUY));
         List<RestingOrderDto> asks = toRestingOrderDtos(orderBook.getRestingOrders(OrderSide.SELL));
         List<RestingOrderDto> stopBids =
@@ -650,7 +682,7 @@ public final class MatchingEngine {
         return new MatchingEngineSnapshot(
                 MatchingEngineSnapshot.CURRENT_VERSION,
                 this.symbol,
-                System.currentTimeMillis(),
+                snapshotTimestamp,
                 lastKafkaOffset,
                 this.tradeSequence,
                 this.orderSequence,
@@ -687,25 +719,18 @@ public final class MatchingEngine {
         this.tradeSequence = snapshot.tradeSequence();
         this.orderSequence = snapshot.orderSequence();
         this.lastTradedPrice = snapshot.lastTradedPrice();
+        this.lastEventTimestamp = snapshot.snapshotTimestamp();
 
-        for (RestingOrderDto dto : snapshot.bids()) {
+        restoreOrders(snapshot.bids(), orderBook::restoreOrder);
+        restoreOrders(snapshot.asks(), orderBook::restoreOrder);
+        restoreOrders(snapshot.stopBids(), stopOrderBook::restoreOrder);
+        restoreOrders(snapshot.stopAsks(), stopOrderBook::restoreOrder);
+    }
+
+    private void restoreOrders(List<RestingOrderDto> dtos, Consumer<Order> bookRestorer) {
+        for (RestingOrderDto dto : dtos) {
             Order order = toOrder(dto);
-            orderBook.restoreOrder(order);
-            externalOrderIdToInternalId.put(order.getExternalOrderId(), order.getOrderId());
-        }
-        for (RestingOrderDto dto : snapshot.asks()) {
-            Order order = toOrder(dto);
-            orderBook.restoreOrder(order);
-            externalOrderIdToInternalId.put(order.getExternalOrderId(), order.getOrderId());
-        }
-        for (RestingOrderDto dto : snapshot.stopBids()) {
-            Order order = toOrder(dto);
-            stopOrderBook.restoreOrder(order);
-            externalOrderIdToInternalId.put(order.getExternalOrderId(), order.getOrderId());
-        }
-        for (RestingOrderDto dto : snapshot.stopAsks()) {
-            Order order = toOrder(dto);
-            stopOrderBook.restoreOrder(order);
+            bookRestorer.accept(order);
             externalOrderIdToInternalId.put(order.getExternalOrderId(), order.getOrderId());
         }
     }

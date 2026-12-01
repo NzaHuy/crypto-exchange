@@ -275,6 +275,33 @@ class OrderTest {
     }
 
     @Test
+    @DisplayName("restore permits LIMIT order originating from triggered STOP_LIMIT with stopPrice")
+    void restoreTriggeredStopLimitOrderSuccess() {
+        UUID extId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        Order order =
+                Order.restore(
+                        43L,
+                        extId,
+                        userId,
+                        SYMBOL,
+                        OrderSide.SELL,
+                        OrderType.LIMIT,
+                        TimeInForce.GTC,
+                        50_000L,
+                        50_500L,
+                        100L,
+                        40L,
+                        OrderStatus.PARTIALLY_FILLED,
+                        123456790L);
+
+        assertThat(order.getType()).isEqualTo(OrderType.LIMIT);
+        assertThat(order.getStopPrice()).isEqualTo(50_500L);
+        assertThat(order.getRemainingQuantity()).isEqualTo(40L);
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.PARTIALLY_FILLED);
+    }
+
+    @Test
     @DisplayName("restore rejects invalid remaining quantity")
     void restoreOrderValidatesRemainingQuantity() {
         UUID extId = UUID.randomUUID();
