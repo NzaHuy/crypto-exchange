@@ -631,4 +631,29 @@ class WebSocketSubscriptionRegistryTest {
         assertThat(overflowSent).isFalse();
         assertThat(registry.isSessionRegistered("session-slow")).isFalse();
     }
+
+    @Test
+    @DisplayName("hasSubscribers should return true only when active subscribers exist")
+    void hasSubscribers_shouldTrackActiveSubscriptions() {
+        assertThat(registry.hasSubscribers(null)).isFalse();
+        assertThat(registry.hasSubscribers("  ")).isFalse();
+        assertThat(registry.hasSubscribers("account@order")).isFalse();
+        assertThat(registry.hasSubscribers("btcusdt@trade")).isFalse();
+
+        registry.registerSession("session-sub");
+        assertThat(registry.hasSubscribers("btcusdt@trade")).isFalse();
+
+        registry.subscribe("session-sub", List.of("btcusdt@trade"));
+        assertThat(registry.hasSubscribers("btcusdt@trade")).isTrue();
+        assertThat(registry.hasSubscribers("BTCUSDT@TRADE")).isTrue();
+
+        registry.unsubscribe("session-sub", List.of("btcusdt@trade"));
+        assertThat(registry.hasSubscribers("btcusdt@trade")).isFalse();
+
+        registry.subscribe("session-sub", List.of("ethusdt@ticker"));
+        assertThat(registry.hasSubscribers("ethusdt@ticker")).isTrue();
+
+        registry.unregisterSession("session-sub");
+        assertThat(registry.hasSubscribers("ethusdt@ticker")).isFalse();
+    }
 }

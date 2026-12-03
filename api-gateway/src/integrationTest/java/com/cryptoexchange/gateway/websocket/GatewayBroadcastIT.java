@@ -1,0 +1,364 @@
+package com.cryptoexchange.gateway.websocket;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.cryptoexchange.common.constant.KafkaTopicConstants;
+import com.cryptoexchange.common.enums.CandleInterval;
+import com.cryptoexchange.common.enums.OrderSide;
+import com.cryptoexchange.common.enums.OrderStatus;
+import com.cryptoexchange.common.event.CandleUpdateEvent;
+import com.cryptoexchange.common.event.TickerUpdateEvent;
+import com.cryptoexchange.common.event.TradeExecutedEvent;
+import com.cryptoexchange.common.event.TradeParticipant;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import java.math.BigDecimal;
+import java.net.URI;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Collection;
+import java.util.UUID;
+import org.apache.kafka.clients.admin.NewTopic;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
+import org.springframework.kafka.config.TopicBuilder;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.listener.MessageListenerContainer;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.web.reactive.socket.client.ReactorNettyWebSocketClient;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.kafka.KafkaContainer;
+
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@Import(GatewayBroadcastIT.KafkaTopicTestConfiguration.class)
+@Testcontainers
+class GatewayBroadcastIT {
+
+    private static KeyPair testKeyPair;
+
+    @Container static final KafkaContainer KAFKA = new KafkaContainer("apache/kafka:3.8.0");
+
+    @LocalServerPort private int port;
+
+    @Autowired private KafkaTemplate<String, String> kafkaTemplate;
+    @Autowired private KafkaListenerEndpointRegistry listenerEndpointRegistry;
+
+    private ObjectMapper objectMapper;
+    private ReactorNettyWebSocketClient client;
+    private URI wsUri;
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class KafkaTopicTestConfiguration {
+
+        @Bean
+        NewTopic tradesTopic() {
+            return TopicBuilder.name(KafkaTopicConstants.TRADES).partitions(1).replicas(1).build();
+        }
+
+        @Bean
+        NewTopic marketDataTicksTopic() {
+            return TopicBuilder.name(KafkaTopicConstants.MARKET_DATA_TICKS)
+                    .partitions(1)
+                    .replicas(1)
+                    .build();
+        }
+    }
+
+    @BeforeAll
+    static void generateKeys() throws Exception {
+        KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
+        kpg.initialize(2048);
+        testKeyPair = kpg.generateKeyPair();
+    }
+
+    @DynamicPropertySource
+    static void configureProperties(DynamicPropertyRegistry registry) {
+        registry.add("spring.kafka.bootstrap-servers", KAFKA::getBootstrapServers);
+        registry.add("spring.kafka.listener.auto-startup", () -> "true");
+        registry.add("jwt.public-key", () -> TestJwtUtils.toPem(testKeyPair.getPublic()));
+        registry.add("jwt.issuer", () -> "crypto-exchange");
+    }
+
+    @BeforeEach
+    void setUp() throws InterruptedException {
+        objectMapper = new ObjectMapper();
+        objectMapper.registerModule(new JavaTimeModule());
+        client = new ReactorNettyWebSocketClient();
+        wsUri = URI.create("ws://localhost:" + port + "/ws");
+        awaitKafkaConsumersReady();
+    }
+
+    @Test
+    @DisplayName(
+            "Should subscribe to btcusdt@trade and btc_usdt@trade, receive trade produced on"
+                    + " Kafka, and verify Binance format")
+    void subscribeTrade_produceKafkaTrade_shouldDeliverBinanceTradeMessage() throws Exception {
+        try (TestWebSocketClientSession wsBinance = new TestWebSocketClientSession(client, wsUri);
+                TestWebSocketClientSession wsCanonical =
+                        new TestWebSocketClientSession(client, wsUri)) {
+            // 1. Subscribe clients to btcusdt@trade and btc_usdt@trade
+            wsBinance.send("{\"method\":\"SUBSCRIBE\",\"params\":[\"btcusdt@trade\"],\"id\":1}");
+            JsonNode ackBinance = objectMapper.readTree(wsBinance.receive(5));
+            assertThat(ackBinance.get("id").asLong()).isEqualTo(1L);
+            assertThat(ackBinance.get("result").isNull()).isTrue();
+
+            wsCanonical.send("{\"method\":\"SUBSCRIBE\",\"params\":[\"btc_usdt@trade\"],\"id\":1}");
+            JsonNode ackCanonical = objectMapper.readTree(wsCanonical.receive(5));
+            assertThat(ackCanonical.get("id").asLong()).isEqualTo(1L);
+            assertThat(ackCanonical.get("result").isNull()).isTrue();
+
+            // 2. Produce TradeExecutedEvent to trading.trades
+            Instant tradeTime = Instant.ofEpochMilli(1700000001000L);
+            TradeExecutedEvent tradeEvent =
+                    createTradeEvent(
+                            "BTC_USDT",
+                            tradeTime,
+                            8899L,
+                            new BigDecimal("65000.50"),
+                            new BigDecimal("0.25000"));
+
+            kafkaTemplate
+                    .send(
+                            KafkaTopicConstants.TRADES,
+                            "BTC_USDT",
+                            objectMapper.writeValueAsString(tradeEvent))
+                    .get();
+
+            // 3. Receive and verify Binance trade message on both subscriptions
+            assertTradePayload(wsBinance.receive(10), "btcusdt@trade");
+            assertTradePayload(wsCanonical.receive(10), "btc_usdt@trade");
+        }
+    }
+
+    @Test
+    @DisplayName(
+            "Should subscribe to btcusdt@ticker, receive ticker produced on Kafka, and ignore"
+                    + " candle events")
+    void subscribeTicker_produceKafkaTickerAndCandle_shouldDeliverOnlyTicker() throws Exception {
+        try (TestWebSocketClientSession ws = new TestWebSocketClientSession(client, wsUri)) {
+            ws.send("{\"method\":\"SUBSCRIBE\",\"params\":[\"btcusdt@ticker\"],\"id\":2}");
+            assertThat(ws.receive(5)).isNotNull();
+
+            // Produce CandleUpdateEvent to marketdata.ticks -> must be ignored safely
+            CandleUpdateEvent candleEvent =
+                    new CandleUpdateEvent(
+                            UUID.randomUUID(),
+                            Instant.now(),
+                            "trace-it-candle",
+                            "BTC_USDT",
+                            CandleInterval.ONE_MINUTE,
+                            Instant.now().minusSeconds(60),
+                            Instant.now(),
+                            new BigDecimal("64500.00"),
+                            new BigDecimal("65500.00"),
+                            new BigDecimal("64000.00"),
+                            new BigDecimal("65000.00"),
+                            new BigDecimal("15.2"),
+                            false);
+            kafkaTemplate
+                    .send(
+                            KafkaTopicConstants.MARKET_DATA_TICKS,
+                            "BTC_USDT",
+                            objectMapper.writeValueAsString(candleEvent))
+                    .get();
+
+            // Produce TickerUpdateEvent to marketdata.ticks -> must be delivered
+            Instant tickerTime = Instant.ofEpochMilli(1700000002000L);
+            TickerUpdateEvent tickerEvent = createTickerEvent("BTC_USDT", tickerTime);
+            kafkaTemplate
+                    .send(
+                            KafkaTopicConstants.MARKET_DATA_TICKS,
+                            "BTC_USDT",
+                            objectMapper.writeValueAsString(tickerEvent))
+                    .get();
+
+            String wsMessage = ws.receive(10);
+            assertThat(wsMessage).isNotNull();
+
+            JsonNode root = objectMapper.readTree(wsMessage);
+            assertThat(root.get("stream").asText()).isEqualTo("btcusdt@ticker");
+
+            JsonNode data = root.get("data");
+            assertThat(data.get("e").asText()).isEqualTo("24hrTicker");
+            assertThat(data.get("E").asLong()).isEqualTo(1700000002000L);
+            assertThat(data.get("s").asText()).isEqualTo("BTCUSDT");
+            assertThat(data.get("c").asText()).isEqualTo("65000.00");
+            assertThat(data.get("o").asText()).isEqualTo("63500.00");
+            assertThat(data.get("p").asText()).isEqualTo("1500.00");
+            assertThat(data.get("P").asText()).isEqualTo("2.36");
+            assertThat(data.get("h").asText()).isEqualTo("66000.00");
+            assertThat(data.get("l").asText()).isEqualTo("63500.00");
+            assertThat(data.get("v").asText()).isEqualTo("10000.5");
+            assertThat(data.get("q").asText()).isEqualTo("650032500.00");
+        }
+    }
+
+    @Test
+    @DisplayName("Should isolate trade and ticker deliveries to matching stream subscriptions only")
+    void unsubscribedStreams_produceTradeAndTicker_shouldIsolateToMatchingSubscribers()
+            throws Exception {
+        try (TestWebSocketClientSession wsTradeOnly =
+                        new TestWebSocketClientSession(client, wsUri);
+                TestWebSocketClientSession wsTickerOnly =
+                        new TestWebSocketClientSession(client, wsUri)) {
+            wsTradeOnly.send("{\"method\":\"SUBSCRIBE\",\"params\":[\"btcusdt@trade\"],\"id\":3}");
+            assertThat(wsTradeOnly.receive(5)).isNotNull();
+
+            wsTickerOnly.send(
+                    "{\"method\":\"SUBSCRIBE\",\"params\":[\"btcusdt@ticker\"],\"id\":4}");
+            assertThat(wsTickerOnly.receive(5)).isNotNull();
+
+            // Produce ETH_USDT trade and ticker -> neither client should receive them
+            TradeExecutedEvent ethTrade =
+                    createTradeEvent(
+                            "ETH_USDT",
+                            Instant.now(),
+                            5001L,
+                            new BigDecimal("3500.00"),
+                            new BigDecimal("1.0"));
+            kafkaTemplate
+                    .send(
+                            KafkaTopicConstants.TRADES,
+                            "ETH_USDT",
+                            objectMapper.writeValueAsString(ethTrade))
+                    .get();
+
+            TickerUpdateEvent ethTicker = createTickerEvent("ETH_USDT", Instant.now());
+            kafkaTemplate
+                    .send(
+                            KafkaTopicConstants.MARKET_DATA_TICKS,
+                            "ETH_USDT",
+                            objectMapper.writeValueAsString(ethTicker))
+                    .get();
+
+            assertThat(wsTradeOnly.receive(1)).isNull();
+            assertThat(wsTickerOnly.receive(1)).isNull();
+        }
+    }
+
+    private void awaitKafkaConsumersReady() throws InterruptedException {
+        Collection<MessageListenerContainer> containers =
+                listenerEndpointRegistry.getListenerContainers();
+        assertThat(containers).hasSize(2);
+        for (MessageListenerContainer container : containers) {
+            assertThat(container.getGroupId()).isEqualTo("gateway-broadcast");
+        }
+
+        long deadlineNanos = System.nanoTime() + Duration.ofSeconds(15).toNanos();
+        while (System.nanoTime() < deadlineNanos) {
+            boolean allReady =
+                    containers.stream()
+                            .allMatch(
+                                    c ->
+                                            c.isRunning()
+                                                    && c.getAssignedPartitions() != null
+                                                    && !c.getAssignedPartitions().isEmpty()
+                                                    && hasCompletedInitialFetch(c));
+            if (allReady) {
+                return;
+            }
+            Thread.sleep(50);
+        }
+        throw new AssertionError("Kafka listener containers did not complete initial assignment");
+    }
+
+    private static boolean hasCompletedInitialFetch(MessageListenerContainer container) {
+        return container.metrics().values().stream()
+                .flatMap(m -> m.entrySet().stream())
+                .anyMatch(
+                        entry ->
+                                "fetch-total".equals(entry.getKey().name())
+                                        && entry.getValue().metricValue() instanceof Number count
+                                        && count.doubleValue() >= 1.0);
+    }
+
+    private void assertTradePayload(String wsMessage, String expectedStream) throws Exception {
+        assertThat(wsMessage).isNotNull();
+        JsonNode root = objectMapper.readTree(wsMessage);
+        assertThat(root.get("stream").asText()).isEqualTo(expectedStream);
+
+        JsonNode data = root.get("data");
+        assertThat(data.get("e").asText()).isEqualTo("trade");
+        assertThat(data.get("E").asLong()).isEqualTo(1700000001000L);
+        assertThat(data.get("s").asText()).isEqualTo("BTCUSDT");
+        assertThat(data.get("t").asLong()).isEqualTo(8899L);
+        assertThat(data.get("p").asText()).isEqualTo("65000.50");
+        assertThat(data.get("q").asText()).isEqualTo("0.25000");
+        assertThat(data.get("T").asLong()).isEqualTo(1700000001000L);
+        assertThat(data.get("m").asBoolean()).isTrue();
+        assertThat(data.get("M").asBoolean()).isTrue();
+        // Verify sensitive user IDs and order IDs are not present
+        assertThat(data.has("b")).isFalse();
+        assertThat(data.has("a")).isFalse();
+    }
+
+    private static TradeExecutedEvent createTradeEvent(
+            String symbol,
+            Instant tradeTime,
+            long tradeSequence,
+            BigDecimal price,
+            BigDecimal quantity) {
+        TradeParticipant maker =
+                new TradeParticipant(
+                        UUID.randomUUID(),
+                        UUID.randomUUID(),
+                        OrderSide.BUY,
+                        BigDecimal.ZERO,
+                        "USDT",
+                        OrderStatus.FILLED,
+                        quantity,
+                        price,
+                        BigDecimal.ZERO);
+        TradeParticipant taker =
+                new TradeParticipant(
+                        UUID.randomUUID(),
+                        UUID.randomUUID(),
+                        OrderSide.SELL,
+                        BigDecimal.ZERO,
+                        "USDT",
+                        OrderStatus.FILLED,
+                        quantity,
+                        price,
+                        BigDecimal.ZERO);
+        return new TradeExecutedEvent(
+                UUID.randomUUID(),
+                tradeTime,
+                "trace-it-trade",
+                UUID.randomUUID(),
+                symbol,
+                price,
+                quantity,
+                tradeSequence,
+                maker,
+                taker);
+    }
+
+    private static TickerUpdateEvent createTickerEvent(String symbol, Instant timestamp) {
+        return new TickerUpdateEvent(
+                UUID.randomUUID(),
+                timestamp,
+                "trace-it-ticker",
+                symbol,
+                new BigDecimal("65000.00"),
+                new BigDecimal("1500.00"),
+                new BigDecimal("2.36"),
+                new BigDecimal("66000.00"),
+                new BigDecimal("63500.00"),
+                new BigDecimal("10000.5"),
+                new BigDecimal("650032500.00"));
+    }
+}

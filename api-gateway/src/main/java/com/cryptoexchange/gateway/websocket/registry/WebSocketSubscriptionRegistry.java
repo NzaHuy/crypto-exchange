@@ -25,6 +25,8 @@ public interface WebSocketSubscriptionRegistry {
 
     <T> void broadcast(String stream, T data);
 
+    boolean hasSubscribers(String stream);
+
     <T> void broadcastUser(String userId, String stream, T data);
 
     void authenticateSession(String sessionId, String userId);

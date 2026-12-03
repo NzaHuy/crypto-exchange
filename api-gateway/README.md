@@ -143,19 +143,26 @@ The `/ws` endpoint implements the [JSON-RPC 2.0 specification](https://www.jsonr
 
 ### Market Data Stream Broadcast
 
-Broadcast messages emitted to clients wrap event payloads in a standard envelope:
+`WebSocketBroadcastConsumer` subscribes to Kafka topics `trading.trades` and `marketdata.ticks` using consumer group `gateway-broadcast`, transforms `TradeExecutedEvent` and `TickerUpdateEvent` payloads into Binance-compatible schemas (omitting internal user IDs, order IDs, and fee breakdowns), and fans out messages to matching WebSocket subscribers in `{stream, data}` wrapper format:
 
 ```json
 {
   "stream": "btcusdt@trade",
   "data": {
-    "symbol": "BTCUSDT",
-    "price": "67500.50",
-    "quantity": "0.125",
-    "timestamp": 1727254500000
+    "e": "trade",
+    "E": 1727254500000,
+    "s": "BTCUSDT",
+    "t": 8899,
+    "p": "67500.50",
+    "q": "0.125",
+    "T": 1727254500000,
+    "m": true,
+    "M": true
   }
 }
 ```
+
+Ticker updates on `btcusdt@ticker` wrap a `24hrTicker` payload containing `e`, `E`, `s`, `c`, `o`, `p`, `P`, `h`, `l`, `v`, and `q`.
 
 ---
 
@@ -243,13 +250,16 @@ Configuration is defined in `application.yml` and bound to typed Java records.
 | `gateway.routes.wallet-service-url` | `http://wallet-service:8083` | Ledger and wallet microservice URI |
 | `gateway.routes.market-data-service-url` | `http://market-data-service:8084` | Market data REST URI |
 
-### WebSocket & Security Properties (`GatewayWebSocketProperties` & `GatewayJwtProperties`)
+### WebSocket, Kafka Broadcast & Security Properties (`GatewayWebSocketProperties` & `GatewayJwtProperties`)
 
 | Property | Default Value | Description |
 | :--- | :--- | :--- |
 | `gateway.websocket.max-subscriptions-per-connection` | `50` | Maximum active subscriptions per client connection |
 | `gateway.websocket.buffer-capacity` | `512` | Per-session outbound reactive buffer capacity |
 | `gateway.websocket.max-control-messages-per-second` | `5` | Maximum sliding-window control messages / sec |
+| `spring.kafka.bootstrap-servers` | `localhost:9092` | Kafka broker bootstrap servers (`SPRING_KAFKA_BOOTSTRAP_SERVERS`) |
+| `spring.kafka.consumer.group-id` | `gateway-broadcast` | Kafka consumer group ID for public market data broadcast |
+| `spring.kafka.listener.observation-enabled` | `true` | Propagates W3C `traceparent` observation context on Kafka consumption |
 | `jwt.public-key` | *Embedded Public Key* | RS256 public key (PEM) for validating JWT signatures |
 | `jwt.issuer` | `crypto-exchange` | Expected JWT issuer claim |
 
