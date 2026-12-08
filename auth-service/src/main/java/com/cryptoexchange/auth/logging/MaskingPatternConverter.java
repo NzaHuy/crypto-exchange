@@ -15,9 +15,9 @@ public class MaskingPatternConverter extends CompositeConverter<ILoggingEvent> {
 
     private static final Pattern SENSITIVE_KV_PATTERN =
             Pattern.compile(
-                    "(?i)(\"(?:password|passwd|pwd|accessToken|refreshToken|tokenHash|rawRefreshToken|secret|totp|secretEncrypted|backupCode|backupCodes|qrCodeUri)\"\\s*[:=]\\s*\")([^\"]+)(\")|"
+                    "(?i)(\"(?:password|passwd|pwd|accessToken|refreshToken|tokenHash|rawRefreshToken|secret|totp|totpCode|secretEncrypted|backupCode|backupCodes|qrCodeUri)\"\\s*[:=]\\s*\")([^\"]+)(\")|"
                             + "(\"(?:backupCodes)\"\\s*[:=]\\s*\\[)([^\\]]*)(\\])|"
-                            + "((?:password|passwd|pwd|accessToken|refreshToken|tokenHash|rawRefreshToken|secret|totp|secretEncrypted|backupCode|backupCodes|qrCodeUri)\\s*[=:]\\s*)([^,\\s}\\]&]+)");
+                            + "((?:password|passwd|pwd|accessToken|refreshToken|tokenHash|rawRefreshToken|secret|totp|totpCode|secretEncrypted|backupCode|backupCodes|qrCodeUri)\\s*[=:]\\s*)([^,\\s}\\]&]+)");
 
     private static final Pattern BEARER_PATTERN =
             Pattern.compile(
