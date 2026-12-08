@@ -359,10 +359,12 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
         // its live domain events are not suppressed.
         maybeTransitionToActiveOnLiveOffset(partition, offset);
 
-        // Process while still in RECOVERY if this is the final historical record; transition to
+        boolean publishEvents = isPartitionActive(partition);
+
+        // Process while still in RECOVERY if this partition is still replaying; transition to
         // ACTIVE happens strictly AFTER processing so replayed commands never emit duplicate
         // events.
-        processCommand(command);
+        processCommand(command, publishEvents);
 
         this.enginePartitions.put(command.symbol(), record.partition());
         this.engineLatestOffsets.put(command.symbol(), offset);
@@ -452,10 +454,8 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
             if (watermark == null) {
                 transitionToActive("ACTIVE: Engine caught up before live offset " + offset);
             } else {
-                partitionCaughtUp.put(partition, true);
-                if (allAssignedPartitionsCaughtUp()) {
-                    transitionToActive("ACTIVE: Engine caught up before live offset " + offset);
-                }
+                markPartitionCaughtUp(
+                        partition, "ACTIVE: Engine caught up before live offset " + offset);
             }
         }
     }
@@ -473,11 +473,20 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
             return;
         }
         if (processedOffset >= watermark - 1L) {
-            partitionCaughtUp.put(partition, true);
-            if (allAssignedPartitionsCaughtUp()) {
-                transitionToActive("ACTIVE: Engine ready at offset " + processedOffset);
-            }
+            markPartitionCaughtUp(partition, "ACTIVE: Engine ready at offset " + processedOffset);
         }
+    }
+
+    private void markPartitionCaughtUp(TopicPartition partition, String activeMessage) {
+        partitionCaughtUp.put(partition, true);
+        if (allAssignedPartitionsCaughtUp()) {
+            transitionToActive(activeMessage);
+        }
+    }
+
+    private boolean isPartitionActive(TopicPartition partition) {
+        return this.state == EngineLifecycleState.ACTIVE
+                || Boolean.TRUE.equals(partitionCaughtUp.get(partition));
     }
 
     private boolean allAssignedPartitionsCaughtUp() {
@@ -498,6 +507,10 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
     }
 
     public void processCommand(OrderCommand command) {
+        processCommand(command, this.state == EngineLifecycleState.ACTIVE);
+    }
+
+    public void processCommand(OrderCommand command, boolean publishEvents) {
         MatchingEngine engine = getOrCreateEngine(command.symbol());
 
         if (command instanceof PlaceOrderCommand placeCmd) {
@@ -505,12 +518,12 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
             Order order = toOrder(placeCmd, internalOrderId);
             MatchResult result = engine.processOrder(order);
 
-            if (this.state == EngineLifecycleState.ACTIVE) {
+            if (publishEvents) {
                 publishEvents(placeCmd, result);
             }
         } else if (command instanceof CancelOrderCommand cancelCmd) {
             Order cancelled = engine.cancelOrder(cancelCmd.orderId());
-            if (this.state == EngineLifecycleState.ACTIVE && cancelled != null) {
+            if (publishEvents && cancelled != null) {
                 publishCancelEvent(cancelCmd, cancelled);
             }
         }

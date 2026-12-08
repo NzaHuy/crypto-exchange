@@ -217,7 +217,7 @@ class SnapshotRecoveryIT extends AbstractTradingIT {
         try (KafkaConsumer<String, String> eventConsumer =
                 createStringConsumer("it-events-verifier")) {
             eventConsumer.subscribe(Collections.singletonList(KafkaTopicConstants.ORDER_EVENTS));
-            drainRecords(eventConsumer);
+            assertThat(drainRecords(eventConsumer)).isNotNegative();
 
             EngineReadinessIndicator recoveredReadiness = new EngineReadinessIndicator();
             OrderCommandConsumer recoveredConsumer =
@@ -340,11 +340,14 @@ class SnapshotRecoveryIT extends AbstractTradingIT {
                         StringDeserializer.class));
     }
 
-    private static void drainRecords(KafkaConsumer<String, String> consumer) {
+    private static int drainRecords(KafkaConsumer<String, String> consumer) {
+        int drained = 0;
         ConsumerRecords<String, String> polled;
         do {
             polled = consumer.poll(Duration.ofMillis(300));
+            drained += polled.count();
         } while (!polled.isEmpty());
+        return drained;
     }
 
     private static List<ConsumerRecord<String, String>> pollForRecords(

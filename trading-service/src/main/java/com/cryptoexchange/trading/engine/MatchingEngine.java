@@ -14,14 +14,13 @@ import com.cryptoexchange.trading.orderbook.OrderBook;
 import com.cryptoexchange.trading.orderbook.StopOrderBook;
 import com.cryptoexchange.trading.snapshot.MatchingEngineSnapshot;
 import com.cryptoexchange.trading.snapshot.RestingOrderDto;
+import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -54,7 +53,8 @@ public final class MatchingEngine {
     private long orderSequence;
     private long lastTradedPrice;
     private long lastEventTimestamp;
-    private final Map<UUID, Long> externalOrderIdToInternalId = new HashMap<>();
+    private final Object2LongOpenHashMap<UUID> externalOrderIdToInternalId =
+            new Object2LongOpenHashMap<>();
     private final ArrayDeque<Order> triggerQueue = new ArrayDeque<>();
 
     /**
@@ -213,6 +213,7 @@ public final class MatchingEngine {
         this.orderSequence = initialOrderSequence;
         this.lastTradedPrice = initialLastTradedPrice;
         this.slippageBps = slippageBps;
+        this.externalOrderIdToInternalId.defaultReturnValue(-1L);
         this.maxTriggerCascade = maxTriggerCascade;
     }
 
@@ -384,11 +385,11 @@ public final class MatchingEngine {
         if (externalOrderId == null) {
             return null;
         }
-        Long internalOrderId = externalOrderIdToInternalId.get(externalOrderId);
-        if (internalOrderId == null) {
+        long internalOrderId = externalOrderIdToInternalId.getLong(externalOrderId);
+        if (internalOrderId < 0L) {
             return null;
         }
-        return cancelOrder(internalOrderId.longValue());
+        return cancelOrder(internalOrderId);
     }
 
     private void drainTriggeredOrders(Instant tradeTimestamp) {
@@ -399,13 +400,11 @@ public final class MatchingEngine {
 
     private OrderTriggeredEvent createOrderTriggeredEvent(Order order, Instant triggerTimestamp) {
         UUID eventId =
-                UUID.nameUUIDFromBytes(
-                        (this.symbol.value()
-                                        + ":trigger-event:"
-                                        + order.getExternalOrderId()
-                                        + ":"
-                                        + triggerTimestamp.toEpochMilli())
-                                .getBytes(StandardCharsets.UTF_8));
+                deterministicUuid(
+                        "trigger-event:"
+                                + order.getExternalOrderId()
+                                + ":"
+                                + triggerTimestamp.toEpochMilli());
         BigDecimal priceBd = FixedPoint.toBigDecimal(order.getPrice());
         BigDecimal quantityBd = FixedPoint.toBigDecimal(order.getInitialQuantity());
         BigDecimal stopPriceBd = FixedPoint.toBigDecimal(order.getStopPrice());
@@ -567,10 +566,7 @@ public final class MatchingEngine {
             this.tradeSequence++;
             this.lastTradedPrice = executionPrice;
 
-            UUID eventId =
-                    UUID.nameUUIDFromBytes(
-                            (this.symbol.value() + ":trade-event:" + this.tradeSequence)
-                                    .getBytes(StandardCharsets.UTF_8));
+            UUID eventId = deterministicUuid("trade-event:" + this.tradeSequence);
             Instant tradeTimestamp =
                     (takerOrder.getTriggerTimestamp() != null)
                             ? takerOrder.getTriggerTimestamp()
@@ -642,15 +638,17 @@ public final class MatchingEngine {
      */
     private UUID deterministicTradeId(Instant tradeTimestamp) {
         long unixTsMs = Math.max(0L, tradeTimestamp.toEpochMilli()) & 0xFFFF_FFFF_FFFFL;
-        UUID hashUuid =
-                UUID.nameUUIDFromBytes(
-                        (this.symbol.value() + ":trade:" + this.tradeSequence)
-                                .getBytes(StandardCharsets.UTF_8));
+        UUID hashUuid = deterministicUuid("trade:" + this.tradeSequence);
         long msb = (unixTsMs << 16) | 0x7000L | (this.tradeSequence & 0x0FFFL);
         long lsb =
                 (hashUuid.getLeastSignificantBits() & 0x3FFF_FFFF_FFFF_FFFFL)
                         | 0x8000_0000_0000_0000L;
         return new UUID(msb, lsb);
+    }
+
+    private UUID deterministicUuid(String suffix) {
+        return UUID.nameUUIDFromBytes(
+                (this.symbol.value() + ":" + suffix).getBytes(StandardCharsets.UTF_8));
     }
 
     /**

@@ -6,8 +6,10 @@ import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import com.cryptoexchange.common.command.CancelOrderCommand;
@@ -977,5 +979,64 @@ class OrderCommandConsumerTest {
                         eq(KafkaTopicConstants.ORDER_EVENTS),
                         eq(SYMBOL.value()),
                         any(OrderAcceptedEvent.class));
+    }
+
+    @Test
+    @DisplayName(
+            "caught-up partition publishes live events even while another partition is still recovering")
+    @SuppressWarnings("unchecked")
+    void caughtUpPartitionPublishesLiveEventsWhileSiblingPartitionRecovers() {
+        TopicPartition tp0 = new TopicPartition(KafkaTopicConstants.ORDER_COMMANDS, 0);
+        TopicPartition tp1 = new TopicPartition(KafkaTopicConstants.ORDER_COMMANDS, 1);
+
+        ConsumerFactory<String, OrderCommand> localConsumerFactory = mock(ConsumerFactory.class);
+        OrderCommandConsumer multiPartitionConsumer =
+                new OrderCommandConsumer(
+                        snapshotService,
+                        readinessIndicator,
+                        kafkaTemplate,
+                        tradingPairRepository,
+                        localConsumerFactory,
+                        5L);
+        Consumer<String, OrderCommand> metaConsumer = mock(Consumer.class);
+        when(localConsumerFactory.createConsumer()).thenReturn(metaConsumer);
+        when(metaConsumer.beginningOffsets(any())).thenReturn(Map.of(tp0, 0L, tp1, 0L));
+        when(metaConsumer.endOffsets(any())).thenReturn(Map.of(tp0, 0L, tp1, 5L));
+
+        ConsumerSeekAware.ConsumerSeekCallback seekCallback =
+                mock(ConsumerSeekAware.ConsumerSeekCallback.class);
+        multiPartitionConsumer.onPartitionsAssigned(Map.of(tp0, 0L, tp1, 0L), seekCallback);
+
+        // Partition 0 is caught up (end=0 <= start=0), partition 1 is still replaying (end=5 >
+        // start=0)
+        assertThat(multiPartitionConsumer.getState()).isEqualTo(EngineLifecycleState.RECOVERY);
+
+        // Live command on caught-up partition 0 must publish its event even though global state is
+        // RECOVERY
+        PlaceOrderCommand liveCmdP0 =
+                createPlaceOrder(UUID.randomUUID(), OrderSide.BUY, "50000", "1.0");
+        multiPartitionConsumer.onMessage(
+                new ConsumerRecord<>(
+                        KafkaTopicConstants.ORDER_COMMANDS, 0, 0L, SYMBOL.value(), liveCmdP0),
+                null,
+                null);
+
+        assertThat(multiPartitionConsumer.getState()).isEqualTo(EngineLifecycleState.RECOVERY);
+        verify(kafkaTemplate, times(1))
+                .send(
+                        eq(KafkaTopicConstants.ORDER_EVENTS),
+                        eq(SYMBOL.value()),
+                        any(OrderAcceptedEvent.class));
+
+        // Replayed command on still-recovering partition 1 must NOT publish events
+        PlaceOrderCommand replayCmdP1 =
+                createPlaceOrder(UUID.randomUUID(), OrderSide.SELL, "51000", "1.0");
+        multiPartitionConsumer.onMessage(
+                new ConsumerRecord<>(
+                        KafkaTopicConstants.ORDER_COMMANDS, 1, 0L, SYMBOL.value(), replayCmdP1),
+                null,
+                null);
+
+        verifyNoMoreInteractions(kafkaTemplate);
     }
 }
