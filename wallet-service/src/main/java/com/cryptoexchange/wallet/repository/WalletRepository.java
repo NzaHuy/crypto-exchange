@@ -40,6 +40,16 @@ public class WalletRepository {
             RETURNING id, user_id, asset, available, locked, version, created_at, updated_at
             """;
 
+    private static final String DEBIT_AVAILABLE_BALANCE_SQL =
+            """
+            UPDATE balances
+            SET available = available - ?,
+                version = version + 1,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE user_id = ? AND asset = ? AND available >= ?
+            RETURNING id, user_id, asset, available, locked, version, created_at, updated_at
+            """;
+
     private static final String FIND_BALANCE_SQL =
             """
             SELECT id, user_id, asset, available, locked, version, created_at, updated_at
@@ -66,15 +76,26 @@ public class WalletRepository {
     private static final String INSERT_TRANSACTION_SQL =
             """
             INSERT INTO transactions (
-                id, user_id, type, asset, amount, fee, status, tx_hash, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                id, user_id, type, asset, amount, fee, status, tx_hash, idempotency_key,
+                created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """;
 
     private static final String FIND_COMPLETED_TRANSACTION_BY_TX_HASH_SQL =
             """
-            SELECT id, user_id, type, asset, amount, fee, status, tx_hash, created_at, updated_at
+            SELECT id, user_id, type, asset, amount, fee, status, tx_hash, idempotency_key,
+                created_at, updated_at
             FROM transactions
             WHERE tx_hash = ? AND status = 'COMPLETED'
+            LIMIT 1
+            """;
+
+    private static final String FIND_TRANSACTION_BY_IDEMPOTENCY_KEY_SQL =
+            """
+            SELECT id, user_id, type, asset, amount, fee, status, tx_hash, idempotency_key,
+                created_at, updated_at
+            FROM transactions
+            WHERE user_id = ? AND idempotency_key = ?
             LIMIT 1
             """;
 
@@ -103,6 +124,28 @@ public class WalletRepository {
     public Balance upsertBalance(UUID defaultId, UUID userId, String asset, BigDecimal amount) {
         return jdbcTemplate.queryForObject(
                 UPSERT_BALANCE_SQL, BALANCE_ROW_MAPPER, defaultId, userId, asset, amount);
+    }
+
+    /**
+     * Atomically debits {@code amount} from {@code available} balance if and only if a balance row
+     * exists and {@code available >= amount}.
+     *
+     * @param userId user identifier
+     * @param asset asset currency code
+     * @param amount positive amount to debit
+     * @return Optional containing updated Balance if debited, or empty if balance is missing or
+     *     insufficient
+     */
+    public Optional<Balance> debitAvailableBalance(UUID userId, String asset, BigDecimal amount) {
+        List<Balance> updated =
+                jdbcTemplate.query(
+                        DEBIT_AVAILABLE_BALANCE_SQL,
+                        BALANCE_ROW_MAPPER,
+                        amount,
+                        userId,
+                        asset,
+                        amount);
+        return updated.isEmpty() ? Optional.empty() : Optional.of(updated.getFirst());
     }
 
     /**
@@ -172,6 +215,7 @@ public class WalletRepository {
                 transaction.fee(),
                 transaction.status().name(),
                 transaction.txHash(),
+                transaction.idempotencyKey(),
                 Timestamp.from(transaction.createdAt()),
                 Timestamp.from(transaction.updatedAt()));
     }
@@ -186,6 +230,24 @@ public class WalletRepository {
         List<Transaction> transactions =
                 jdbcTemplate.query(
                         FIND_COMPLETED_TRANSACTION_BY_TX_HASH_SQL, TRANSACTION_ROW_MAPPER, txHash);
+        return transactions.isEmpty() ? Optional.empty() : Optional.of(transactions.getFirst());
+    }
+
+    /**
+     * Finds an existing transaction for a specific user by client idempotency key.
+     *
+     * @param userId owner user identifier
+     * @param idempotencyKey client-supplied idempotency key
+     * @return Optional containing Transaction if found, or empty
+     */
+    public Optional<Transaction> findTransactionByUserIdAndIdempotencyKey(
+            UUID userId, String idempotencyKey) {
+        List<Transaction> transactions =
+                jdbcTemplate.query(
+                        FIND_TRANSACTION_BY_IDEMPOTENCY_KEY_SQL,
+                        TRANSACTION_ROW_MAPPER,
+                        userId,
+                        idempotencyKey);
         return transactions.isEmpty() ? Optional.empty() : Optional.of(transactions.getFirst());
     }
 
@@ -206,7 +268,7 @@ public class WalletRepository {
 
         StringBuilder sql =
                 new StringBuilder(
-                        "SELECT id, user_id, type, asset, amount, fee, status, tx_hash, created_at, updated_at "
+                        "SELECT id, user_id, type, asset, amount, fee, status, tx_hash, idempotency_key, created_at, updated_at "
                                 + "FROM transactions WHERE user_id = ?");
         List<Object> params = new ArrayList<>();
         params.add(userId);
@@ -262,6 +324,7 @@ public class WalletRepository {
                 rs.getBigDecimal("fee"),
                 TransactionStatus.valueOf(rs.getString("status")),
                 rs.getString("tx_hash"),
+                rs.getString("idempotency_key"),
                 toInstant(rs.getTimestamp("created_at")),
                 toInstant(rs.getTimestamp("updated_at")));
     }

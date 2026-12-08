@@ -2,6 +2,7 @@ package com.cryptoexchange.wallet.service;
 
 import com.cryptoexchange.common.enums.ErrorCode;
 import com.cryptoexchange.common.exception.BusinessException;
+import com.cryptoexchange.common.exception.InsufficientBalanceException;
 import com.cryptoexchange.common.response.PaginationMeta;
 import com.cryptoexchange.common.util.CursorUtils;
 import com.cryptoexchange.wallet.domain.Balance;
@@ -19,6 +20,8 @@ import com.cryptoexchange.wallet.dto.DepositResult;
 import com.cryptoexchange.wallet.dto.PaginatedTransactionsResponse;
 import com.cryptoexchange.wallet.dto.TransactionQueryRequest;
 import com.cryptoexchange.wallet.dto.TransactionResponse;
+import com.cryptoexchange.wallet.dto.WithdrawRequest;
+import com.cryptoexchange.wallet.dto.WithdrawResult;
 import com.cryptoexchange.wallet.repository.WalletRepository;
 import com.github.f4b6a3.uuid.UuidCreator;
 import java.math.BigDecimal;
@@ -69,17 +72,7 @@ public class WalletService {
         Objects.requireNonNull(request, "request must not be null");
 
         String asset = validateAndNormalizeAsset(request.asset());
-
-        BigDecimal amount = request.amount();
-        if (amount.compareTo(BigDecimal.ZERO) <= 0) {
-            throw new BusinessException(
-                    ErrorCode.INVALID_AMOUNT, "Amount must be strictly positive");
-        }
-        if (amount.scale() > MAX_SCALE) {
-            throw new BusinessException(
-                    ErrorCode.INVALID_AMOUNT,
-                    "Amount precision cannot exceed %d decimal places".formatted(MAX_SCALE));
-        }
+        BigDecimal amount = validateAmount(request.amount());
 
         String txHash =
                 (request.txHash() != null && !request.txHash().isBlank())
@@ -156,6 +149,107 @@ public class WalletService {
                 transactionId);
 
         return new DepositResult(TransactionResponse.from(transaction), true);
+    }
+
+    /**
+     * Processes an asset withdrawal for an authenticated user.
+     *
+     * <p>Atomically debits the user's available balance, records a COMPLETED withdrawal
+     * transaction, appends an immutable WITHDRAWAL (DEBIT) ledger entry, and enforces optional
+     * per-user idempotency via {@code Idempotency-Key}.
+     *
+     * @param userId authenticated user identifier
+     * @param request withdrawal request details
+     * @param rawIdempotencyKey optional client-supplied idempotency key
+     * @return withdrawal result encapsulating transaction response record and creation state
+     */
+    @Transactional
+    public WithdrawResult withdraw(UUID userId, WithdrawRequest request, String rawIdempotencyKey) {
+        Objects.requireNonNull(userId, "userId must not be null");
+        Objects.requireNonNull(request, "request must not be null");
+
+        String asset = validateAndNormalizeAsset(request.asset());
+        BigDecimal amount = validateAmount(request.amount());
+
+        String idempotencyKey =
+                (rawIdempotencyKey != null && !rawIdempotencyKey.isBlank())
+                        ? rawIdempotencyKey.trim()
+                        : null;
+
+        if (idempotencyKey != null) {
+            Optional<Transaction> existing =
+                    walletRepository.findTransactionByUserIdAndIdempotencyKey(
+                            userId, idempotencyKey);
+            if (existing.isPresent()) {
+                Transaction existingTx = existing.get();
+                if (existingTx.type() != TransactionType.WITHDRAWAL
+                        || !existingTx.asset().equals(asset)
+                        || existingTx.amount().compareTo(amount) != 0) {
+                    throw new BusinessException(
+                            ErrorCode.DUPLICATE_RESOURCE,
+                            "Idempotency key already used for a different withdrawal request");
+                }
+                log.info(
+                        "Idempotent withdrawal request detected for user {} and idempotencyKey {}. Returning existing record.",
+                        userId,
+                        idempotencyKey);
+                return new WithdrawResult(TransactionResponse.from(existingTx), false);
+            }
+        }
+
+        Balance updatedBalance =
+                walletRepository
+                        .debitAvailableBalance(userId, asset, amount)
+                        .orElseThrow(
+                                () ->
+                                        new InsufficientBalanceException(
+                                                "Insufficient available balance for asset: "
+                                                        + asset));
+
+        UUID transactionId = UuidCreator.getTimeOrderedEpoch();
+        Instant now = Instant.now();
+
+        Transaction transaction =
+                new Transaction(
+                        transactionId,
+                        userId,
+                        TransactionType.WITHDRAWAL,
+                        asset,
+                        amount,
+                        ZERO_FEE,
+                        TransactionStatus.COMPLETED,
+                        null,
+                        idempotencyKey,
+                        now,
+                        now);
+        walletRepository.insertTransaction(transaction);
+
+        UUID ledgerEntryId = UuidCreator.getTimeOrderedEpoch();
+        LedgerEntry ledgerEntry =
+                new LedgerEntry(
+                        ledgerEntryId,
+                        userId,
+                        asset,
+                        LedgerEntryType.WITHDRAWAL,
+                        amount,
+                        LedgerDirection.DEBIT,
+                        updatedBalance.available(),
+                        updatedBalance.locked(),
+                        LedgerSourceType.TRANSACTION,
+                        transactionId.toString(),
+                        "Withdrawal debited from available balance",
+                        now);
+        walletRepository.insertLedgerEntry(ledgerEntry);
+
+        log.info(
+                "Successfully processed withdrawal: user={}, asset={}, amount={}, balanceAfter={}, txId={}",
+                userId,
+                asset,
+                amount,
+                updatedBalance.available(),
+                transactionId);
+
+        return new WithdrawResult(TransactionResponse.from(transaction), true);
     }
 
     /**
@@ -267,6 +361,19 @@ public class WalletService {
 
         return new PaginatedTransactionsResponse(
                 responseDtos, new PaginationMeta(nextCursor, hasMore));
+    }
+
+    private BigDecimal validateAmount(BigDecimal amount) {
+        if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessException(
+                    ErrorCode.INVALID_AMOUNT, "Amount must be strictly positive");
+        }
+        if (amount.scale() > MAX_SCALE) {
+            throw new BusinessException(
+                    ErrorCode.INVALID_AMOUNT,
+                    "Amount precision cannot exceed %d decimal places".formatted(MAX_SCALE));
+        }
+        return amount;
     }
 
     private String validateAndNormalizeAsset(String rawAsset) {

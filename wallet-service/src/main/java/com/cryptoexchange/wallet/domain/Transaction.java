@@ -15,6 +15,7 @@ import java.util.UUID;
  * @param fee transaction fee deducted
  * @param status transaction lifecycle status
  * @param txHash optional external blockchain hash or client reference
+ * @param idempotencyKey optional per-user client idempotency key
  * @param createdAt creation timestamp
  * @param updatedAt last update timestamp
  */
@@ -27,5 +28,22 @@ public record Transaction(
         BigDecimal fee,
         TransactionStatus status,
         String txHash,
+        String idempotencyKey,
         Instant createdAt,
-        Instant updatedAt) {}
+        Instant updatedAt) {
+
+    /** Convenience constructor when no idempotencyKey is present. */
+    public Transaction(
+            UUID id,
+            UUID userId,
+            TransactionType type,
+            String asset,
+            BigDecimal amount,
+            BigDecimal fee,
+            TransactionStatus status,
+            String txHash,
+            Instant createdAt,
+            Instant updatedAt) {
+        this(id, userId, type, asset, amount, fee, status, txHash, null, createdAt, updatedAt);
+    }
+}

@@ -10,6 +10,7 @@ import static org.mockito.Mockito.when;
 
 import com.cryptoexchange.common.enums.ErrorCode;
 import com.cryptoexchange.common.exception.BusinessException;
+import com.cryptoexchange.common.exception.InsufficientBalanceException;
 import com.cryptoexchange.common.util.CursorUtils;
 import com.cryptoexchange.common.util.CursorUtils.DecodedCursor;
 import com.cryptoexchange.wallet.domain.Balance;
@@ -26,6 +27,8 @@ import com.cryptoexchange.wallet.dto.DepositResult;
 import com.cryptoexchange.wallet.dto.PaginatedTransactionsResponse;
 import com.cryptoexchange.wallet.dto.TransactionQueryRequest;
 import com.cryptoexchange.wallet.dto.TransactionResponse;
+import com.cryptoexchange.wallet.dto.WithdrawRequest;
+import com.cryptoexchange.wallet.dto.WithdrawResult;
 import com.cryptoexchange.wallet.repository.WalletRepository;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -698,5 +701,156 @@ class WalletServiceTest {
         assertThat(response.pagination().nextCursor()).isNull();
         verify(walletRepository)
                 .findTransactions(userId, decodedCursor, TransactionType.DEPOSIT, "BTC", 11);
+    }
+
+    @Test
+    @DisplayName(
+            "Should successfully process valid withdrawal and record transaction and DEBIT ledger entry")
+    void withdraw_success() {
+        UUID userId = UUID.randomUUID();
+        WithdrawRequest request = new WithdrawRequest("usdt", new BigDecimal("40.50000000"));
+        Balance debitedBalance =
+                new Balance(
+                        UUID.randomUUID(),
+                        userId,
+                        "USDT",
+                        new BigDecimal("59.50000000"),
+                        BigDecimal.ZERO,
+                        1L,
+                        Instant.now(),
+                        Instant.now());
+
+        when(walletRepository.debitAvailableBalance(userId, "USDT", new BigDecimal("40.50000000")))
+                .thenReturn(Optional.of(debitedBalance));
+
+        WithdrawResult result = walletService.withdraw(userId, request, "idem-key-1");
+
+        assertThat(result).isNotNull();
+        assertThat(result.newlyCreated()).isTrue();
+        assertThat(result.transaction().type()).isEqualTo("WITHDRAWAL");
+        assertThat(result.transaction().asset()).isEqualTo("USDT");
+        assertThat(result.transaction().amount()).isEqualByComparingTo("40.50000000");
+        assertThat(result.transaction().fee()).isEqualByComparingTo("0.00000000");
+        assertThat(result.transaction().status()).isEqualTo("COMPLETED");
+
+        ArgumentCaptor<Transaction> txCaptor = ArgumentCaptor.forClass(Transaction.class);
+        verify(walletRepository).insertTransaction(txCaptor.capture());
+        assertThat(txCaptor.getValue().idempotencyKey()).isEqualTo("idem-key-1");
+        assertThat(txCaptor.getValue().type()).isEqualTo(TransactionType.WITHDRAWAL);
+
+        ArgumentCaptor<LedgerEntry> ledgerCaptor = ArgumentCaptor.forClass(LedgerEntry.class);
+        verify(walletRepository).insertLedgerEntry(ledgerCaptor.capture());
+        LedgerEntry entry = ledgerCaptor.getValue();
+        assertThat(entry.entryType()).isEqualTo(LedgerEntryType.WITHDRAWAL);
+        assertThat(entry.direction()).isEqualTo(LedgerDirection.DEBIT);
+        assertThat(entry.amount()).isEqualByComparingTo("40.50000000");
+        assertThat(entry.balanceAfter()).isEqualByComparingTo("59.50000000");
+        assertThat(entry.lockedAfter()).isEqualByComparingTo("0.00000000");
+        assertThat(entry.sourceType()).isEqualTo(LedgerSourceType.TRANSACTION);
+        assertThat(entry.sourceId()).isEqualTo(txCaptor.getValue().id().toString());
+    }
+
+    @Test
+    @DisplayName("Should throw InsufficientBalanceException when balance is missing or too low")
+    void withdraw_insufficientBalance_throwsException() {
+        UUID userId = UUID.randomUUID();
+        WithdrawRequest request = new WithdrawRequest("BTC", new BigDecimal("1.5"));
+
+        when(walletRepository.debitAvailableBalance(userId, "BTC", new BigDecimal("1.5")))
+                .thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> walletService.withdraw(userId, request, null))
+                .isInstanceOf(InsufficientBalanceException.class)
+                .hasMessageContaining("Insufficient available balance");
+
+        verify(walletRepository, never()).insertTransaction(any());
+        verify(walletRepository, never()).insertLedgerEntry(any());
+    }
+
+    @Test
+    @DisplayName("Should return existing transaction on idempotent withdrawal replay")
+    void withdraw_idempotentReplay_returnsExisting() {
+        UUID userId = UUID.randomUUID();
+        String key = "withdraw-idem-1";
+        Transaction existingTx =
+                new Transaction(
+                        UUID.randomUUID(),
+                        userId,
+                        TransactionType.WITHDRAWAL,
+                        "USDT",
+                        new BigDecimal("25.00000000"),
+                        BigDecimal.ZERO,
+                        TransactionStatus.COMPLETED,
+                        null,
+                        key,
+                        Instant.now(),
+                        Instant.now());
+
+        when(walletRepository.findTransactionByUserIdAndIdempotencyKey(userId, key))
+                .thenReturn(Optional.of(existingTx));
+
+        WithdrawResult result =
+                walletService.withdraw(
+                        userId,
+                        new WithdrawRequest("USDT", new BigDecimal("25")),
+                        "  " + key + " ");
+
+        assertThat(result.newlyCreated()).isFalse();
+        assertThat(result.transaction().id()).isEqualTo(existingTx.id());
+        verify(walletRepository, never()).debitAvailableBalance(any(), any(), any());
+        verify(walletRepository, never()).insertTransaction(any());
+        verify(walletRepository, never()).insertLedgerEntry(any());
+    }
+
+    @Test
+    @DisplayName(
+            "Should reject withdrawal with 409 DUPLICATE_RESOURCE when idempotency key has different payload")
+    void withdraw_idempotentPayloadMismatch_throwsDuplicateResource() {
+        UUID userId = UUID.randomUUID();
+        String key = "withdraw-idem-2";
+        Transaction existingTx =
+                new Transaction(
+                        UUID.randomUUID(),
+                        userId,
+                        TransactionType.WITHDRAWAL,
+                        "USDT",
+                        new BigDecimal("25.00000000"),
+                        BigDecimal.ZERO,
+                        TransactionStatus.COMPLETED,
+                        null,
+                        key,
+                        Instant.now(),
+                        Instant.now());
+
+        when(walletRepository.findTransactionByUserIdAndIdempotencyKey(userId, key))
+                .thenReturn(Optional.of(existingTx));
+
+        assertThatThrownBy(
+                        () ->
+                                walletService.withdraw(
+                                        userId,
+                                        new WithdrawRequest("USDT", new BigDecimal("99")),
+                                        key))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(
+                        ex ->
+                                assertThat(((BusinessException) ex).getErrorCode())
+                                        .isEqualTo(ErrorCode.DUPLICATE_RESOURCE));
+
+        verify(walletRepository, never()).debitAvailableBalance(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("Should reject withdrawal when amount precision exceeds 8 decimals")
+    void withdraw_excessivePrecision_throwsInvalidAmount() {
+        UUID userId = UUID.randomUUID();
+        WithdrawRequest request = new WithdrawRequest("BTC", new BigDecimal("0.123456789"));
+
+        assertThatThrownBy(() -> walletService.withdraw(userId, request, null))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(
+                        ex ->
+                                assertThat(((BusinessException) ex).getErrorCode())
+                                        .isEqualTo(ErrorCode.INVALID_AMOUNT));
     }
 }
