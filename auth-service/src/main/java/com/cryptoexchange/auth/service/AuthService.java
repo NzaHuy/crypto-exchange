@@ -11,6 +11,8 @@ import com.cryptoexchange.auth.dto.LogoutRequest;
 import com.cryptoexchange.auth.dto.RefreshTokenRequest;
 import com.cryptoexchange.auth.dto.RegisterRequest;
 import com.cryptoexchange.auth.dto.TwoFactorSetupResponse;
+import com.cryptoexchange.auth.dto.TwoFactorVerifyRequest;
+import com.cryptoexchange.auth.dto.TwoFactorVerifyResponse;
 import com.cryptoexchange.auth.dto.UpdateProfileRequest;
 import com.cryptoexchange.auth.dto.UserProfileResponse;
 import com.cryptoexchange.auth.dto.UserResponse;
@@ -22,8 +24,11 @@ import com.cryptoexchange.auth.security.JwtTokenProvider;
 import com.cryptoexchange.auth.util.BackupCodeGenerator;
 import com.cryptoexchange.auth.util.Base32Utils;
 import com.cryptoexchange.auth.util.TotpKeyUriBuilder;
+import com.cryptoexchange.auth.util.TotpVerifier;
 import com.cryptoexchange.common.enums.ErrorCode;
+import com.cryptoexchange.common.exception.BusinessException;
 import com.cryptoexchange.common.exception.DuplicateResourceException;
+import com.cryptoexchange.common.exception.ResourceNotFoundException;
 import com.cryptoexchange.common.exception.UnauthorizedException;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -225,6 +230,51 @@ public class AuthService {
 
         log.info("Two-factor authentication setup initiated for userId={}", userId);
         return new TwoFactorSetupResponse(secret, qrCodeUri, formattedBackupCodes);
+    }
+
+    /**
+     * Verifies the initial 6-digit TOTP code against the user's pending encrypted secret and
+     * activates two-factor authentication upon success.
+     *
+     * @param userId authenticated user identifier
+     * @param request verification payload containing the 6-digit TOTP code
+     * @return TwoFactorVerifyResponse confirming enabled state and verification timestamp
+     * @throws UnauthorizedException if user is missing or inactive
+     * @throws ResourceNotFoundException if no two-factor secret setup exists for the user
+     * @throws DuplicateResourceException if two-factor authentication is already enabled
+     * @throws BusinessException if the submitted TOTP code is invalid or expired
+     */
+    @Transactional
+    public TwoFactorVerifyResponse verify2fa(UUID userId, TwoFactorVerifyRequest request) {
+        findActiveUserByIdForUpdate(userId);
+
+        TwoFactorSecret secret =
+                twoFactorSecretRepository
+                        .findByUserId(userId)
+                        .orElseThrow(
+                                () ->
+                                        new ResourceNotFoundException(
+                                                ErrorCode.RESOURCE_NOT_FOUND,
+                                                "Two-factor authentication setup not found for this"
+                                                        + " account"));
+
+        if (secret.isEnabled()) {
+            throw new DuplicateResourceException(
+                    ErrorCode.DUPLICATE_RESOURCE,
+                    "Two-factor authentication is already enabled for this account");
+        }
+
+        String plaintextSecret = twoFactorEncryptionService.decrypt(secret.getSecretEncrypted());
+        if (!TotpVerifier.verify(plaintextSecret, request.totpCode())) {
+            log.warn("Invalid two-factor verification attempt for userId={}", userId);
+            throw new BusinessException(ErrorCode.INVALID_2FA_CODE);
+        }
+
+        secret.enable();
+        twoFactorSecretRepository.save(secret);
+
+        log.info("Two-factor authentication verified and enabled for userId={}", userId);
+        return new TwoFactorVerifyResponse(secret.isEnabled(), secret.getVerifiedAt());
     }
 
     private User findActiveUserByIdForUpdate(UUID userId) {

@@ -7,6 +7,8 @@ import com.cryptoexchange.auth.dto.RefreshTokenRequest;
 import com.cryptoexchange.auth.dto.RegisterRequest;
 import com.cryptoexchange.auth.dto.RegisterResponse;
 import com.cryptoexchange.auth.dto.TwoFactorSetupResponse;
+import com.cryptoexchange.auth.dto.TwoFactorVerifyRequest;
+import com.cryptoexchange.auth.dto.TwoFactorVerifyResponse;
 import com.cryptoexchange.auth.dto.UpdateProfileRequest;
 import com.cryptoexchange.auth.dto.UserProfileResponse;
 import com.cryptoexchange.auth.dto.UserResponse;
@@ -103,6 +105,21 @@ public class AuthController {
     public ResponseEntity<ApiResponse<TwoFactorSetupResponse>> setup2fa(
             @AuthenticationPrincipal UUID userId) {
         TwoFactorSetupResponse response = authService.setup2fa(userId);
+        return ResponseEntity.ok(ApiResponse.ok(response));
+    }
+
+    /**
+     * Verifies a 6-digit TOTP code to complete two-factor authentication enrollment.
+     *
+     * @param userId authenticated user identity extracted from SecurityContext
+     * @param request verification payload containing the 6-digit TOTP code
+     * @return 200 OK with TwoFactorVerifyResponse wrapped in ApiResponse envelope
+     */
+    @PostMapping({"/2fa/verify", "/api/v1/auth/2fa/verify"})
+    public ResponseEntity<ApiResponse<TwoFactorVerifyResponse>> verify2fa(
+            @AuthenticationPrincipal UUID userId,
+            @Valid @RequestBody TwoFactorVerifyRequest request) {
+        TwoFactorVerifyResponse response = authService.verify2fa(userId, request);
         return ResponseEntity.ok(ApiResponse.ok(response));
     }
 
