@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.cryptoexchange.common.enums.OrderSide;
 import com.cryptoexchange.common.enums.OrderStatus;
 import com.cryptoexchange.common.model.Symbol;
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -192,5 +193,134 @@ class StopOrderBookTest {
         assertThat(book.getOrder(2L)).isNull();
         assertThat(book.getOrder(3L)).isSameAs(sellUncrossed);
         book.validateInvariants();
+    }
+
+    @Test
+    @DisplayName("restoreOrder validates input invariants")
+    void restoreOrderValidations() {
+        assertThatThrownBy(() -> book.restoreOrder(null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("order must not be null");
+
+        Order foreignSymbol =
+                Order.stopLimit(
+                        1L,
+                        UUID.randomUUID(),
+                        UUID.randomUUID(),
+                        Symbol.of("ETH_USDT"),
+                        OrderSide.BUY,
+                        3000L,
+                        2900L,
+                        100L,
+                        100L);
+        assertThatThrownBy(() -> book.restoreOrder(foreignSymbol))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("does not match stop order book symbol");
+
+        Order limitOrder =
+                new Order(
+                        2L,
+                        UUID.randomUUID(),
+                        UUID.randomUUID(),
+                        SYMBOL,
+                        OrderSide.BUY,
+                        50_000L,
+                        100L,
+                        100L);
+        assertThatThrownBy(() -> book.restoreOrder(limitOrder))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Only STOP_LIMIT orders can be added");
+
+        Order nonUntriggered = createStopBuy(3L, 60_000L, 59_000L, 100L);
+        try {
+            Field statusField = Order.class.getDeclaredField("status");
+            statusField.setAccessible(true);
+            statusField.set(nonUntriggered, OrderStatus.TRIGGERED);
+        } catch (ReflectiveOperationException e) {
+            throw new RuntimeException(e);
+        }
+        assertThatThrownBy(() -> book.restoreOrder(nonUntriggered))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Only orders with UNTRIGGERED status");
+
+        Order nonPositiveStopPrice = createStopBuy(4L, 60_000L, 59_000L, 100L);
+        try {
+            Field stopPriceField = Order.class.getDeclaredField("stopPrice");
+            stopPriceField.setAccessible(true);
+            stopPriceField.setLong(nonPositiveStopPrice, 0L);
+        } catch (ReflectiveOperationException e) {
+            throw new RuntimeException(e);
+        }
+        assertThatThrownBy(() -> book.restoreOrder(nonPositiveStopPrice))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("stopPrice must be strictly positive");
+
+        Order valid = createStopBuy(5L, 60_000L, 59_000L, 100L);
+        book.restoreOrder(valid);
+
+        Order duplicate = createStopBuy(5L, 60_000L, 59_000L, 100L);
+        assertThatThrownBy(() -> book.restoreOrder(duplicate))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Duplicate orderId: 5");
+    }
+
+    @Test
+    @DisplayName("restoreOrder restores buy and sell orders, preserving FIFO in same bucket")
+    void restoreBuyAndSellOrders() {
+        Order buy1 = createStopBuy(1L, 65_000L, 61_000L, 10L);
+        Order buy2 = createStopBuy(2L, 64_000L, 61_000L, 20L);
+        Order buy3 = createStopBuy(3L, 66_000L, 62_000L, 30L);
+
+        book.restoreOrder(buy1);
+        book.restoreOrder(buy2);
+        book.restoreOrder(buy3);
+
+        assertThat(book.getTotalBidVolume()).isEqualTo(60L);
+        assertThat(book.stopBidLevelsCount()).isEqualTo(2);
+        assertThat(book.getMinStopBidPrice()).isEqualTo(61_000L);
+
+        List<Order> stopBids = book.getStopOrders(OrderSide.BUY);
+        assertThat(stopBids).containsExactly(buy1, buy2, buy3);
+
+        Order sell1 = createStopSell(4L, 55_000L, 59_000L, 15L);
+        Order sell2 = createStopSell(5L, 54_000L, 58_000L, 25L);
+        book.restoreOrder(sell1);
+        book.restoreOrder(sell2);
+
+        assertThat(book.getTotalAskVolume()).isEqualTo(40L);
+        assertThat(book.stopAskLevelsCount()).isEqualTo(2);
+        assertThat(book.getMaxStopAskPrice()).isEqualTo(59_000L);
+
+        List<Order> stopAsks = book.getStopOrders(OrderSide.SELL);
+        assertThat(stopAsks).containsExactly(sell1, sell2);
+    }
+
+    @Test
+    @DisplayName("getStopOrders validates null side")
+    void getStopOrdersValidatesNullSide() {
+        assertThatThrownBy(() -> book.getStopOrders(null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("side must not be null");
+    }
+
+    @Test
+    @DisplayName("clear empties stop order book and resets volume counters")
+    void clearEmptiesBook() {
+        book.restoreOrder(createStopBuy(1L, 65_000L, 61_000L, 10L));
+        book.restoreOrder(createStopSell(2L, 55_000L, 58_000L, 20L));
+
+        assertThat(book.totalOrdersCount()).isEqualTo(2);
+        assertThat(book.getTotalBidVolume()).isEqualTo(10L);
+        assertThat(book.getTotalAskVolume()).isEqualTo(20L);
+
+        book.clear();
+
+        assertThat(book.totalOrdersCount()).isEqualTo(0);
+        assertThat(book.getTotalBidVolume()).isEqualTo(0L);
+        assertThat(book.getTotalAskVolume()).isEqualTo(0L);
+        assertThat(book.getOrder(1L)).isNull();
+        assertThat(book.getOrder(2L)).isNull();
+        assertThat(book.getStopOrders(OrderSide.BUY)).isEmpty();
+        assertThat(book.getStopOrders(OrderSide.SELL)).isEmpty();
     }
 }

@@ -238,4 +238,111 @@ class OrderTest {
         order.setTriggerTimestamp(now);
         assertThat(order.getTriggerTimestamp()).isEqualTo(now);
     }
+
+    @Test
+    @DisplayName("restore creates order with specified remaining quantity and status")
+    void restoreOrderSuccess() {
+        UUID extId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        Order order =
+                Order.restore(
+                        42L,
+                        extId,
+                        userId,
+                        SYMBOL,
+                        OrderSide.BUY,
+                        OrderType.LIMIT,
+                        TimeInForce.GTC,
+                        50_000L,
+                        0L,
+                        100L,
+                        60L,
+                        OrderStatus.PARTIALLY_FILLED,
+                        123456789L);
+
+        assertThat(order.getOrderId()).isEqualTo(42L);
+        assertThat(order.getExternalOrderId()).isEqualTo(extId);
+        assertThat(order.getUserId()).isEqualTo(userId);
+        assertThat(order.getSymbol()).isEqualTo(SYMBOL);
+        assertThat(order.getSide()).isEqualTo(OrderSide.BUY);
+        assertThat(order.getType()).isEqualTo(OrderType.LIMIT);
+        assertThat(order.getTimeInForce()).isEqualTo(TimeInForce.GTC);
+        assertThat(order.getPrice()).isEqualTo(50_000L);
+        assertThat(order.getInitialQuantity()).isEqualTo(100L);
+        assertThat(order.getRemainingQuantity()).isEqualTo(60L);
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.PARTIALLY_FILLED);
+        assertThat(order.getTimestamp()).isEqualTo(123456789L);
+    }
+
+    @Test
+    @DisplayName("restore permits LIMIT order originating from triggered STOP_LIMIT with stopPrice")
+    void restoreTriggeredStopLimitOrderSuccess() {
+        UUID extId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        Order order =
+                Order.restore(
+                        43L,
+                        extId,
+                        userId,
+                        SYMBOL,
+                        OrderSide.SELL,
+                        OrderType.LIMIT,
+                        TimeInForce.GTC,
+                        50_000L,
+                        50_500L,
+                        100L,
+                        40L,
+                        OrderStatus.PARTIALLY_FILLED,
+                        123456790L);
+
+        assertThat(order.getType()).isEqualTo(OrderType.LIMIT);
+        assertThat(order.getStopPrice()).isEqualTo(50_500L);
+        assertThat(order.getRemainingQuantity()).isEqualTo(40L);
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.PARTIALLY_FILLED);
+    }
+
+    @Test
+    @DisplayName("restore rejects invalid remaining quantity")
+    void restoreOrderValidatesRemainingQuantity() {
+        UUID extId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+
+        assertThatThrownBy(
+                        () ->
+                                Order.restore(
+                                        42L,
+                                        extId,
+                                        userId,
+                                        SYMBOL,
+                                        OrderSide.BUY,
+                                        OrderType.LIMIT,
+                                        TimeInForce.GTC,
+                                        50_000L,
+                                        0L,
+                                        100L,
+                                        0L,
+                                        OrderStatus.PARTIALLY_FILLED,
+                                        123456789L))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("remainingQuantity must be between 1 and initialQuantity");
+
+        assertThatThrownBy(
+                        () ->
+                                Order.restore(
+                                        42L,
+                                        extId,
+                                        userId,
+                                        SYMBOL,
+                                        OrderSide.BUY,
+                                        OrderType.LIMIT,
+                                        TimeInForce.GTC,
+                                        50_000L,
+                                        0L,
+                                        100L,
+                                        150L,
+                                        OrderStatus.PARTIALLY_FILLED,
+                                        123456789L))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("remainingQuantity must be between 1 and initialQuantity");
+    }
 }

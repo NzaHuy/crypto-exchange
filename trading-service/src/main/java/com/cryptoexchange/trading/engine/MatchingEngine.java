@@ -12,14 +12,18 @@ import com.cryptoexchange.common.util.FixedPoint;
 import com.cryptoexchange.trading.orderbook.Order;
 import com.cryptoexchange.trading.orderbook.OrderBook;
 import com.cryptoexchange.trading.orderbook.StopOrderBook;
-import com.github.f4b6a3.uuid.UuidCreator;
+import com.cryptoexchange.trading.snapshot.MatchingEngineSnapshot;
+import com.cryptoexchange.trading.snapshot.RestingOrderDto;
+import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 /**
  * Deterministic single-threaded matching engine per trading pair using price-time priority.
@@ -46,7 +50,11 @@ public final class MatchingEngine {
     private final long slippageBps;
     private final int maxTriggerCascade;
     private long tradeSequence;
+    private long orderSequence;
     private long lastTradedPrice;
+    private long lastEventTimestamp;
+    private final Object2LongOpenHashMap<UUID> externalOrderIdToInternalId =
+            new Object2LongOpenHashMap<>();
     private final ArrayDeque<Order> triggerQueue = new ArrayDeque<>();
 
     /**
@@ -113,7 +121,7 @@ public final class MatchingEngine {
     }
 
     /**
-     * Fully configurable constructor for matching engine.
+     * Fully configurable constructor for matching engine with default order sequence 0.
      *
      * @param symbol trading pair symbol
      * @param orderBook resting order book
@@ -128,6 +136,38 @@ public final class MatchingEngine {
             OrderBook orderBook,
             StopOrderBook stopOrderBook,
             long initialTradeSequence,
+            long initialLastTradedPrice,
+            long slippageBps,
+            int maxTriggerCascade) {
+        this(
+                symbol,
+                orderBook,
+                stopOrderBook,
+                initialTradeSequence,
+                0L,
+                initialLastTradedPrice,
+                slippageBps,
+                maxTriggerCascade);
+    }
+
+    /**
+     * Fully configurable constructor for matching engine including order sequence.
+     *
+     * @param symbol trading pair symbol
+     * @param orderBook resting order book
+     * @param stopOrderBook conditional stop order storage
+     * @param initialTradeSequence last known trade sequence number
+     * @param initialOrderSequence last known order sequence number
+     * @param initialLastTradedPrice last known execution price
+     * @param slippageBps slippage collar tolerance in basis points (1 to 5000 bps, 0.01% to 50%)
+     * @param maxTriggerCascade maximum allowed cascade trigger loop iterations
+     */
+    public MatchingEngine(
+            Symbol symbol,
+            OrderBook orderBook,
+            StopOrderBook stopOrderBook,
+            long initialTradeSequence,
+            long initialOrderSequence,
             long initialLastTradedPrice,
             long slippageBps,
             int maxTriggerCascade) {
@@ -153,6 +193,10 @@ public final class MatchingEngine {
             throw new IllegalArgumentException(
                     "initialTradeSequence must not be negative: " + initialTradeSequence);
         }
+        if (initialOrderSequence < 0) {
+            throw new IllegalArgumentException(
+                    "initialOrderSequence must not be negative: " + initialOrderSequence);
+        }
         if (initialLastTradedPrice < 0) {
             throw new IllegalArgumentException(
                     "initialLastTradedPrice must not be negative: " + initialLastTradedPrice);
@@ -166,8 +210,10 @@ public final class MatchingEngine {
                     "maxTriggerCascade must be positive, got: " + maxTriggerCascade);
         }
         this.tradeSequence = initialTradeSequence;
+        this.orderSequence = initialOrderSequence;
         this.lastTradedPrice = initialLastTradedPrice;
         this.slippageBps = slippageBps;
+        this.externalOrderIdToInternalId.defaultReturnValue(-1L);
         this.maxTriggerCascade = maxTriggerCascade;
     }
 
@@ -185,6 +231,14 @@ public final class MatchingEngine {
 
     public long getTradeSequence() {
         return tradeSequence;
+    }
+
+    public long getOrderSequence() {
+        return orderSequence;
+    }
+
+    public long nextOrderSequence() {
+        return ++orderSequence;
     }
 
     public long getLastTradedPrice() {
@@ -236,6 +290,9 @@ public final class MatchingEngine {
                             + " does not match engine symbol "
                             + this.symbol);
         }
+        if (takerOrder.getTimestamp() > this.lastEventTimestamp) {
+            this.lastEventTimestamp = takerOrder.getTimestamp();
+        }
 
         // Handle conditional STOP_LIMIT placement
         if (takerOrder.isStopLimit()) {
@@ -254,6 +311,8 @@ public final class MatchingEngine {
                                 + lastTradedPrice);
             }
             stopOrderBook.addStopOrder(takerOrder);
+            externalOrderIdToInternalId.put(
+                    takerOrder.getExternalOrderId(), takerOrder.getOrderId());
             return new MatchResult(takerOrder, List.of(), List.of(), List.of(), false);
         }
 
@@ -284,7 +343,9 @@ public final class MatchingEngine {
             Instant triggerInstant =
                     (triggered.getTriggerTimestamp() != null)
                             ? triggered.getTriggerTimestamp()
-                            : Instant.now();
+                            : ((triggered.getTimestamp() > 0)
+                                    ? Instant.ofEpochMilli(triggered.getTimestamp())
+                                    : Instant.EPOCH);
             triggeredEvents.add(createOrderTriggeredEvent(triggered, triggerInstant));
 
             matchActiveOrder(triggered, trades, cancelledMakers);
@@ -296,15 +357,39 @@ public final class MatchingEngine {
     /**
      * Cancels an order by orderId in either the active resting order book or the stop order book.
      *
-     * @param orderId the ID of the order to cancel
+     * @param orderId the internal ID of the order to cancel
      * @return the cancelled Order with status CANCELLED, or null if not found
      */
     public Order cancelOrder(long orderId) {
         Order activeOrder = orderBook.cancelOrder(orderId);
         if (activeOrder != null) {
+            externalOrderIdToInternalId.remove(activeOrder.getExternalOrderId());
             return activeOrder;
         }
-        return stopOrderBook.cancelOrder(orderId);
+        Order stopOrder = stopOrderBook.cancelOrder(orderId);
+        if (stopOrder != null) {
+            externalOrderIdToInternalId.remove(stopOrder.getExternalOrderId());
+            return stopOrder;
+        }
+        return null;
+    }
+
+    /**
+     * Cancels an order by external UUID in either the active resting order book or the stop order
+     * book.
+     *
+     * @param externalOrderId the external UUID of the order to cancel
+     * @return the cancelled Order with status CANCELLED, or null if not found
+     */
+    public Order cancelOrder(UUID externalOrderId) {
+        if (externalOrderId == null) {
+            return null;
+        }
+        long internalOrderId = externalOrderIdToInternalId.getLong(externalOrderId);
+        if (internalOrderId < 0L) {
+            return null;
+        }
+        return cancelOrder(internalOrderId);
     }
 
     private void drainTriggeredOrders(Instant tradeTimestamp) {
@@ -314,7 +399,12 @@ public final class MatchingEngine {
     }
 
     private OrderTriggeredEvent createOrderTriggeredEvent(Order order, Instant triggerTimestamp) {
-        UUID eventId = UUID.randomUUID();
+        UUID eventId =
+                deterministicUuid(
+                        "trigger-event:"
+                                + order.getExternalOrderId()
+                                + ":"
+                                + triggerTimestamp.toEpochMilli());
         BigDecimal priceBd = FixedPoint.toBigDecimal(order.getPrice());
         BigDecimal quantityBd = FixedPoint.toBigDecimal(order.getInitialQuantity());
         BigDecimal stopPriceBd = FixedPoint.toBigDecimal(order.getStopPrice());
@@ -393,6 +483,7 @@ public final class MatchingEngine {
                 Order cancelled = orderBook.cancelOrder(maker.getOrderId());
                 if (cancelled != null) {
                     cancelledMakers.add(cancelled);
+                    externalOrderIdToInternalId.remove(cancelled.getExternalOrderId());
                 }
                 continue;
             }
@@ -426,6 +517,7 @@ public final class MatchingEngine {
             boolean makerFullyFilled = (matchedQuantity == maker.getRemainingQuantity());
             if (makerFullyFilled) {
                 orderBook.removeMaker(maker);
+                externalOrderIdToInternalId.remove(maker.getExternalOrderId());
             } else {
                 orderBook.reduceOrderVolume(maker, matchedQuantity);
             }
@@ -474,14 +566,14 @@ public final class MatchingEngine {
             this.tradeSequence++;
             this.lastTradedPrice = executionPrice;
 
-            UUID eventId = UUID.randomUUID();
-            UUID tradeId = UuidCreator.getTimeOrderedEpoch();
+            UUID eventId = deterministicUuid("trade-event:" + this.tradeSequence);
             Instant tradeTimestamp =
                     (takerOrder.getTriggerTimestamp() != null)
                             ? takerOrder.getTriggerTimestamp()
                             : ((takerOrder.getTimestamp() > 0)
                                     ? Instant.ofEpochMilli(takerOrder.getTimestamp())
-                                    : Instant.now());
+                                    : Instant.EPOCH);
+            UUID tradeId = deterministicTradeId(tradeTimestamp);
 
             TradeExecutedEvent tradeEvent =
                     new TradeExecutedEvent(
@@ -524,6 +616,8 @@ public final class MatchingEngine {
                     takerOrder.setStatus(OrderStatus.NEW);
                 }
                 orderBook.addRestingOrder(takerOrder);
+                externalOrderIdToInternalId.put(
+                        takerOrder.getExternalOrderId(), takerOrder.getOrderId());
                 yield true;
             }
             case IOC -> {
@@ -535,5 +629,152 @@ public final class MatchingEngine {
                             "FOK order cannot have unfulfilled remainder after matching: "
                                     + takerOrder.getOrderId());
         };
+    }
+
+    /**
+     * Generates a deterministic RFC 9562 UUID v7 from the deterministic message trade timestamp,
+     * symbol, and monotonic {@code tradeSequence} for sequential database B-tree indexing without
+     * wall-clock or random entropy.
+     */
+    private UUID deterministicTradeId(Instant tradeTimestamp) {
+        long unixTsMs = Math.max(0L, tradeTimestamp.toEpochMilli()) & 0xFFFF_FFFF_FFFFL;
+        UUID hashUuid = deterministicUuid("trade:" + this.tradeSequence);
+        long msb = (unixTsMs << 16) | 0x7000L | (this.tradeSequence & 0x0FFFL);
+        long lsb =
+                (hashUuid.getLeastSignificantBits() & 0x3FFF_FFFF_FFFF_FFFFL)
+                        | 0x8000_0000_0000_0000L;
+        return new UUID(msb, lsb);
+    }
+
+    private UUID deterministicUuid(String suffix) {
+        return UUID.nameUUIDFromBytes(
+                (this.symbol.value() + ":" + suffix).getBytes(StandardCharsets.UTF_8));
+    }
+
+    /**
+     * Captures a deterministic point-in-time snapshot of this matching engine state using the last
+     * processed deterministic message timestamp.
+     *
+     * @param lastKafkaOffset the Kafka consumer offset corresponding to this state
+     * @return immutable MatchingEngineSnapshot
+     */
+    public MatchingEngineSnapshot takeSnapshot(long lastKafkaOffset) {
+        return takeSnapshot(0, lastKafkaOffset, this.lastEventTimestamp);
+    }
+
+    /**
+     * Captures a deterministic point-in-time snapshot for a specific Kafka partition and offset.
+     *
+     * @param kafkaPartition the Kafka partition owning this symbol
+     * @param lastKafkaOffset the Kafka consumer offset corresponding to this state
+     * @return immutable MatchingEngineSnapshot
+     */
+    public MatchingEngineSnapshot takeSnapshot(int kafkaPartition, long lastKafkaOffset) {
+        return takeSnapshot(kafkaPartition, lastKafkaOffset, this.lastEventTimestamp);
+    }
+
+    private MatchingEngineSnapshot takeSnapshot(
+            int kafkaPartition, long lastKafkaOffset, long snapshotTimestamp) {
+        List<RestingOrderDto> bids = toRestingOrderDtos(orderBook.getRestingOrders(OrderSide.BUY));
+        List<RestingOrderDto> asks = toRestingOrderDtos(orderBook.getRestingOrders(OrderSide.SELL));
+        List<RestingOrderDto> stopBids =
+                toRestingOrderDtos(stopOrderBook.getStopOrders(OrderSide.BUY));
+        List<RestingOrderDto> stopAsks =
+                toRestingOrderDtos(stopOrderBook.getStopOrders(OrderSide.SELL));
+
+        return new MatchingEngineSnapshot(
+                MatchingEngineSnapshot.CURRENT_VERSION,
+                this.symbol,
+                snapshotTimestamp,
+                kafkaPartition,
+                lastKafkaOffset,
+                this.tradeSequence,
+                this.orderSequence,
+                this.lastTradedPrice,
+                bids,
+                asks,
+                stopBids,
+                stopAsks,
+                0L);
+    }
+
+    /**
+     * Restores the matching engine state from an existing snapshot.
+     *
+     * @param snapshot snapshot to restore from
+     */
+    public void restoreFromSnapshot(MatchingEngineSnapshot snapshot) {
+        if (snapshot == null) {
+            throw new IllegalArgumentException("snapshot must not be null");
+        }
+        if (!this.symbol.equals(snapshot.symbol())) {
+            throw new IllegalArgumentException(
+                    "Snapshot symbol "
+                            + snapshot.symbol()
+                            + " does not match engine symbol "
+                            + this.symbol);
+        }
+
+        orderBook.clear();
+        stopOrderBook.clear();
+        externalOrderIdToInternalId.clear();
+        triggerQueue.clear();
+
+        this.tradeSequence = snapshot.tradeSequence();
+        this.orderSequence = snapshot.orderSequence();
+        this.lastTradedPrice = snapshot.lastTradedPrice();
+        this.lastEventTimestamp = snapshot.snapshotTimestamp();
+
+        restoreOrders(snapshot.bids(), orderBook::restoreOrder);
+        restoreOrders(snapshot.asks(), orderBook::restoreOrder);
+        restoreOrders(snapshot.stopBids(), stopOrderBook::restoreOrder);
+        restoreOrders(snapshot.stopAsks(), stopOrderBook::restoreOrder);
+    }
+
+    private void restoreOrders(List<RestingOrderDto> dtos, Consumer<Order> bookRestorer) {
+        for (RestingOrderDto dto : dtos) {
+            Order order = toOrder(dto);
+            bookRestorer.accept(order);
+            externalOrderIdToInternalId.put(order.getExternalOrderId(), order.getOrderId());
+        }
+    }
+
+    private static List<RestingOrderDto> toRestingOrderDtos(List<Order> orders) {
+        List<RestingOrderDto> dtos = new ArrayList<>(orders.size());
+        for (Order order : orders) {
+            dtos.add(
+                    new RestingOrderDto(
+                            order.getOrderId(),
+                            order.getExternalOrderId(),
+                            order.getUserId(),
+                            order.getSymbol(),
+                            order.getSide(),
+                            order.getType(),
+                            order.getTimeInForce(),
+                            order.getPrice(),
+                            order.getStopPrice(),
+                            order.getInitialQuantity(),
+                            order.getRemainingQuantity(),
+                            order.getStatus(),
+                            order.getTimestamp()));
+        }
+        return dtos;
+    }
+
+    private static Order toOrder(RestingOrderDto dto) {
+        return Order.restore(
+                dto.orderId(),
+                dto.externalOrderId(),
+                dto.userId(),
+                dto.symbol(),
+                dto.side(),
+                dto.type(),
+                dto.timeInForce(),
+                dto.price(),
+                dto.stopPrice(),
+                dto.initialQuantity(),
+                dto.remainingQuantity(),
+                dto.status(),
+                dto.timestamp());
     }
 }

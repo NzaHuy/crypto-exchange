@@ -10,7 +10,10 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectRBTreeMap;
 import it.unimi.dsi.fastutil.longs.LongComparator;
 import java.time.Instant;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -379,5 +382,48 @@ public class StopOrderBook {
                             + " does not match ordersById size "
                             + ordersById.size());
         }
+    }
+
+    /**
+     * Restores an untriggered stop order directly into the stop heap during snapshot recovery.
+     *
+     * @param order the stop order to restore
+     */
+    public void restoreOrder(Order order) {
+        addStopOrder(order);
+    }
+
+    /**
+     * Returns all untriggered stop orders for the specified side in stopPrice priority and FIFO
+     * arrival order.
+     *
+     * @param side BUY or SELL
+     * @return unmodifiable list of stop orders
+     */
+    public List<Order> getStopOrders(OrderSide side) {
+        if (side == null) {
+            throw new IllegalArgumentException("side must not be null");
+        }
+        List<Order> result = new ArrayList<>();
+        Long2ObjectRBTreeMap<StopBucket> heapSide = heapSide(side);
+        for (StopBucket bucket : heapSide.values()) {
+            Order curr = bucket.head;
+            while (curr != null) {
+                result.add(curr);
+                curr = curr.next;
+            }
+        }
+        return Collections.unmodifiableList(result);
+    }
+
+    /** Clears all stop orders and resets volumes to 0. */
+    public void clear() {
+        this.stopBids.clear();
+        this.stopAsks.clear();
+        this.ordersById.clear();
+        this.totalBidVolume = 0L;
+        this.totalAskVolume = 0L;
+        this.tempBids.clear();
+        this.tempAsks.clear();
     }
 }

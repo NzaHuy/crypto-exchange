@@ -1037,4 +1037,147 @@ class OrderBookTest {
                     .isTrue();
         }
     }
+
+    @Nested
+    @DisplayName("restore order and snapshot recovery")
+    class RestoreOrderTests {
+
+        @Test
+        @DisplayName("restoreOrder validates input invariants")
+        void restoreOrderValidations() {
+            assertThatThrownBy(() -> orderBook.restoreOrder(null))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("order must not be null");
+
+            Order foreignSymbol =
+                    new Order(
+                            1L,
+                            UUID.randomUUID(),
+                            UUID.randomUUID(),
+                            Symbol.of("ETH_USDT"),
+                            OrderSide.BUY,
+                            50_000L,
+                            100L,
+                            100L);
+            assertThatThrownBy(() -> orderBook.restoreOrder(foreignSymbol))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("does not match order book symbol");
+
+            Order marketOrder =
+                    Order.market(
+                            2L,
+                            UUID.randomUUID(),
+                            UUID.randomUUID(),
+                            SYMBOL,
+                            OrderSide.BUY,
+                            100L,
+                            100L);
+            assertThatThrownBy(() -> orderBook.restoreOrder(marketOrder))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("Only LIMIT orders can rest");
+
+            Order iocOrder =
+                    new Order(
+                            3L,
+                            UUID.randomUUID(),
+                            UUID.randomUUID(),
+                            SYMBOL,
+                            OrderSide.BUY,
+                            OrderType.LIMIT,
+                            TimeInForce.IOC,
+                            50_000L,
+                            100L,
+                            OrderStatus.NEW,
+                            100L);
+            assertThatThrownBy(() -> orderBook.restoreOrder(iocOrder))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("Only GTC limit orders are supported");
+
+            Order cancelledOrder =
+                    new Order(
+                            4L,
+                            UUID.randomUUID(),
+                            UUID.randomUUID(),
+                            SYMBOL,
+                            OrderSide.BUY,
+                            OrderType.LIMIT,
+                            TimeInForce.GTC,
+                            50_000L,
+                            0L,
+                            100L,
+                            OrderStatus.CANCELLED,
+                            100L);
+            assertThatThrownBy(() -> orderBook.restoreOrder(cancelledOrder))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("Only orders with NEW or PARTIALLY_FILLED status");
+
+            Order valid = createBuyOrder(5L, 50_000L, 100L, 100L);
+            orderBook.restoreOrder(valid);
+
+            Order duplicate = createBuyOrder(5L, 50_000L, 100L, 100L);
+            assertThatThrownBy(() -> orderBook.restoreOrder(duplicate))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("Duplicate orderId: 5");
+        }
+
+        @Test
+        @DisplayName("restoreOrder restores buy and sell orders, preserving FIFO in same bucket")
+        void restoreBuyAndSellOrders() {
+            Order buy1 = createBuyOrder(1L, 50_000L, 100L, 100L);
+            Order buy2 = createBuyOrder(2L, 50_000L, 200L, 200L);
+            Order buy3 = createBuyOrder(3L, 49_000L, 300L, 300L);
+
+            orderBook.restoreOrder(buy1);
+            orderBook.restoreOrder(buy2);
+            orderBook.restoreOrder(buy3);
+
+            assertThat(orderBook.getTotalBidVolume()).isEqualTo(600L);
+            assertThat(orderBook.getBestBid()).isEqualTo(50_000L);
+            assertThat(orderBook.getOrder(1L)).isSameAs(buy1);
+            assertThat(orderBook.getOrder(2L)).isSameAs(buy2);
+            assertThat(orderBook.getOrder(3L)).isSameAs(buy3);
+
+            List<Order> restingBids = orderBook.getRestingOrders(OrderSide.BUY);
+            assertThat(restingBids).containsExactly(buy1, buy2, buy3);
+
+            Order sell1 = createSellOrder(4L, 51_000L, 50L, 400L);
+            Order sell2 = createSellOrder(5L, 52_000L, 70L, 500L);
+            orderBook.restoreOrder(sell1);
+            orderBook.restoreOrder(sell2);
+
+            assertThat(orderBook.getTotalAskVolume()).isEqualTo(120L);
+            assertThat(orderBook.getBestAsk()).isEqualTo(51_000L);
+            List<Order> restingAsks = orderBook.getRestingOrders(OrderSide.SELL);
+            assertThat(restingAsks).containsExactly(sell1, sell2);
+        }
+
+        @Test
+        @DisplayName("getRestingOrders validates null side")
+        void getRestingOrdersValidatesNullSide() {
+            assertThatThrownBy(() -> orderBook.getRestingOrders(null))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("side must not be null");
+        }
+
+        @Test
+        @DisplayName("clear empties order book and resets volume counters")
+        void clearEmptiesBook() {
+            orderBook.restoreOrder(createBuyOrder(1L, 50_000L, 100L, 100L));
+            orderBook.restoreOrder(createSellOrder(2L, 55_000L, 200L, 200L));
+
+            assertThat(orderBook.getTotalBidVolume()).isEqualTo(100L);
+            assertThat(orderBook.getTotalAskVolume()).isEqualTo(200L);
+
+            orderBook.clear();
+
+            assertThat(orderBook.getTotalBidVolume()).isEqualTo(0L);
+            assertThat(orderBook.getTotalAskVolume()).isEqualTo(0L);
+            assertThat(orderBook.getBestBid()).isEqualTo(0L);
+            assertThat(orderBook.getBestAsk()).isEqualTo(0L);
+            assertThat(orderBook.getOrder(1L)).isNull();
+            assertThat(orderBook.getOrder(2L)).isNull();
+            assertThat(orderBook.getRestingOrders(OrderSide.BUY)).isEmpty();
+            assertThat(orderBook.getRestingOrders(OrderSide.SELL)).isEmpty();
+        }
+    }
 }

@@ -10,6 +10,7 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectRBTreeMap;
 import it.unimi.dsi.fastutil.longs.LongComparator;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -65,6 +66,10 @@ public class OrderBook {
      *     LIMIT type, not GTC time-in-force, not in NEW status, or crosses the opposite book
      */
     public void addRestingOrder(Order order) {
+        insertRestingOrder(order, true);
+    }
+
+    private void insertRestingOrder(Order order, boolean checkCrossing) {
         if (order == null) {
             throw new IllegalArgumentException("order must not be null");
         }
@@ -91,23 +96,25 @@ public class OrderBook {
             throw new IllegalArgumentException("Duplicate orderId: " + order.getOrderId());
         }
 
-        if (order.getSide() == OrderSide.BUY
-                && getBestAsk() > 0
-                && order.getPrice() >= getBestAsk()) {
-            throw new IllegalArgumentException(
-                    "Resting BUY order price "
-                            + order.getPrice()
-                            + " crosses best ask "
-                            + getBestAsk());
-        }
-        if (order.getSide() == OrderSide.SELL
-                && getBestBid() > 0
-                && order.getPrice() <= getBestBid()) {
-            throw new IllegalArgumentException(
-                    "Resting SELL order price "
-                            + order.getPrice()
-                            + " crosses best bid "
-                            + getBestBid());
+        if (checkCrossing) {
+            if (order.getSide() == OrderSide.BUY
+                    && getBestAsk() > 0
+                    && order.getPrice() >= getBestAsk()) {
+                throw new IllegalArgumentException(
+                        "Resting BUY order price "
+                                + order.getPrice()
+                                + " crosses best ask "
+                                + getBestAsk());
+            }
+            if (order.getSide() == OrderSide.SELL
+                    && getBestBid() > 0
+                    && order.getPrice() <= getBestBid()) {
+                throw new IllegalArgumentException(
+                        "Resting SELL order price "
+                                + order.getPrice()
+                                + " crosses best bid "
+                                + getBestBid());
+            }
         }
 
         long newTotalSideVolume =
@@ -493,5 +500,46 @@ public class OrderBook {
             }
         }
         return views;
+    }
+
+    /**
+     * Restores a resting limit order directly into the order book during snapshot recovery.
+     * Bypasses opposite-book crossing checks since resting snapshot orders are already valid.
+     *
+     * @param order resting order to restore
+     */
+    public void restoreOrder(Order order) {
+        insertRestingOrder(order, false);
+    }
+
+    /**
+     * Returns all resting orders for the specified side in price and FIFO arrival order.
+     *
+     * @param side BUY or SELL
+     * @return unmodifiable list of resting orders
+     */
+    public List<Order> getRestingOrders(OrderSide side) {
+        if (side == null) {
+            throw new IllegalArgumentException("side must not be null");
+        }
+        List<Order> result = new ArrayList<>();
+        Long2ObjectRBTreeMap<PriceBucket> bookSide = bookSide(side);
+        for (PriceBucket bucket : bookSide.values()) {
+            Order curr = bucket.head;
+            while (curr != null) {
+                result.add(curr);
+                curr = curr.next;
+            }
+        }
+        return Collections.unmodifiableList(result);
+    }
+
+    /** Clears all resting orders and resets volumes to 0. */
+    public void clear() {
+        this.bids.clear();
+        this.asks.clear();
+        this.ordersById.clear();
+        this.totalBidVolume = 0L;
+        this.totalAskVolume = 0L;
     }
 }
