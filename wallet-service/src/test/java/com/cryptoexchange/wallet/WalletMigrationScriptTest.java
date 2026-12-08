@@ -51,4 +51,22 @@ class WalletMigrationScriptTest {
                     .contains("transactions(user_id, created_at DESC, id DESC)");
         }
     }
+
+    @Test
+    @DisplayName(
+            "V4__transactions_idempotency_key.sql exists and contains expected column and index")
+    void shouldContainExpectedV4Migration() throws Exception {
+        try (InputStream stream =
+                getClass()
+                        .getResourceAsStream(
+                                "/db/migration/V4__transactions_idempotency_key.sql")) {
+            assertThat(stream).isNotNull();
+            String sql = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+
+            assertThat(sql)
+                    .contains("ALTER TABLE transactions ADD COLUMN idempotency_key VARCHAR(255)")
+                    .contains("CREATE UNIQUE INDEX uq_transactions_user_idempotency_key")
+                    .contains("ON transactions(user_id, idempotency_key)");
+        }
+    }
 }

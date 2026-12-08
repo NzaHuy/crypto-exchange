@@ -12,6 +12,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.cryptoexchange.common.constant.HeaderConstants;
 import com.cryptoexchange.common.enums.ErrorCode;
 import com.cryptoexchange.common.exception.BusinessException;
+import com.cryptoexchange.common.exception.InsufficientBalanceException;
 import com.cryptoexchange.common.response.PaginationMeta;
 import com.cryptoexchange.wallet.dto.BalanceResponse;
 import com.cryptoexchange.wallet.dto.DepositRequest;
@@ -19,6 +20,8 @@ import com.cryptoexchange.wallet.dto.DepositResult;
 import com.cryptoexchange.wallet.dto.PaginatedTransactionsResponse;
 import com.cryptoexchange.wallet.dto.TransactionQueryRequest;
 import com.cryptoexchange.wallet.dto.TransactionResponse;
+import com.cryptoexchange.wallet.dto.WithdrawRequest;
+import com.cryptoexchange.wallet.dto.WithdrawResult;
 import com.cryptoexchange.wallet.exception.GlobalExceptionHandler;
 import com.cryptoexchange.wallet.security.Http401AuthenticationEntryPoint;
 import com.cryptoexchange.wallet.security.InternalAuthenticationFilter;
@@ -438,6 +441,92 @@ class WalletControllerTest {
                                 .accept(MediaType.APPLICATION_JSON))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("TOKEN_INVALID"));
+    }
+
+    @Test
+    @DisplayName(
+            "POST /api/v1/wallet/withdraw should return 201 Created with data.transaction envelope")
+    void withdraw_validRequest_returns201Created() throws Exception {
+        WithdrawRequest request = new WithdrawRequest("USDT", new BigDecimal("250.00000000"));
+        TransactionResponse txResponse =
+                new TransactionResponse(
+                        UUID.randomUUID(),
+                        testUserId,
+                        "WITHDRAWAL",
+                        "USDT",
+                        new BigDecimal("250.00000000"),
+                        BigDecimal.ZERO,
+                        "COMPLETED",
+                        null,
+                        Instant.now(),
+                        Instant.now());
+
+        when(walletService.withdraw(eq(testUserId), any(WithdrawRequest.class), eq("idem-1")))
+                .thenReturn(new WithdrawResult(txResponse, true));
+
+        mockMvc.perform(
+                        post("/api/v1/wallet/withdraw")
+                                .header(HeaderConstants.X_USER_ID, testUserId.toString())
+                                .header("Idempotency-Key", "idem-1")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.transaction.id").value(txResponse.id().toString()))
+                .andExpect(jsonPath("$.data.transaction.type").value("WITHDRAWAL"))
+                .andExpect(jsonPath("$.data.transaction.asset").value("USDT"))
+                .andExpect(jsonPath("$.data.transaction.amount").value("250.00000000"))
+                .andExpect(jsonPath("$.data.transaction.status").value("COMPLETED"));
+
+        verify(walletService).withdraw(eq(testUserId), any(WithdrawRequest.class), eq("idem-1"));
+    }
+
+    @Test
+    @DisplayName("POST /withdraw should return 200 OK on idempotent replay")
+    void withdraw_idempotentReplay_returns200Ok() throws Exception {
+        WithdrawRequest request = new WithdrawRequest("USDT", new BigDecimal("250.00000000"));
+        TransactionResponse txResponse =
+                new TransactionResponse(
+                        UUID.randomUUID(),
+                        testUserId,
+                        "WITHDRAWAL",
+                        "USDT",
+                        new BigDecimal("250.00000000"),
+                        BigDecimal.ZERO,
+                        "COMPLETED",
+                        null,
+                        Instant.now(),
+                        Instant.now());
+
+        when(walletService.withdraw(eq(testUserId), any(WithdrawRequest.class), eq("idem-1")))
+                .thenReturn(new WithdrawResult(txResponse, false));
+
+        mockMvc.perform(
+                        post("/withdraw")
+                                .header(HeaderConstants.X_USER_ID, testUserId.toString())
+                                .header("Idempotency-Key", "idem-1")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.transaction.id").value(txResponse.id().toString()))
+                .andExpect(jsonPath("$.data.transaction.type").value("WITHDRAWAL"));
+    }
+
+    @Test
+    @DisplayName(
+            "POST /withdraw should return 400 INSUFFICIENT_BALANCE when balance is insufficient")
+    void withdraw_insufficientBalance_returns400() throws Exception {
+        WithdrawRequest request = new WithdrawRequest("BTC", new BigDecimal("10.00000000"));
+
+        when(walletService.withdraw(eq(testUserId), any(WithdrawRequest.class), eq(null)))
+                .thenThrow(new InsufficientBalanceException("Insufficient available balance"));
+
+        mockMvc.perform(
+                        post("/withdraw")
+                                .header(HeaderConstants.X_USER_ID, testUserId.toString())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INSUFFICIENT_BALANCE"));
     }
 
     private TransactionResponse buildTransactionResponse(

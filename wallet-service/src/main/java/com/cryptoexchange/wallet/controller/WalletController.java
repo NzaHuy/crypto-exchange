@@ -8,6 +8,9 @@ import com.cryptoexchange.wallet.dto.DepositResult;
 import com.cryptoexchange.wallet.dto.PaginatedTransactionsResponse;
 import com.cryptoexchange.wallet.dto.TransactionQueryRequest;
 import com.cryptoexchange.wallet.dto.TransactionResponse;
+import com.cryptoexchange.wallet.dto.WithdrawRequest;
+import com.cryptoexchange.wallet.dto.WithdrawResponse;
+import com.cryptoexchange.wallet.dto.WithdrawResult;
 import com.cryptoexchange.wallet.service.WalletService;
 import jakarta.validation.Valid;
 import java.util.List;
@@ -19,6 +22,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 
 /** REST controller exposing wallet management operations including asset deposits. */
@@ -49,6 +53,30 @@ public class WalletController {
         HttpStatus status = result.newlyCreated() ? HttpStatus.CREATED : HttpStatus.OK;
         return ResponseEntity.status(status)
                 .body(ApiResponse.ok(new DepositResponse(result.transaction())));
+    }
+
+    /**
+     * Processes an account withdrawal, debiting the user's available balance and appending a
+     * WITHDRAWAL entry to the financial ledger journal.
+     *
+     * <p>Mapped to /api/v1/wallet/withdraw (spec canonical) and /withdraw (rewritten by API
+     * Gateway).
+     *
+     * @param userId authenticated user identifier extracted from security context
+     * @param request validated withdrawal request payload
+     * @param idempotencyKey optional client-supplied idempotency key header
+     * @return 201 Created on fresh withdrawal, or 200 OK on idempotent replay with transaction
+     *     envelope
+     */
+    @PostMapping({"/api/v1/wallet/withdraw", "/withdraw"})
+    public ResponseEntity<ApiResponse<WithdrawResponse>> withdraw(
+            @AuthenticationPrincipal UUID userId,
+            @Valid @RequestBody WithdrawRequest request,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
+        WithdrawResult result = walletService.withdraw(userId, request, idempotencyKey);
+        HttpStatus status = result.newlyCreated() ? HttpStatus.CREATED : HttpStatus.OK;
+        return ResponseEntity.status(status)
+                .body(ApiResponse.ok(new WithdrawResponse(result.transaction())));
     }
 
     /**

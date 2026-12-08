@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -185,6 +186,7 @@ class WalletRepositoryTest {
                         eq(BigDecimal.ZERO),
                         eq("COMPLETED"),
                         eq("tx-eth-1"),
+                        isNull(),
                         eq(Timestamp.from(now)),
                         eq(Timestamp.from(now)));
     }
@@ -422,5 +424,103 @@ class WalletRepositoryTest {
                 .doesNotContain("created_at = ? AND id < ?")
                 .contains("ORDER BY created_at DESC, id DESC LIMIT ?");
         assertThat(paramsCaptor.getValue()).containsExactly(userId, Timestamp.from(cursorTs), 11);
+    }
+
+    @Test
+    @DisplayName("debitAvailableBalance should return updated balance when row is debited")
+    @SuppressWarnings("unchecked")
+    void debitAvailableBalance_success() {
+        UUID userId = UUID.randomUUID();
+        BigDecimal amount = new BigDecimal("25.00000000");
+        Balance updated =
+                new Balance(
+                        UUID.randomUUID(),
+                        userId,
+                        "USDT",
+                        new BigDecimal("75.00000000"),
+                        BigDecimal.ZERO,
+                        1L,
+                        Instant.now(),
+                        Instant.now());
+
+        when(jdbcTemplate.query(
+                        anyString(),
+                        any(RowMapper.class),
+                        eq(amount),
+                        eq(userId),
+                        eq("USDT"),
+                        eq(amount)))
+                .thenReturn(List.of(updated));
+
+        Optional<Balance> result = repository.debitAvailableBalance(userId, "USDT", amount);
+
+        assertThat(result).contains(updated);
+    }
+
+    @Test
+    @DisplayName("debitAvailableBalance should return empty Optional when no row is updated")
+    @SuppressWarnings("unchecked")
+    void debitAvailableBalance_insufficientOrMissing() {
+        UUID userId = UUID.randomUUID();
+        BigDecimal amount = new BigDecimal("200.00000000");
+
+        when(jdbcTemplate.query(
+                        anyString(),
+                        any(RowMapper.class),
+                        eq(amount),
+                        eq(userId),
+                        eq("USDT"),
+                        eq(amount)))
+                .thenReturn(List.of());
+
+        Optional<Balance> result = repository.debitAvailableBalance(userId, "USDT", amount);
+
+        assertThat(result).isEmpty();
+    }
+
+    @Test
+    @DisplayName("findTransactionByUserIdAndIdempotencyKey should return transaction if found")
+    @SuppressWarnings("unchecked")
+    void findTransactionByUserIdAndIdempotencyKey_found() {
+        UUID userId = UUID.randomUUID();
+        String key = "idem-123";
+        Transaction tx =
+                new Transaction(
+                        UUID.randomUUID(),
+                        userId,
+                        TransactionType.WITHDRAWAL,
+                        "USDT",
+                        new BigDecimal("50"),
+                        BigDecimal.ZERO,
+                        TransactionStatus.COMPLETED,
+                        null,
+                        key,
+                        Instant.now(),
+                        Instant.now());
+
+        when(jdbcTemplate.query(anyString(), any(RowMapper.class), eq(userId), eq(key)))
+                .thenReturn(List.of(tx));
+
+        Optional<Transaction> result =
+                repository.findTransactionByUserIdAndIdempotencyKey(userId, key);
+
+        assertThat(result).contains(tx);
+    }
+
+    @Test
+    @DisplayName(
+            "findTransactionByUserIdAndIdempotencyKey should return empty Optional if not found")
+    @SuppressWarnings("unchecked")
+    void findTransactionByUserIdAndIdempotencyKey_empty() {
+        UUID userId = UUID.randomUUID();
+        String key = "missing-key";
+
+        when(jdbcTemplate.query(anyString(), any(RowMapper.class), eq(userId), eq(key)))
+                .thenReturn(List.of());
+
+        Optional<Transaction> result =
+                repository.findTransactionByUserIdAndIdempotencyKey(userId, key);
+
+        assertThat(result).isEmpty();
     }
 }
