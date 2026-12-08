@@ -17,8 +17,10 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 /**
  * Global exception handler translating market data controller errors into standardized RFC 7807
@@ -60,16 +62,40 @@ public class MarketDataExceptionHandler {
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<ApiErrorResponse> handleIllegalArgumentException(
             IllegalArgumentException ex, HttpServletRequest request) {
+        return buildInvalidInputResponse(ex.getMessage(), request);
+    }
+
+    /** Translates missing required query parameters into HTTP 400. */
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    public ResponseEntity<ApiErrorResponse> handleMissingParameterException(
+            MissingServletRequestParameterException ex, HttpServletRequest request) {
+        String message =
+                "Required query parameter '%s' is missing".formatted(ex.getParameterName());
+        return buildInvalidInputResponse(message, request);
+    }
+
+    /** Translates query/path parameter type conversion failures into HTTP 400. */
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ApiErrorResponse> handleTypeMismatchException(
+            MethodArgumentTypeMismatchException ex, HttpServletRequest request) {
+        String message =
+                "Invalid value '%s' for query parameter '%s'"
+                        .formatted(ex.getValue(), ex.getName());
+        return buildInvalidInputResponse(message, request);
+    }
+
+    private ResponseEntity<ApiErrorResponse> buildInvalidInputResponse(
+            String message, HttpServletRequest request) {
         String traceId = resolveTraceId(request);
         log.debug(
-                "Invalid argument on request {} [traceId={}]: {}",
+                "Invalid request input on {} [traceId={}]: {}",
                 request.getRequestURI(),
                 traceId,
-                ex.getMessage());
+                message);
         return buildErrorResponse(
                 HttpStatus.BAD_REQUEST,
                 ErrorCode.INVALID_INPUT,
-                ex.getMessage(),
+                message,
                 request,
                 traceId,
                 List.of());
