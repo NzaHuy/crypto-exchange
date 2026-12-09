@@ -19,6 +19,7 @@ import com.cryptoexchange.auth.dto.RegisterRequest;
 import com.cryptoexchange.auth.dto.UserResponse;
 import com.cryptoexchange.auth.repository.BackupCodeRepository;
 import com.cryptoexchange.auth.repository.RefreshTokenRepository;
+import com.cryptoexchange.auth.repository.TwoFactorChallengeRepository;
 import com.cryptoexchange.auth.repository.TwoFactorSecretRepository;
 import com.cryptoexchange.auth.repository.UserRepository;
 import com.cryptoexchange.auth.security.JwtTokenProvider;
@@ -42,6 +43,7 @@ class AuthServiceTest {
     @Mock private UserRepository userRepository;
     @Mock private RefreshTokenRepository refreshTokenRepository;
     @Mock private TwoFactorSecretRepository twoFactorSecretRepository;
+    @Mock private TwoFactorChallengeRepository twoFactorChallengeRepository;
     @Mock private BackupCodeRepository backupCodeRepository;
     @Mock private TwoFactorEncryptionService twoFactorEncryptionService;
     @Mock private PasswordEncoder passwordEncoder;
@@ -56,6 +58,7 @@ class AuthServiceTest {
                         userRepository,
                         refreshTokenRepository,
                         twoFactorSecretRepository,
+                        twoFactorChallengeRepository,
                         backupCodeRepository,
                         twoFactorEncryptionService,
                         passwordEncoder,
@@ -228,7 +231,8 @@ class AuthServiceTest {
         when(jwtTokenProvider.getAccessTokenExpirationSeconds()).thenReturn(900L);
         when(userRepository.save(any(User.class))).thenReturn(user);
 
-        LoginResponse response = authService.login(request, "192.168.1.100", "Mozilla/5.0 Chrome");
+        LoginResponse response =
+                (LoginResponse) authService.login(request, "192.168.1.100", "Mozilla/5.0 Chrome");
 
         assertThat(response).isNotNull();
         assertThat(response.accessToken()).isEqualTo("mock.access.token");

@@ -3,13 +3,17 @@ package com.cryptoexchange.auth.service;
 import com.cryptoexchange.auth.config.TwoFactorProperties;
 import com.cryptoexchange.auth.domain.BackupCode;
 import com.cryptoexchange.auth.domain.RefreshToken;
+import com.cryptoexchange.auth.domain.TwoFactorChallenge;
 import com.cryptoexchange.auth.domain.TwoFactorSecret;
 import com.cryptoexchange.auth.domain.User;
+import com.cryptoexchange.auth.dto.Login2faRequest;
 import com.cryptoexchange.auth.dto.LoginRequest;
 import com.cryptoexchange.auth.dto.LoginResponse;
+import com.cryptoexchange.auth.dto.LoginResult;
 import com.cryptoexchange.auth.dto.LogoutRequest;
 import com.cryptoexchange.auth.dto.RefreshTokenRequest;
 import com.cryptoexchange.auth.dto.RegisterRequest;
+import com.cryptoexchange.auth.dto.TwoFactorChallengeResponse;
 import com.cryptoexchange.auth.dto.TwoFactorSetupResponse;
 import com.cryptoexchange.auth.dto.TwoFactorVerifyRequest;
 import com.cryptoexchange.auth.dto.TwoFactorVerifyResponse;
@@ -18,8 +22,12 @@ import com.cryptoexchange.auth.dto.UserProfileResponse;
 import com.cryptoexchange.auth.dto.UserResponse;
 import com.cryptoexchange.auth.repository.BackupCodeRepository;
 import com.cryptoexchange.auth.repository.RefreshTokenRepository;
+import com.cryptoexchange.auth.repository.TwoFactorChallengeRepository;
 import com.cryptoexchange.auth.repository.TwoFactorSecretRepository;
 import com.cryptoexchange.auth.repository.UserRepository;
+import com.cryptoexchange.auth.security.ExpiredTokenException;
+import com.cryptoexchange.auth.security.InvalidTokenException;
+import com.cryptoexchange.auth.security.JwtClaims;
 import com.cryptoexchange.auth.security.JwtTokenProvider;
 import com.cryptoexchange.auth.util.BackupCodeGenerator;
 import com.cryptoexchange.auth.util.Base32Utils;
@@ -35,6 +43,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -51,6 +60,7 @@ public class AuthService {
     private final UserRepository userRepository;
     private final RefreshTokenRepository refreshTokenRepository;
     private final TwoFactorSecretRepository twoFactorSecretRepository;
+    private final TwoFactorChallengeRepository twoFactorChallengeRepository;
     private final BackupCodeRepository backupCodeRepository;
     private final TwoFactorEncryptionService twoFactorEncryptionService;
     private final PasswordEncoder passwordEncoder;
@@ -61,6 +71,7 @@ public class AuthService {
             UserRepository userRepository,
             RefreshTokenRepository refreshTokenRepository,
             TwoFactorSecretRepository twoFactorSecretRepository,
+            TwoFactorChallengeRepository twoFactorChallengeRepository,
             BackupCodeRepository backupCodeRepository,
             TwoFactorEncryptionService twoFactorEncryptionService,
             PasswordEncoder passwordEncoder,
@@ -69,6 +80,7 @@ public class AuthService {
         this.userRepository = userRepository;
         this.refreshTokenRepository = refreshTokenRepository;
         this.twoFactorSecretRepository = twoFactorSecretRepository;
+        this.twoFactorChallengeRepository = twoFactorChallengeRepository;
         this.backupCodeRepository = backupCodeRepository;
         this.twoFactorEncryptionService = twoFactorEncryptionService;
         this.passwordEncoder = passwordEncoder;
@@ -116,15 +128,17 @@ public class AuthService {
             "$2a$12$e8Y6bF1a5D9g7c8b0a1d2e3f4g5h6i7j8k9l0m1n2o3p4q5r6s7t8u";
 
     /**
-     * Authenticates user credentials, updates audit metadata, and issues RS256 token pair.
+     * Authenticates user credentials. For users with active 2FA, creates a single-use challenge and
+     * returns a temporary 2FA token; otherwise updates audit metadata and issues an RS256 token
+     * pair.
      *
      * @param request login credentials payload
      * @param clientIp client IP address resolved from ingress
      * @param userAgent client device user agent
-     * @return issued LoginResponse containing access token, refresh token, and expiresIn
+     * @return LoginResponse with full tokens or TwoFactorChallengeResponse with tempToken
      */
     @Transactional
-    public LoginResponse login(LoginRequest request, String clientIp, String userAgent) {
+    public LoginResult login(LoginRequest request, String clientIp, String userAgent) {
         Optional<User> userOpt = userRepository.findByEmail(request.email());
         String passwordHash = userOpt.map(User::getPasswordHash).orElse(DUMMY_BCRYPT_HASH);
         boolean passwordMatches = passwordEncoder.matches(request.password(), passwordHash);
@@ -138,10 +152,130 @@ public class AuthService {
         }
 
         User user = userOpt.get();
+        if (twoFactorSecretRepository.existsByUserIdAndEnabledTrue(user.getId())) {
+            String jti = UUID.randomUUID().toString();
+            Instant challengeExpiresAt =
+                    Instant.now().plusSeconds(JwtTokenProvider.TEMP_2FA_TOKEN_EXPIRATION_SECONDS);
+            TwoFactorChallenge challenge =
+                    TwoFactorChallenge.create(user.getId(), jti, challengeExpiresAt);
+            twoFactorChallengeRepository.save(challenge);
+
+            String tempToken = jwtTokenProvider.generateTemp2faToken(user, jti);
+            log.info("Two-factor authentication challenge issued for userId={}", user.getId());
+            return new TwoFactorChallengeResponse(true, tempToken);
+        }
+
         user.recordLogin(clientIp);
         userRepository.save(user);
 
         return issueTokenPair(user, userAgent);
+    }
+
+    /**
+     * Completes a challenged 2FA login by validating the temporary 2FA token and verifying either a
+     * 6-digit TOTP code or a single-use backup code, enforcing replay and brute-force protection.
+     *
+     * @param request challenged login payload containing tempToken and second-factor code
+     * @param clientIp client IP address resolved from ingress
+     * @param userAgent client device user agent
+     * @return issued LoginResponse containing access token, refresh token, and expiresIn
+     */
+    @Transactional(noRollbackFor = {UnauthorizedException.class})
+    public LoginResponse login2fa(Login2faRequest request, String clientIp, String userAgent) {
+        JwtClaims claims;
+        try {
+            claims = jwtTokenProvider.parseAndValidateTemp2faToken(request.tempToken());
+        } catch (ExpiredTokenException | InvalidTokenException e) {
+            throw new UnauthorizedException(
+                    ErrorCode.UNAUTHORIZED, "Invalid or expired temporary 2FA token");
+        }
+
+        Instant now = Instant.now();
+        TwoFactorChallenge challenge =
+                twoFactorChallengeRepository
+                        .findByJtiForUpdate(claims.jti())
+                        .orElseThrow(
+                                () ->
+                                        new UnauthorizedException(
+                                                ErrorCode.UNAUTHORIZED,
+                                                "Invalid or expired temporary 2FA challenge"));
+
+        if (!challenge.getUserId().equals(claims.userId()) || !challenge.isActionable(now)) {
+            throw new UnauthorizedException(
+                    ErrorCode.UNAUTHORIZED, "Temporary 2FA challenge is invalid or exhausted");
+        }
+
+        User user =
+                userRepository
+                        .findById(claims.userId())
+                        .filter(User::isActive)
+                        .orElseThrow(
+                                () ->
+                                        new UnauthorizedException(
+                                                ErrorCode.UNAUTHORIZED,
+                                                "Account is inactive or not found"));
+
+        TwoFactorSecret secret =
+                twoFactorSecretRepository
+                        .findByUserIdForUpdate(user.getId())
+                        .filter(TwoFactorSecret::isEnabled)
+                        .orElseThrow(
+                                () ->
+                                        new UnauthorizedException(
+                                                ErrorCode.UNAUTHORIZED,
+                                                "Two-factor authentication is not enabled"));
+
+        if (!verifySecondFactor(user, secret, request, now)) {
+            challenge.recordFailedAttempt();
+            twoFactorChallengeRepository.save(challenge);
+            log.warn(
+                    "Failed 2FA login verification for userId={}, attempts={}",
+                    user.getId(),
+                    challenge.getAttempts());
+            throw new UnauthorizedException(
+                    ErrorCode.UNAUTHORIZED, "Invalid two-factor authentication code");
+        }
+
+        challenge.markUsed();
+        twoFactorChallengeRepository.save(challenge);
+
+        user.recordLogin(clientIp);
+        userRepository.save(user);
+
+        log.info("Challenged 2FA login completed for userId={}", user.getId());
+        return issueTokenPair(user, userAgent);
+    }
+
+    private boolean verifySecondFactor(
+            User user, TwoFactorSecret secret, Login2faRequest request, Instant now) {
+        if (request.totpCode() != null) {
+            String plaintextSecret =
+                    twoFactorEncryptionService.decrypt(secret.getSecretEncrypted());
+            OptionalLong matchedStepOpt =
+                    TotpVerifier.verifyAndGetStep(plaintextSecret, request.totpCode(), now);
+            if (matchedStepOpt.isEmpty()) {
+                return false;
+            }
+            long matchedStep = matchedStepOpt.getAsLong();
+            if (secret.getLastUsedStep() != null && matchedStep <= secret.getLastUsedStep()) {
+                log.warn("TOTP replay attempt detected for userId={}", user.getId());
+                return false;
+            }
+            secret.recordUsedStep(matchedStep);
+            twoFactorSecretRepository.save(secret);
+            return true;
+        }
+
+        String formattedBackupCode = BackupCodeGenerator.format(request.backupCode());
+        List<BackupCode> unusedCodes = backupCodeRepository.findByUserIdAndUsedFalse(user.getId());
+        for (BackupCode code : unusedCodes) {
+            if (passwordEncoder.matches(formattedBackupCode, code.getCodeHash())) {
+                code.markUsed(now);
+                backupCodeRepository.save(code);
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

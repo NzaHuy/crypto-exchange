@@ -6,6 +6,7 @@ import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.Locale;
+import java.util.OptionalLong;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
@@ -45,6 +46,19 @@ public final class TotpVerifier {
      * @return true if the code matches within the +/- 1 step window
      */
     public static boolean verify(String base32Secret, String code, Instant now) {
+        return verifyAndGetStep(base32Secret, code, now).isPresent();
+    }
+
+    /**
+     * Verifies a 6-digit TOTP code against a Base32-encoded secret at a specific instant and
+     * returns the matched 30-second time step.
+     *
+     * @param base32Secret Base32-encoded shared secret
+     * @param code submitted 6-digit TOTP code
+     * @param now evaluation instant
+     * @return matched time step if valid within +/- 1 step window, empty otherwise
+     */
+    public static OptionalLong verifyAndGetStep(String base32Secret, String code, Instant now) {
         if (base32Secret == null || base32Secret.isBlank()) {
             throw new IllegalArgumentException("Base32 secret must not be blank");
         }
@@ -52,7 +66,7 @@ public final class TotpVerifier {
             throw new IllegalArgumentException("Evaluation instant must not be null");
         }
         if (code == null || !isSixDigits(code)) {
-            return false;
+            return OptionalLong.empty();
         }
 
         byte[] secretBytes = Base32Utils.decode(base32Secret);
@@ -63,15 +77,16 @@ public final class TotpVerifier {
         long currentStep = Math.floorDiv(now.getEpochSecond(), PERIOD_SECONDS);
         byte[] submittedBytes = code.getBytes(StandardCharsets.US_ASCII);
 
-        boolean matched = false;
+        OptionalLong matchedStep = OptionalLong.empty();
         for (int offset = -TIME_DRIFT_STEPS; offset <= TIME_DRIFT_STEPS; offset++) {
-            String candidate = generateCode(secretBytes, currentStep + offset);
+            long candidateStep = currentStep + offset;
+            String candidate = generateCode(secretBytes, candidateStep);
             byte[] candidateBytes = candidate.getBytes(StandardCharsets.US_ASCII);
             if (MessageDigest.isEqual(submittedBytes, candidateBytes)) {
-                matched = true;
+                matchedStep = OptionalLong.of(candidateStep);
             }
         }
-        return matched;
+        return matchedStep;
     }
 
     /**

@@ -15,6 +15,8 @@ public final class SecurityConstants {
             Set.of(
                     "/register",
                     "/login",
+                    "/login/2fa",
+                    "/api/v1/auth/login/2fa",
                     "/refresh",
                     "/api/v1/auth/refresh",
                     "/logout",

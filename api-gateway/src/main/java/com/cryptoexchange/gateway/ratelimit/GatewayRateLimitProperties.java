@@ -25,7 +25,8 @@ public record GatewayRateLimitProperties(
         }
     }
 
-    public record AuthRateLimit(EndpointLimit login, EndpointLimit register) {}
+    public record AuthRateLimit(
+            EndpointLimit login, EndpointLimit register, EndpointLimit twoFactor) {}
 
     public record EndpointLimit(int limit, int windowSeconds) {}
 

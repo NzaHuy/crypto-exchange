@@ -38,6 +38,9 @@ public class TwoFactorSecret {
     @Column(name = "verified_at")
     private Instant verifiedAt;
 
+    @Column(name = "last_used_step")
+    private Long lastUsedStep;
+
     @CreatedDate
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
@@ -106,6 +109,16 @@ public class TwoFactorSecret {
     }
 
     /**
+     * Records the TOTP time-step consumed during a successful login verification to block replay
+     * attacks within the same or earlier time steps.
+     *
+     * @param step TOTP 30-second time step index
+     */
+    public void recordUsedStep(long step) {
+        this.lastUsedStep = step;
+    }
+
+    /**
      * Updates the encrypted secret for re-enrollment while remaining in unverified status.
      *
      * @param newSecretEncrypted new AES-GCM encrypted TOTP secret key
@@ -137,6 +150,10 @@ public class TwoFactorSecret {
 
     public Instant getVerifiedAt() {
         return verifiedAt;
+    }
+
+    public Long getLastUsedStep() {
+        return lastUsedStep;
     }
 
     public Instant getCreatedAt() {

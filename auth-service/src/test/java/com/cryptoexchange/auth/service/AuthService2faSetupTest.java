@@ -16,6 +16,7 @@ import com.cryptoexchange.auth.domain.User;
 import com.cryptoexchange.auth.dto.TwoFactorSetupResponse;
 import com.cryptoexchange.auth.repository.BackupCodeRepository;
 import com.cryptoexchange.auth.repository.RefreshTokenRepository;
+import com.cryptoexchange.auth.repository.TwoFactorChallengeRepository;
 import com.cryptoexchange.auth.repository.TwoFactorSecretRepository;
 import com.cryptoexchange.auth.repository.UserRepository;
 import com.cryptoexchange.auth.security.JwtTokenProvider;
@@ -42,6 +43,7 @@ class AuthService2faSetupTest {
     @Mock private UserRepository userRepository;
     @Mock private RefreshTokenRepository refreshTokenRepository;
     @Mock private TwoFactorSecretRepository twoFactorSecretRepository;
+    @Mock private TwoFactorChallengeRepository twoFactorChallengeRepository;
     @Mock private BackupCodeRepository backupCodeRepository;
     @Mock private TwoFactorEncryptionService twoFactorEncryptionService;
     @Mock private PasswordEncoder passwordEncoder;
@@ -59,6 +61,7 @@ class AuthService2faSetupTest {
                         userRepository,
                         refreshTokenRepository,
                         twoFactorSecretRepository,
+                        twoFactorChallengeRepository,
                         backupCodeRepository,
                         twoFactorEncryptionService,
                         passwordEncoder,

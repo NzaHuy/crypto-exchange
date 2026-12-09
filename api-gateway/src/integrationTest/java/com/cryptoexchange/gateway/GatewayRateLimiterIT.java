@@ -218,6 +218,28 @@ class GatewayRateLimiterIT {
 
     @Test
     @DisplayName(
+            "Should permit up to 5 login/2fa calls without Bearer auth and throttle 6th with HTTP 429")
+    void login2faRateLimit_bruteForceRapidCalls_throttlesOnSixthRequest() {
+        wireMockServer.stubFor(
+                post(urlEqualTo("/login/2fa"))
+                        .willReturn(
+                                okJson("{\"data\":{\"accessToken\":\"jwt\"}}")
+                                        .withHeader("Content-Type", "application/json")));
+
+        String clientIp = "198.51.100.11";
+        String payload = "{\"tempToken\":\"temp.jwt\",\"totpCode\":\"123456\"}";
+
+        ApiErrorResponse error =
+                assertThrottledOnExcess("/api/v1/auth/login/2fa", clientIp, payload, 5, 200);
+
+        assertThat(error).isNotNull();
+        assertThat(error.status()).isEqualTo(429);
+        assertThat(error.code()).isEqualTo("RATE_LIMIT_EXCEEDED");
+        assertThat(error.path()).isEqualTo("/api/v1/auth/login/2fa");
+    }
+
+    @Test
+    @DisplayName(
             "Should permit up to 3 register calls and throttle 4th with HTTP 429 ApiErrorResponse")
     void registerRateLimit_rapidCalls_throttlesOnFourthRequest() {
         wireMockServer.stubFor(

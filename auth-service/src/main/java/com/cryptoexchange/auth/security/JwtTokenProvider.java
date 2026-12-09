@@ -34,6 +34,10 @@ import org.springframework.stereotype.Component;
 @Component
 public final class JwtTokenProvider {
 
+    public static final long TEMP_2FA_TOKEN_EXPIRATION_SECONDS = 300L;
+    private static final String TOKEN_TYPE_ACCESS = "ACCESS";
+    private static final String TOKEN_TYPE_TEMP_2FA = "TEMP_2FA";
+
     private static final Logger log = LoggerFactory.getLogger(JwtTokenProvider.class);
     private static final String RSA_ALGORITHM = "RSA";
     private static final String SHA256_ALGORITHM = "SHA-256";
@@ -61,15 +65,34 @@ public final class JwtTokenProvider {
      * @return compact RS256 JWT string
      */
     public String generateAccessToken(User user) {
+        return generateToken(
+                user,
+                TOKEN_TYPE_ACCESS,
+                properties.accessTokenExpirationSeconds(),
+                UUID.randomUUID().toString());
+    }
+
+    /**
+     * Issues a short-lived RS256-signed temporary 2FA challenge token (5-minute TTL) bound to a
+     * specific challenge {@code jti}.
+     *
+     * @param user user who passed primary credential verification
+     * @param jti unique challenge identifier
+     * @return compact RS256 JWT string with {@code type: TEMP_2FA}
+     */
+    public String generateTemp2faToken(User user, String jti) {
+        return generateToken(user, TOKEN_TYPE_TEMP_2FA, TEMP_2FA_TOKEN_EXPIRATION_SECONDS, jti);
+    }
+
+    private String generateToken(User user, String type, long ttlSeconds, String jti) {
         Instant now = Instant.now();
-        Instant expiry = now.plusSeconds(properties.accessTokenExpirationSeconds());
-        String jti = UUID.randomUUID().toString();
+        Instant expiry = now.plusSeconds(ttlSeconds);
 
         return Jwts.builder()
                 .issuer(properties.issuer())
                 .subject(user.getId().toString())
                 .claim("role", user.getRole().name())
-                .claim("type", "ACCESS")
+                .claim("type", type)
                 .id(jti)
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(expiry))
@@ -91,30 +114,53 @@ public final class JwtTokenProvider {
      *     invariants
      */
     public JwtClaims parseAndValidateAccessToken(String token) {
+        return parseAndValidateToken(token, TOKEN_TYPE_ACCESS);
+    }
+
+    /**
+     * Parses and cryptographically validates an RS256 temporary 2FA token ({@code type: TEMP_2FA})
+     * and verifies it carries a non-blank {@code jti} claim.
+     *
+     * @param token compact temporary 2FA JWT string
+     * @return verified JwtClaims including {@code userId} and {@code jti}
+     * @throws ExpiredTokenException if the token has expired
+     * @throws InvalidTokenException if the token is invalid, wrong type, or missing {@code jti}
+     */
+    public JwtClaims parseAndValidateTemp2faToken(String token) {
+        JwtClaims claims = parseAndValidateToken(token, TOKEN_TYPE_TEMP_2FA);
+        if (claims.jti() == null || claims.jti().isBlank()) {
+            throw new InvalidTokenException("Missing jti claim in temporary 2FA token");
+        }
+        return claims;
+    }
+
+    private JwtClaims parseAndValidateToken(String token, String expectedType) {
         if (token == null || token.isBlank()) {
-            throw new InvalidTokenException("Access token must not be null or blank");
+            throw new InvalidTokenException("Token must not be null or blank");
         }
 
         Jws<Claims> jws;
         try {
             jws = Jwts.parser().verifyWith(publicKey).build().parseSignedClaims(token.trim());
         } catch (ExpiredJwtException e) {
-            validateHeaderAndClaims(e.getHeader(), e.getClaims());
-            throw new ExpiredTokenException("Access token has expired: " + e.getMessage(), e);
+            validateHeaderAndClaims(e.getHeader(), e.getClaims(), expectedType);
+            throw new ExpiredTokenException("Token has expired: " + e.getMessage(), e);
         } catch (JwtException | IllegalArgumentException e) {
             throw new InvalidTokenException(
                     "Invalid JWT signature or structure: " + e.getMessage(), e);
         }
 
         Claims claims = jws.getPayload();
-        validateHeaderAndClaims(jws.getHeader(), claims);
+        validateHeaderAndClaims(jws.getHeader(), claims, expectedType);
 
         UUID userId = UUID.fromString(claims.getSubject());
         UserRole role = UserRole.valueOf(claims.get("role", String.class));
 
         Date expiration = claims.getExpiration();
         if (expiration == null) {
-            throw new InvalidTokenException("Missing expiration claim in access token");
+            String tokenKind =
+                    TOKEN_TYPE_ACCESS.equals(expectedType) ? "access token" : "temporary 2FA token";
+            throw new InvalidTokenException("Missing expiration claim in " + tokenKind);
         }
 
         String jti = claims.getId();
@@ -122,7 +168,7 @@ public final class JwtTokenProvider {
         return new JwtClaims(userId, role, jti, expiration.toInstant());
     }
 
-    private void validateHeaderAndClaims(Header header, Claims claims) {
+    private void validateHeaderAndClaims(Header header, Claims claims, String expectedType) {
         String algorithm = header != null ? header.getAlgorithm() : null;
         if (!"RS256".equals(algorithm)) {
             throw new InvalidTokenException(
@@ -140,8 +186,9 @@ public final class JwtTokenProvider {
         }
 
         String type = claims.get("type", String.class);
-        if (!"ACCESS".equals(type)) {
-            throw new InvalidTokenException("Invalid token type: expected ACCESS but got " + type);
+        if (!expectedType.equals(type)) {
+            throw new InvalidTokenException(
+                    "Invalid token type: expected " + expectedType + " but got " + type);
         }
 
         String sub = claims.getSubject();
