@@ -10,6 +10,7 @@ public enum ErrorCode {
     INVALID_INPUT(400, "Invalid request input or validation failure"),
     RESOURCE_NOT_FOUND(404, "Requested resource not found"),
     DUPLICATE_RESOURCE(409, "Resource already exists"),
+    CONCURRENT_MODIFICATION(409, "Concurrent balance modification conflict; please retry"),
     METHOD_NOT_ALLOWED(405, "HTTP method not allowed"),
     RATE_LIMIT_EXCEEDED(429, "Rate limit exceeded"),
     SERVICE_UNAVAILABLE(503, "Service is temporarily unavailable"),

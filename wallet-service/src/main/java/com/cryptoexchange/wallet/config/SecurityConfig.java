@@ -43,6 +43,8 @@ public class SecurityConfig {
                                         .permitAll()
                                         .requestMatchers("/actuator/**")
                                         .permitAll()
+                                        .requestMatchers("/internal/**")
+                                        .permitAll()
                                         .anyRequest()
                                         .authenticated());
         return http.build();

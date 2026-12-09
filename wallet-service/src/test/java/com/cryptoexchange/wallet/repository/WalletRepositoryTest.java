@@ -523,4 +523,102 @@ class WalletRepositoryTest {
 
         assertThat(result).isEmpty();
     }
+
+    @Test
+    @DisplayName("reserveBalanceOptimistic should return updated balance when version matches")
+    @SuppressWarnings("unchecked")
+    void reserveBalanceOptimistic_versionMatches_returnsUpdatedBalance() {
+        UUID userId = UUID.randomUUID();
+        BigDecimal amount = new BigDecimal("250.00000000");
+        Balance updated =
+                new Balance(
+                        UUID.randomUUID(),
+                        userId,
+                        "USDT",
+                        new BigDecimal("750.00000000"),
+                        new BigDecimal("250.00000000"),
+                        4L,
+                        Instant.now(),
+                        Instant.now());
+
+        when(jdbcTemplate.query(
+                        anyString(),
+                        any(RowMapper.class),
+                        eq(amount),
+                        eq(amount),
+                        eq(userId),
+                        eq("USDT"),
+                        eq(3L),
+                        eq(amount)))
+                .thenReturn(List.of(updated));
+
+        Optional<Balance> result = repository.reserveBalanceOptimistic(userId, "USDT", amount, 3L);
+
+        assertThat(result).contains(updated);
+    }
+
+    @Test
+    @DisplayName("reserveBalanceOptimistic should return empty Optional on version conflict")
+    @SuppressWarnings("unchecked")
+    void reserveBalanceOptimistic_versionConflict_returnsEmpty() {
+        UUID userId = UUID.randomUUID();
+        BigDecimal amount = new BigDecimal("250.00000000");
+
+        when(jdbcTemplate.query(
+                        anyString(),
+                        any(RowMapper.class),
+                        eq(amount),
+                        eq(amount),
+                        eq(userId),
+                        eq("USDT"),
+                        eq(3L),
+                        eq(amount)))
+                .thenReturn(List.of());
+
+        Optional<Balance> result = repository.reserveBalanceOptimistic(userId, "USDT", amount, 3L);
+
+        assertThat(result).isEmpty();
+    }
+
+    @Test
+    @DisplayName("findHoldPlaceByOrderId should return HOLD_PLACE ledger entry when present")
+    @SuppressWarnings("unchecked")
+    void findHoldPlaceByOrderId_present_returnsEntry() {
+        UUID orderId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        LedgerEntry entry =
+                new LedgerEntry(
+                        UUID.randomUUID(),
+                        userId,
+                        "USDT",
+                        LedgerEntryType.HOLD_PLACE,
+                        new BigDecimal("100.00000000"),
+                        LedgerDirection.DEBIT,
+                        new BigDecimal("900.00000000"),
+                        new BigDecimal("100.00000000"),
+                        LedgerSourceType.ORDER,
+                        orderId.toString(),
+                        "Funds reserved",
+                        Instant.now());
+
+        when(jdbcTemplate.query(anyString(), any(RowMapper.class), eq(orderId.toString())))
+                .thenReturn(List.of(entry));
+
+        Optional<LedgerEntry> result = repository.findHoldPlaceByOrderId(orderId);
+
+        assertThat(result).contains(entry);
+    }
+
+    @Test
+    @DisplayName("findHoldPlaceByOrderId should return empty Optional when absent")
+    @SuppressWarnings("unchecked")
+    void findHoldPlaceByOrderId_absent_returnsEmpty() {
+        UUID orderId = UUID.randomUUID();
+        when(jdbcTemplate.query(anyString(), any(RowMapper.class), eq(orderId.toString())))
+                .thenReturn(List.of());
+
+        Optional<LedgerEntry> result = repository.findHoldPlaceByOrderId(orderId);
+
+        assertThat(result).isEmpty();
+    }
 }

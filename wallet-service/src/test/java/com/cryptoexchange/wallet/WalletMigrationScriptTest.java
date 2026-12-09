@@ -69,4 +69,22 @@ class WalletMigrationScriptTest {
                     .contains("ON transactions(user_id, idempotency_key)");
         }
     }
+
+    @Test
+    @DisplayName(
+            "V5__ledger_hold_place_idempotency.sql exists and contains expected partial unique index")
+    void shouldContainExpectedV5Migration() throws Exception {
+        try (InputStream stream =
+                getClass()
+                        .getResourceAsStream(
+                                "/db/migration/V5__ledger_hold_place_idempotency.sql")) {
+            assertThat(stream).isNotNull();
+            String sql = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+
+            assertThat(sql)
+                    .contains("CREATE UNIQUE INDEX uq_ledger_entries_hold_place_order")
+                    .contains("ON ledger_entries(source_type, source_id)")
+                    .contains("WHERE entry_type = 'HOLD_PLACE' AND source_type = 'ORDER'");
+        }
+    }
 }

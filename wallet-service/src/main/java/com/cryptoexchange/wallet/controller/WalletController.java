@@ -1,5 +1,7 @@
 package com.cryptoexchange.wallet.controller;
 
+import com.cryptoexchange.common.dto.ReserveBalanceRequest;
+import com.cryptoexchange.common.dto.ReserveBalanceResponse;
 import com.cryptoexchange.common.response.ApiResponse;
 import com.cryptoexchange.wallet.dto.BalanceResponse;
 import com.cryptoexchange.wallet.dto.DepositRequest;
@@ -128,5 +130,21 @@ public class WalletController {
             @AuthenticationPrincipal UUID userId, TransactionQueryRequest query) {
         PaginatedTransactionsResponse result = walletService.getTransactions(userId, query);
         return ResponseEntity.ok(ApiResponse.ok(result.items(), result.pagination()));
+    }
+
+    /**
+     * Reserves pre-trade funds for an incoming order by moving {@code amount} from {@code
+     * available} to {@code locked} and recording an immutable {@code HOLD_PLACE} ledger entry.
+     *
+     * <p>Internal inter-service endpoint blocked at the API Gateway perimeter.
+     *
+     * @param request validated balance reservation request
+     * @return 200 OK with reservation summary wrapped in an ApiResponse envelope
+     */
+    @PostMapping("/internal/v1/wallets/reserve")
+    public ResponseEntity<ApiResponse<ReserveBalanceResponse>> reserve(
+            @Valid @RequestBody ReserveBalanceRequest request) {
+        ReserveBalanceResponse response = walletService.reserve(request);
+        return ResponseEntity.ok(ApiResponse.ok(response));
     }
 }

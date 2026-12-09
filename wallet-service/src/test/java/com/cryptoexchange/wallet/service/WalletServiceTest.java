@@ -4,10 +4,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.cryptoexchange.common.dto.ReserveBalanceRequest;
+import com.cryptoexchange.common.dto.ReserveBalanceResponse;
 import com.cryptoexchange.common.enums.ErrorCode;
 import com.cryptoexchange.common.exception.BusinessException;
 import com.cryptoexchange.common.exception.InsufficientBalanceException;
@@ -42,6 +46,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.transaction.support.TransactionOperations;
 
 @ExtendWith(MockitoExtension.class)
 class WalletServiceTest {
@@ -52,7 +58,8 @@ class WalletServiceTest {
 
     @BeforeEach
     void setUp() {
-        walletService = new WalletService(walletRepository);
+        walletService =
+                new WalletService(walletRepository, TransactionOperations.withoutTransaction());
     }
 
     @Test
@@ -847,6 +854,357 @@ class WalletServiceTest {
         WithdrawRequest request = new WithdrawRequest("BTC", new BigDecimal("0.123456789"));
 
         assertThatThrownBy(() -> walletService.withdraw(userId, request, null))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(
+                        ex ->
+                                assertThat(((BusinessException) ex).getErrorCode())
+                                        .isEqualTo(ErrorCode.INVALID_AMOUNT));
+    }
+
+    @Test
+    @DisplayName("Should reserve balance and record HOLD_PLACE DEBIT ledger entry")
+    void reserve_success() {
+        UUID userId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        BigDecimal amount = new BigDecimal("250.00000000");
+        ReserveBalanceRequest request = new ReserveBalanceRequest(userId, orderId, "USDT", amount);
+
+        Balance initial =
+                new Balance(
+                        UUID.randomUUID(),
+                        userId,
+                        "USDT",
+                        new BigDecimal("1000.00000000"),
+                        BigDecimal.ZERO,
+                        2L,
+                        Instant.now(),
+                        Instant.now());
+        Balance updated =
+                new Balance(
+                        initial.id(),
+                        userId,
+                        "USDT",
+                        new BigDecimal("750.00000000"),
+                        new BigDecimal("250.00000000"),
+                        3L,
+                        initial.createdAt(),
+                        Instant.now());
+
+        when(walletRepository.findHoldPlaceByOrderId(orderId)).thenReturn(Optional.empty());
+        when(walletRepository.findBalance(userId, "USDT")).thenReturn(Optional.of(initial));
+        when(walletRepository.reserveBalanceOptimistic(userId, "USDT", amount, 2L))
+                .thenReturn(Optional.of(updated));
+
+        ReserveBalanceResponse response = walletService.reserve(request);
+
+        assertThat(response.userId()).isEqualTo(userId);
+        assertThat(response.orderId()).isEqualTo(orderId);
+        assertThat(response.asset().code()).isEqualTo("USDT");
+        assertThat(response.reservedAmount()).isEqualByComparingTo("250.00000000");
+        assertThat(response.availableBalance()).isEqualByComparingTo("750.00000000");
+
+        ArgumentCaptor<LedgerEntry> ledgerCaptor = ArgumentCaptor.forClass(LedgerEntry.class);
+        verify(walletRepository).insertLedgerEntry(ledgerCaptor.capture());
+        LedgerEntry entry = ledgerCaptor.getValue();
+        assertThat(entry.entryType()).isEqualTo(LedgerEntryType.HOLD_PLACE);
+        assertThat(entry.direction()).isEqualTo(LedgerDirection.DEBIT);
+        assertThat(entry.sourceType()).isEqualTo(LedgerSourceType.ORDER);
+        assertThat(entry.sourceId()).isEqualTo(orderId.toString());
+        assertThat(entry.amount()).isEqualByComparingTo("250.00000000");
+        assertThat(entry.balanceAfter()).isEqualByComparingTo("750.00000000");
+        assertThat(entry.lockedAfter()).isEqualByComparingTo("250.00000000");
+    }
+
+    @Test
+    @DisplayName("Should retry on optimistic lock version conflict and succeed on next attempt")
+    void reserve_versionConflictThenSuccess_retriesAndSucceeds() {
+        UUID userId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        BigDecimal amount = new BigDecimal("100.00000000");
+        ReserveBalanceRequest request = new ReserveBalanceRequest(userId, orderId, "USDT", amount);
+
+        Balance v1 =
+                new Balance(
+                        UUID.randomUUID(),
+                        userId,
+                        "USDT",
+                        new BigDecimal("500.00000000"),
+                        BigDecimal.ZERO,
+                        1L,
+                        Instant.now(),
+                        Instant.now());
+        Balance v2 =
+                new Balance(
+                        v1.id(),
+                        userId,
+                        "USDT",
+                        new BigDecimal("400.00000000"),
+                        new BigDecimal("100.00000000"),
+                        2L,
+                        v1.createdAt(),
+                        Instant.now());
+        Balance v3 =
+                new Balance(
+                        v1.id(),
+                        userId,
+                        "USDT",
+                        new BigDecimal("300.00000000"),
+                        new BigDecimal("200.00000000"),
+                        3L,
+                        v1.createdAt(),
+                        Instant.now());
+
+        when(walletRepository.findHoldPlaceByOrderId(orderId)).thenReturn(Optional.empty());
+        when(walletRepository.findBalance(userId, "USDT"))
+                .thenReturn(Optional.of(v1))
+                .thenReturn(Optional.of(v2));
+        when(walletRepository.reserveBalanceOptimistic(userId, "USDT", amount, 1L))
+                .thenReturn(Optional.empty());
+        when(walletRepository.reserveBalanceOptimistic(userId, "USDT", amount, 2L))
+                .thenReturn(Optional.of(v3));
+
+        ReserveBalanceResponse response = walletService.reserve(request);
+
+        assertThat(response.availableBalance()).isEqualByComparingTo("300.00000000");
+        verify(walletRepository, times(2)).findBalance(userId, "USDT");
+        verify(walletRepository).insertLedgerEntry(any());
+    }
+
+    @Test
+    @DisplayName("Should throw 409 CONCURRENT_MODIFICATION when optimistic lock retries exhaust")
+    void reserve_versionConflictExhausted_throwsConcurrentModification() {
+        UUID userId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        BigDecimal amount = new BigDecimal("100.00000000");
+        ReserveBalanceRequest request = new ReserveBalanceRequest(userId, orderId, "USDT", amount);
+
+        Balance balance =
+                new Balance(
+                        UUID.randomUUID(),
+                        userId,
+                        "USDT",
+                        new BigDecimal("500.00000000"),
+                        BigDecimal.ZERO,
+                        1L,
+                        Instant.now(),
+                        Instant.now());
+
+        when(walletRepository.findHoldPlaceByOrderId(orderId)).thenReturn(Optional.empty());
+        when(walletRepository.findBalance(userId, "USDT")).thenReturn(Optional.of(balance));
+        when(walletRepository.reserveBalanceOptimistic(userId, "USDT", amount, 1L))
+                .thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> walletService.reserve(request))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(
+                        ex ->
+                                assertThat(((BusinessException) ex).getErrorCode())
+                                        .isEqualTo(ErrorCode.CONCURRENT_MODIFICATION));
+
+        verify(walletRepository, times(10)).reserveBalanceOptimistic(userId, "USDT", amount, 1L);
+        verify(walletRepository, never()).insertLedgerEntry(any());
+    }
+
+    @Test
+    @DisplayName("Should throw 400 INSUFFICIENT_BALANCE immediately when available balance is low")
+    void reserve_insufficientBalance_throwsWithoutRetry() {
+        UUID userId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        BigDecimal amount = new BigDecimal("600.00000000");
+        ReserveBalanceRequest request = new ReserveBalanceRequest(userId, orderId, "USDT", amount);
+
+        Balance balance =
+                new Balance(
+                        UUID.randomUUID(),
+                        userId,
+                        "USDT",
+                        new BigDecimal("500.00000000"),
+                        BigDecimal.ZERO,
+                        1L,
+                        Instant.now(),
+                        Instant.now());
+
+        when(walletRepository.findHoldPlaceByOrderId(orderId)).thenReturn(Optional.empty());
+        when(walletRepository.findBalance(userId, "USDT")).thenReturn(Optional.of(balance));
+
+        assertThatThrownBy(() -> walletService.reserve(request))
+                .isInstanceOf(InsufficientBalanceException.class);
+
+        verify(walletRepository, never()).reserveBalanceOptimistic(any(), any(), any(), eq(1L));
+        verify(walletRepository, never()).insertLedgerEntry(any());
+    }
+
+    @Test
+    @DisplayName("Should throw 400 INSUFFICIENT_BALANCE when balance row does not exist")
+    void reserve_missingBalanceRow_throwsInsufficientBalance() {
+        UUID userId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        ReserveBalanceRequest request =
+                new ReserveBalanceRequest(userId, orderId, "USDT", new BigDecimal("10"));
+
+        when(walletRepository.findHoldPlaceByOrderId(orderId)).thenReturn(Optional.empty());
+        when(walletRepository.findBalance(userId, "USDT")).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> walletService.reserve(request))
+                .isInstanceOf(InsufficientBalanceException.class);
+
+        verify(walletRepository, never()).insertLedgerEntry(any());
+    }
+
+    @Test
+    @DisplayName("Should return original balance_after snapshot on idempotent replay by orderId")
+    void reserve_idempotentReplay_returnsOriginalSnapshot() {
+        UUID userId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        BigDecimal amount = new BigDecimal("200.00000000");
+        ReserveBalanceRequest request = new ReserveBalanceRequest(userId, orderId, "USDT", amount);
+
+        LedgerEntry existingHold =
+                new LedgerEntry(
+                        UUID.randomUUID(),
+                        userId,
+                        "USDT",
+                        LedgerEntryType.HOLD_PLACE,
+                        amount,
+                        LedgerDirection.DEBIT,
+                        new BigDecimal("800.00000000"),
+                        new BigDecimal("200.00000000"),
+                        LedgerSourceType.ORDER,
+                        orderId.toString(),
+                        "Funds reserved",
+                        Instant.now());
+
+        when(walletRepository.findHoldPlaceByOrderId(orderId))
+                .thenReturn(Optional.of(existingHold));
+
+        ReserveBalanceResponse response = walletService.reserve(request);
+
+        assertThat(response.userId()).isEqualTo(userId);
+        assertThat(response.orderId()).isEqualTo(orderId);
+        assertThat(response.asset().code()).isEqualTo("USDT");
+        assertThat(response.reservedAmount()).isEqualByComparingTo("200.00000000");
+        assertThat(response.availableBalance()).isEqualByComparingTo("800.00000000");
+
+        verify(walletRepository, never()).findBalance(any(), any());
+        verify(walletRepository, never()).insertLedgerEntry(any());
+    }
+
+    @Test
+    @DisplayName(
+            "Should throw 409 DUPLICATE_RESOURCE when orderId is reused with different payload")
+    void reserve_idempotentPayloadMismatch_throwsDuplicateResource() {
+        UUID userId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        ReserveBalanceRequest request =
+                new ReserveBalanceRequest(userId, orderId, "USDT", new BigDecimal("300.00000000"));
+
+        LedgerEntry existingHold =
+                new LedgerEntry(
+                        UUID.randomUUID(),
+                        userId,
+                        "USDT",
+                        LedgerEntryType.HOLD_PLACE,
+                        new BigDecimal("200.00000000"),
+                        LedgerDirection.DEBIT,
+                        new BigDecimal("800.00000000"),
+                        new BigDecimal("200.00000000"),
+                        LedgerSourceType.ORDER,
+                        orderId.toString(),
+                        "Funds reserved",
+                        Instant.now());
+
+        when(walletRepository.findHoldPlaceByOrderId(orderId))
+                .thenReturn(Optional.of(existingHold));
+
+        assertThatThrownBy(() -> walletService.reserve(request))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(
+                        ex ->
+                                assertThat(((BusinessException) ex).getErrorCode())
+                                        .isEqualTo(ErrorCode.DUPLICATE_RESOURCE));
+    }
+
+    @Test
+    @DisplayName("Should resolve concurrent duplicate orderId race via unique index fallback")
+    void reserve_concurrentDuplicateOrderRace_resolvesIdempotently() {
+        UUID userId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        BigDecimal amount = new BigDecimal("100.00000000");
+        ReserveBalanceRequest request = new ReserveBalanceRequest(userId, orderId, "USDT", amount);
+
+        Balance initial =
+                new Balance(
+                        UUID.randomUUID(),
+                        userId,
+                        "USDT",
+                        new BigDecimal("500.00000000"),
+                        BigDecimal.ZERO,
+                        1L,
+                        Instant.now(),
+                        Instant.now());
+        Balance updated =
+                new Balance(
+                        initial.id(),
+                        userId,
+                        "USDT",
+                        new BigDecimal("400.00000000"),
+                        new BigDecimal("100.00000000"),
+                        2L,
+                        initial.createdAt(),
+                        Instant.now());
+        LedgerEntry winningHold =
+                new LedgerEntry(
+                        UUID.randomUUID(),
+                        userId,
+                        "USDT",
+                        LedgerEntryType.HOLD_PLACE,
+                        amount,
+                        LedgerDirection.DEBIT,
+                        new BigDecimal("400.00000000"),
+                        new BigDecimal("100.00000000"),
+                        LedgerSourceType.ORDER,
+                        orderId.toString(),
+                        "Funds reserved",
+                        Instant.now());
+
+        when(walletRepository.findHoldPlaceByOrderId(orderId))
+                .thenReturn(Optional.empty())
+                .thenReturn(Optional.of(winningHold));
+        when(walletRepository.findBalance(userId, "USDT")).thenReturn(Optional.of(initial));
+        when(walletRepository.reserveBalanceOptimistic(userId, "USDT", amount, 1L))
+                .thenReturn(Optional.of(updated));
+        doThrow(new DataIntegrityViolationException("duplicate"))
+                .when(walletRepository)
+                .insertLedgerEntry(any());
+
+        ReserveBalanceResponse response = walletService.reserve(request);
+
+        assertThat(response.availableBalance()).isEqualByComparingTo("400.00000000");
+    }
+
+    @Test
+    @DisplayName("Should reject reserve with 400 INVALID_INPUT for unsupported asset")
+    void reserve_unsupportedAsset_throwsInvalidInput() {
+        ReserveBalanceRequest request =
+                new ReserveBalanceRequest(
+                        UUID.randomUUID(), UUID.randomUUID(), "DOGE", new BigDecimal("10"));
+
+        assertThatThrownBy(() -> walletService.reserve(request))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(
+                        ex ->
+                                assertThat(((BusinessException) ex).getErrorCode())
+                                        .isEqualTo(ErrorCode.INVALID_INPUT));
+    }
+
+    @Test
+    @DisplayName("Should reject reserve with 400 INVALID_AMOUNT when scale exceeds 8")
+    void reserve_excessivePrecision_throwsInvalidAmount() {
+        ReserveBalanceRequest request =
+                new ReserveBalanceRequest(
+                        UUID.randomUUID(), UUID.randomUUID(), "BTC", new BigDecimal("0.123456789"));
+
+        assertThatThrownBy(() -> walletService.reserve(request))
                 .isInstanceOf(BusinessException.class)
                 .satisfies(
                         ex ->
