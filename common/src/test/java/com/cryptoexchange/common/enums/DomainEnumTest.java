@@ -3,6 +3,7 @@ package com.cryptoexchange.common.enums;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.time.Duration;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -60,6 +61,13 @@ class DomainEnumTest {
         assertThat(CandleInterval.ONE_HOUR.getCode()).isEqualTo("1h");
         assertThat(CandleInterval.FOUR_HOURS.getCode()).isEqualTo("4h");
         assertThat(CandleInterval.ONE_DAY.getCode()).isEqualTo("1d");
+
+        assertThat(CandleInterval.ONE_MINUTE.getDuration()).isEqualTo(Duration.ofMinutes(1));
+        assertThat(CandleInterval.FIVE_MINUTES.getDuration()).isEqualTo(Duration.ofMinutes(5));
+        assertThat(CandleInterval.FIFTEEN_MINUTES.getDuration()).isEqualTo(Duration.ofMinutes(15));
+        assertThat(CandleInterval.ONE_HOUR.getDuration()).isEqualTo(Duration.ofHours(1));
+        assertThat(CandleInterval.FOUR_HOURS.getDuration()).isEqualTo(Duration.ofHours(4));
+        assertThat(CandleInterval.ONE_DAY.getDuration()).isEqualTo(Duration.ofDays(1));
 
         assertThat(CandleInterval.fromCode("1m")).isEqualTo(CandleInterval.ONE_MINUTE);
         assertThat(CandleInterval.fromCode("1h")).isEqualTo(CandleInterval.ONE_HOUR);

@@ -2,22 +2,25 @@ package com.cryptoexchange.common.enums;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonValue;
+import java.time.Duration;
 
 /**
  * Standardized candlestick timeframe intervals supported across REST, Kafka, and WebSocket streams.
  */
 public enum CandleInterval {
-    ONE_MINUTE("1m"),
-    FIVE_MINUTES("5m"),
-    FIFTEEN_MINUTES("15m"),
-    ONE_HOUR("1h"),
-    FOUR_HOURS("4h"),
-    ONE_DAY("1d");
+    ONE_MINUTE("1m", Duration.ofMinutes(1)),
+    FIVE_MINUTES("5m", Duration.ofMinutes(5)),
+    FIFTEEN_MINUTES("15m", Duration.ofMinutes(15)),
+    ONE_HOUR("1h", Duration.ofHours(1)),
+    FOUR_HOURS("4h", Duration.ofHours(4)),
+    ONE_DAY("1d", Duration.ofDays(1));
 
     private final String code;
+    private final Duration duration;
 
-    CandleInterval(String code) {
+    CandleInterval(String code, Duration duration) {
         this.code = code;
+        this.duration = duration;
     }
 
     /**
@@ -28,6 +31,15 @@ public enum CandleInterval {
     @JsonValue
     public String getCode() {
         return code;
+    }
+
+    /**
+     * Returns the duration represented by this candlestick interval.
+     *
+     * @return interval duration
+     */
+    public Duration getDuration() {
+        return duration;
     }
 
     /**
