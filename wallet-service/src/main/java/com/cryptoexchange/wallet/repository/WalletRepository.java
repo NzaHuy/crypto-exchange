@@ -2,7 +2,10 @@ package com.cryptoexchange.wallet.repository;
 
 import com.cryptoexchange.common.util.CursorUtils.DecodedCursor;
 import com.cryptoexchange.wallet.domain.Balance;
+import com.cryptoexchange.wallet.domain.LedgerDirection;
 import com.cryptoexchange.wallet.domain.LedgerEntry;
+import com.cryptoexchange.wallet.domain.LedgerEntryType;
+import com.cryptoexchange.wallet.domain.LedgerSourceType;
 import com.cryptoexchange.wallet.domain.Transaction;
 import com.cryptoexchange.wallet.domain.TransactionStatus;
 import com.cryptoexchange.wallet.domain.TransactionType;
@@ -48,6 +51,26 @@ public class WalletRepository {
                 updated_at = CURRENT_TIMESTAMP
             WHERE user_id = ? AND asset = ? AND available >= ?
             RETURNING id, user_id, asset, available, locked, version, created_at, updated_at
+            """;
+
+    private static final String RESERVE_BALANCE_OPTIMISTIC_SQL =
+            """
+            UPDATE balances
+            SET available = available - ?,
+                locked = locked + ?,
+                version = version + 1,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE user_id = ? AND asset = ? AND version = ? AND available >= ?
+            RETURNING id, user_id, asset, available, locked, version, created_at, updated_at
+            """;
+
+    private static final String FIND_HOLD_PLACE_BY_ORDER_ID_SQL =
+            """
+            SELECT id, user_id, asset, entry_type, amount, direction,
+                   balance_after, locked_after, source_type, source_id, description, created_at
+            FROM ledger_entries
+            WHERE source_type = 'ORDER' AND source_id = ? AND entry_type = 'HOLD_PLACE'
+            LIMIT 1
             """;
 
     private static final String FIND_BALANCE_SQL =
@@ -100,6 +123,8 @@ public class WalletRepository {
             """;
 
     private static final RowMapper<Balance> BALANCE_ROW_MAPPER = WalletRepository::mapBalanceRow;
+    private static final RowMapper<LedgerEntry> LEDGER_ENTRY_ROW_MAPPER =
+            WalletRepository::mapLedgerEntryRow;
     private static final RowMapper<Transaction> TRANSACTION_ROW_MAPPER =
             WalletRepository::mapTransactionRow;
 
@@ -146,6 +171,48 @@ public class WalletRepository {
                         asset,
                         amount);
         return updated.isEmpty() ? Optional.empty() : Optional.of(updated.getFirst());
+    }
+
+    /**
+     * Atomically reserves {@code amount} from {@code available} into {@code locked} using
+     * optimistic locking on {@code version}.
+     *
+     * @param userId user identifier
+     * @param asset asset currency code
+     * @param amount positive amount to reserve
+     * @param expectedVersion expected optimistic lock version read prior to update
+     * @return Optional containing updated Balance if version matched and funds sufficed, or empty
+     *     on version conflict or insufficient balance
+     */
+    public Optional<Balance> reserveBalanceOptimistic(
+            UUID userId, String asset, BigDecimal amount, long expectedVersion) {
+        List<Balance> updated =
+                jdbcTemplate.query(
+                        RESERVE_BALANCE_OPTIMISTIC_SQL,
+                        BALANCE_ROW_MAPPER,
+                        amount,
+                        amount,
+                        userId,
+                        asset,
+                        expectedVersion,
+                        amount);
+        return updated.isEmpty() ? Optional.empty() : Optional.of(updated.getFirst());
+    }
+
+    /**
+     * Looks up an existing {@code HOLD_PLACE} ledger entry for a given order ID.
+     *
+     * @param orderId originating order identifier
+     * @return Optional containing the existing HOLD_PLACE ledger entry if already reserved
+     */
+    public Optional<LedgerEntry> findHoldPlaceByOrderId(UUID orderId) {
+        Objects.requireNonNull(orderId, "orderId must not be null");
+        List<LedgerEntry> entries =
+                jdbcTemplate.query(
+                        FIND_HOLD_PLACE_BY_ORDER_ID_SQL,
+                        LEDGER_ENTRY_ROW_MAPPER,
+                        orderId.toString());
+        return entries.isEmpty() ? Optional.empty() : Optional.of(entries.getFirst());
     }
 
     /**
@@ -327,6 +394,22 @@ public class WalletRepository {
                 rs.getString("idempotency_key"),
                 toInstant(rs.getTimestamp("created_at")),
                 toInstant(rs.getTimestamp("updated_at")));
+    }
+
+    private static LedgerEntry mapLedgerEntryRow(ResultSet rs, int rowNum) throws SQLException {
+        return new LedgerEntry(
+                rs.getObject("id", UUID.class),
+                rs.getObject("user_id", UUID.class),
+                rs.getString("asset"),
+                LedgerEntryType.valueOf(rs.getString("entry_type")),
+                rs.getBigDecimal("amount"),
+                LedgerDirection.valueOf(rs.getString("direction")),
+                rs.getBigDecimal("balance_after"),
+                rs.getBigDecimal("locked_after"),
+                LedgerSourceType.valueOf(rs.getString("source_type")),
+                rs.getString("source_id"),
+                rs.getString("description"),
+                toInstant(rs.getTimestamp("created_at")));
     }
 
     private static Instant toInstant(Timestamp timestamp) {

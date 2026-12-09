@@ -137,4 +137,12 @@ class InternalAuthenticationFilterTest {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/deposit");
         assertThat(filter.shouldNotFilter(request)).isFalse();
     }
+
+    @Test
+    @DisplayName("Should skip filter for internal service-to-service paths")
+    void shouldNotFilter_internalPath_returnsTrue() {
+        MockHttpServletRequest request =
+                new MockHttpServletRequest("POST", "/internal/v1/wallets/reserve");
+        assertThat(filter.shouldNotFilter(request)).isTrue();
+    }
 }

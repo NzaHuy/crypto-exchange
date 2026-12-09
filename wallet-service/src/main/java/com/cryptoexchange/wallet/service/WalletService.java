@@ -1,8 +1,11 @@
 package com.cryptoexchange.wallet.service;
 
+import com.cryptoexchange.common.dto.ReserveBalanceRequest;
+import com.cryptoexchange.common.dto.ReserveBalanceResponse;
 import com.cryptoexchange.common.enums.ErrorCode;
 import com.cryptoexchange.common.exception.BusinessException;
 import com.cryptoexchange.common.exception.InsufficientBalanceException;
+import com.cryptoexchange.common.model.Asset;
 import com.cryptoexchange.common.response.PaginationMeta;
 import com.cryptoexchange.common.util.CursorUtils;
 import com.cryptoexchange.wallet.domain.Balance;
@@ -31,10 +34,13 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionOperations;
 
 /**
  * Core business service orchestrating balance upserts, immutable financial ledger entries, and
@@ -48,11 +54,18 @@ public class WalletService {
     private static final BigDecimal ZERO_FEE = new BigDecimal("0.00000000");
     private static final int DEFAULT_LIMIT = 50;
     private static final int MAX_LIMIT = 100;
+    private static final int MAX_RESERVE_ATTEMPTS = 10;
+    private static final long MIN_BACKOFF_MS = 5L;
+    private static final long MAX_BACKOFF_MS = 25L;
 
     private final WalletRepository walletRepository;
+    private final TransactionOperations reservationTransactionOperations;
 
-    public WalletService(WalletRepository walletRepository) {
+    public WalletService(
+            WalletRepository walletRepository,
+            TransactionOperations reservationTransactionOperations) {
         this.walletRepository = walletRepository;
+        this.reservationTransactionOperations = reservationTransactionOperations;
     }
 
     /**
@@ -250,6 +263,145 @@ public class WalletService {
                 transactionId);
 
         return new WithdrawResult(TransactionResponse.from(transaction), true);
+    }
+
+    /**
+     * Atomically reserves pre-trade funds for an order by moving {@code amount} from {@code
+     * available} to {@code locked} and recording an immutable {@code HOLD_PLACE} ledger entry.
+     *
+     * <p>Enforces order-scoped idempotency by {@code orderId} and uses optimistic locking on {@code
+     * balances.version} with up to 10 short-lived transactional attempts.
+     *
+     * @param request validated balance reservation request
+     * @return reservation response containing reserved amount and resulting available balance
+     */
+    public ReserveBalanceResponse reserve(ReserveBalanceRequest request) {
+        Objects.requireNonNull(request, "request must not be null");
+
+        String asset = validateAndNormalizeAsset(request.asset().code());
+        BigDecimal amount = validateAmount(request.amount());
+        UUID userId = request.userId();
+        UUID orderId = request.orderId();
+
+        Optional<LedgerEntry> existingHold = walletRepository.findHoldPlaceByOrderId(orderId);
+        if (existingHold.isPresent()) {
+            return resolveIdempotentReserve(existingHold.get(), userId, orderId, asset, amount);
+        }
+
+        for (int attempt = 1; attempt <= MAX_RESERVE_ATTEMPTS; attempt++) {
+            try {
+                ReserveBalanceResponse response =
+                        reservationTransactionOperations.execute(
+                                status -> attemptReserve(userId, orderId, asset, amount));
+                if (response != null) {
+                    return response;
+                }
+            } catch (DataIntegrityViolationException ex) {
+                Optional<LedgerEntry> concurrentHold =
+                        walletRepository.findHoldPlaceByOrderId(orderId);
+                if (concurrentHold.isPresent()) {
+                    return resolveIdempotentReserve(
+                            concurrentHold.get(), userId, orderId, asset, amount);
+                }
+                throw ex;
+            }
+
+            if (attempt < MAX_RESERVE_ATTEMPTS) {
+                sleepOptimisticBackoff();
+            }
+        }
+
+        log.warn(
+                "Exhausted {} optimistic lock attempts reserving balance: user={}, orderId={}, asset={}",
+                MAX_RESERVE_ATTEMPTS,
+                userId,
+                orderId,
+                asset);
+        throw new BusinessException(
+                ErrorCode.CONCURRENT_MODIFICATION,
+                "Unable to reserve balance due to concurrent updates; please retry");
+    }
+
+    private ReserveBalanceResponse attemptReserve(
+            UUID userId, UUID orderId, String asset, BigDecimal amount) {
+        Balance current =
+                walletRepository
+                        .findBalance(userId, asset)
+                        .orElseThrow(
+                                () ->
+                                        new InsufficientBalanceException(
+                                                "Insufficient available balance for asset: "
+                                                        + asset));
+
+        if (current.available().compareTo(amount) < 0) {
+            throw new InsufficientBalanceException(
+                    "Insufficient available balance for asset: " + asset);
+        }
+
+        Optional<Balance> updatedOpt =
+                walletRepository.reserveBalanceOptimistic(userId, asset, amount, current.version());
+        if (updatedOpt.isEmpty()) {
+            return null;
+        }
+
+        Balance updated = updatedOpt.get();
+        Instant now = Instant.now();
+        LedgerEntry ledgerEntry =
+                new LedgerEntry(
+                        UuidCreator.getTimeOrderedEpoch(),
+                        userId,
+                        asset,
+                        LedgerEntryType.HOLD_PLACE,
+                        amount,
+                        LedgerDirection.DEBIT,
+                        updated.available(),
+                        updated.locked(),
+                        LedgerSourceType.ORDER,
+                        orderId.toString(),
+                        "Funds reserved for order " + orderId,
+                        now);
+        walletRepository.insertLedgerEntry(ledgerEntry);
+
+        log.info(
+                "Successfully reserved balance: user={}, orderId={}, asset={}, amount={}, availableAfter={}, lockedAfter={}",
+                userId,
+                orderId,
+                asset,
+                amount,
+                updated.available(),
+                updated.locked());
+
+        return new ReserveBalanceResponse(
+                userId, orderId, Asset.of(asset), amount, updated.available());
+    }
+
+    private ReserveBalanceResponse resolveIdempotentReserve(
+            LedgerEntry existing, UUID userId, UUID orderId, String asset, BigDecimal amount) {
+        if (!existing.userId().equals(userId)
+                || !existing.asset().equals(asset)
+                || existing.amount().compareTo(amount) != 0) {
+            throw new BusinessException(
+                    ErrorCode.DUPLICATE_RESOURCE,
+                    "Order ID already reserved with different parameters");
+        }
+        log.info(
+                "Idempotent reserve request detected for orderId {} and user {}. Returning original snapshot.",
+                orderId,
+                userId);
+        return new ReserveBalanceResponse(
+                userId, orderId, Asset.of(asset), existing.amount(), existing.balanceAfter());
+    }
+
+    private static void sleepOptimisticBackoff() {
+        long delayMs = ThreadLocalRandom.current().nextLong(MIN_BACKOFF_MS, MAX_BACKOFF_MS + 1);
+        try {
+            Thread.sleep(delayMs);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new BusinessException(
+                    ErrorCode.CONCURRENT_MODIFICATION,
+                    "Balance reservation interrupted while retrying optimistic lock conflict");
+        }
     }
 
     /**
