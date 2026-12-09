@@ -4,6 +4,7 @@ package com.cryptoexchange.gateway.ratelimit;
 public enum RateLimitAction {
     LOGIN("login"),
     REGISTER("register"),
+    TWO_FACTOR("2fa"),
     ORDERS("orders"),
     GENERAL("general");
 

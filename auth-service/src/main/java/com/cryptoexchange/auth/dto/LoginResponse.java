@@ -7,4 +7,5 @@ package com.cryptoexchange.auth.dto;
  * @param refreshToken high-entropy opaque refresh token string
  * @param expiresIn access token validity duration in seconds (RFC 6749)
  */
-public record LoginResponse(String accessToken, String refreshToken, long expiresIn) {}
+public record LoginResponse(String accessToken, String refreshToken, long expiresIn)
+        implements LoginResult {}

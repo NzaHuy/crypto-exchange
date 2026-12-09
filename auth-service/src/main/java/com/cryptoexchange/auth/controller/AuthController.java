@@ -1,7 +1,9 @@
 package com.cryptoexchange.auth.controller;
 
+import com.cryptoexchange.auth.dto.Login2faRequest;
 import com.cryptoexchange.auth.dto.LoginRequest;
 import com.cryptoexchange.auth.dto.LoginResponse;
+import com.cryptoexchange.auth.dto.LoginResult;
 import com.cryptoexchange.auth.dto.LogoutRequest;
 import com.cryptoexchange.auth.dto.RefreshTokenRequest;
 import com.cryptoexchange.auth.dto.RegisterRequest;
@@ -51,18 +53,34 @@ public class AuthController {
     }
 
     /**
-     * Authenticates user credentials and issues RS256 access and refresh tokens.
+     * Authenticates user credentials and either issues RS256 tokens or returns a 2FA challenge.
      *
      * @param request login credentials payload
      * @param httpRequest HTTP servlet request for client IP and User-Agent extraction
-     * @return 200 OK with {data: {accessToken, refreshToken, expiresIn}} wrapped in ApiResponse
+     * @return 200 OK with token pair or {requires2FA: true, tempToken} wrapped in ApiResponse
      */
     @PostMapping("/login")
-    public ResponseEntity<ApiResponse<LoginResponse>> login(
+    public ResponseEntity<ApiResponse<LoginResult>> login(
             @Valid @RequestBody LoginRequest request, HttpServletRequest httpRequest) {
         String clientIp = resolveClientIp(httpRequest);
         String userAgent = httpRequest.getHeader("User-Agent");
-        LoginResponse response = authService.login(request, clientIp, userAgent);
+        LoginResult response = authService.login(request, clientIp, userAgent);
+        return ResponseEntity.ok(ApiResponse.ok(response));
+    }
+
+    /**
+     * Completes a challenged 2FA login using a temporary 2FA token and a TOTP or backup code.
+     *
+     * @param request challenged login payload containing tempToken and totpCode or backupCode
+     * @param httpRequest HTTP servlet request for client IP and User-Agent extraction
+     * @return 200 OK with {data: {accessToken, refreshToken, expiresIn}} wrapped in ApiResponse
+     */
+    @PostMapping({"/login/2fa", "/api/v1/auth/login/2fa"})
+    public ResponseEntity<ApiResponse<LoginResponse>> login2fa(
+            @Valid @RequestBody Login2faRequest request, HttpServletRequest httpRequest) {
+        String clientIp = resolveClientIp(httpRequest);
+        String userAgent = httpRequest.getHeader("User-Agent");
+        LoginResponse response = authService.login2fa(request, clientIp, userAgent);
         return ResponseEntity.ok(ApiResponse.ok(response));
     }
 

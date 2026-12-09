@@ -51,6 +51,12 @@ public class GatewayRouteConfiguration {
 
             registerRateLimitedAuthRoute(
                     routes,
+                    "auth-login-2fa-route",
+                    "/api/v1/auth/login/2fa",
+                    new Config(RateLimitAction.TWO_FACTOR, rateLimitProperties.auth().twoFactor()));
+
+            registerRateLimitedAuthRoute(
+                    routes,
                     "auth-register-route",
                     "/api/v1/auth/register",
                     new Config(RateLimitAction.REGISTER, rateLimitProperties.auth().register()));
@@ -99,7 +105,7 @@ public class GatewayRouteConfiguration {
                                         f ->
                                                 f.filter(ipRateLimiterFilter.apply(config))
                                                         .rewritePath(
-                                                                "/api/v1/auth/(?<segment>[^/?#]+)/?",
+                                                                "/api/v1/auth/(?<segment>(?:[^/?#]+/)*[^/?#]+)/?$",
                                                                 "/${segment}"))
                                 .uri(properties.authServiceUrl()));
     }
