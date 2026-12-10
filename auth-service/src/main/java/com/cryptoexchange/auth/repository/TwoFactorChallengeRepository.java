@@ -6,6 +6,7 @@ import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -24,4 +25,14 @@ public interface TwoFactorChallengeRepository extends JpaRepository<TwoFactorCha
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT c FROM TwoFactorChallenge c WHERE c.jti = :jti")
     Optional<TwoFactorChallenge> findByJtiForUpdate(@Param("jti") String jti);
+
+    /**
+     * Bulk deletes all pending (unused) two-factor challenges associated with a user during
+     * two-factor deactivation.
+     *
+     * @param userId user identifier
+     */
+    @Modifying
+    @Query("DELETE FROM TwoFactorChallenge c WHERE c.userId = :userId AND c.used = false")
+    void deleteByUserIdAndUsedFalse(@Param("userId") UUID userId);
 }

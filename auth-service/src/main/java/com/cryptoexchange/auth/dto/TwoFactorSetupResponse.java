@@ -15,4 +15,9 @@ public record TwoFactorSetupResponse(String secret, String qrCodeUri, List<Strin
     public TwoFactorSetupResponse {
         backupCodes = backupCodes != null ? List.copyOf(backupCodes) : List.of();
     }
+
+    @Override
+    public String toString() {
+        return "TwoFactorSetupResponse[secret=[PROTECTED], qrCodeUri=[PROTECTED], backupCodes=[PROTECTED]]";
+    }
 }

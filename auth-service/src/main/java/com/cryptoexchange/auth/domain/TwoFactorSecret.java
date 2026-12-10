@@ -103,11 +103,6 @@ public class TwoFactorSecret {
         this.verifiedAt = Instant.now();
     }
 
-    /** Deactivates two-factor authentication. */
-    public void disable() {
-        this.enabled = false;
-    }
-
     /**
      * Records the TOTP time-step consumed during a successful login verification to block replay
      * attacks within the same or earlier time steps.

@@ -40,19 +40,6 @@ class TwoFactorSecretTest {
     }
 
     @Test
-    @DisplayName("disable marks secret as disabled")
-    void disable_setsEnabledFalse() {
-        UUID userId = UUID.randomUUID();
-        TwoFactorSecret secret = TwoFactorSecret.create(userId, "enc_secret");
-        secret.enable();
-        assertThat(secret.isEnabled()).isTrue();
-
-        secret.disable();
-
-        assertThat(secret.isEnabled()).isFalse();
-    }
-
-    @Test
     @DisplayName("ensureId sets UUID v7 when null, retains existing")
     void ensureId_setsUuidWhenNull_andRetainsExisting() {
         TwoFactorSecret secret = new TwoFactorSecret();

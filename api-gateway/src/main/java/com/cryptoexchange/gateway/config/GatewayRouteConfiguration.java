@@ -57,6 +57,14 @@ public class GatewayRouteConfiguration {
 
             registerRateLimitedAuthRoute(
                     routes,
+                    "auth-2fa-disable-route",
+                    "/api/v1/auth/2fa/disable",
+                    new Config(
+                            RateLimitAction.TWO_FACTOR_DISABLE,
+                            rateLimitProperties.auth().twoFactor()));
+
+            registerRateLimitedAuthRoute(
+                    routes,
                     "auth-register-route",
                     "/api/v1/auth/register",
                     new Config(RateLimitAction.REGISTER, rateLimitProperties.auth().register()));

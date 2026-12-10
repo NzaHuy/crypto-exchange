@@ -11,4 +11,10 @@ import jakarta.validation.constraints.Pattern;
 public record TwoFactorVerifyRequest(
         @NotBlank(message = "TOTP code must not be blank")
                 @Pattern(regexp = "^\\d{6}$", message = "TOTP code must be 6 digits")
-                String totpCode) {}
+                String totpCode) {
+
+    @Override
+    public String toString() {
+        return "TwoFactorVerifyRequest[totpCode=[PROTECTED]]";
+    }
+}

@@ -8,6 +8,8 @@ import com.cryptoexchange.auth.dto.LogoutRequest;
 import com.cryptoexchange.auth.dto.RefreshTokenRequest;
 import com.cryptoexchange.auth.dto.RegisterRequest;
 import com.cryptoexchange.auth.dto.RegisterResponse;
+import com.cryptoexchange.auth.dto.TwoFactorDisableRequest;
+import com.cryptoexchange.auth.dto.TwoFactorDisableResponse;
 import com.cryptoexchange.auth.dto.TwoFactorSetupResponse;
 import com.cryptoexchange.auth.dto.TwoFactorVerifyRequest;
 import com.cryptoexchange.auth.dto.TwoFactorVerifyResponse;
@@ -138,6 +140,22 @@ public class AuthController {
             @AuthenticationPrincipal UUID userId,
             @Valid @RequestBody TwoFactorVerifyRequest request) {
         TwoFactorVerifyResponse response = authService.verify2fa(userId, request);
+        return ResponseEntity.ok(ApiResponse.ok(response));
+    }
+
+    /**
+     * Verifies a 6-digit TOTP code and disables two-factor authentication for the authenticated
+     * user principal.
+     *
+     * @param userId authenticated user identity extracted from SecurityContext
+     * @param request deactivation payload containing the 6-digit TOTP code
+     * @return 200 OK with TwoFactorDisableResponse wrapped in ApiResponse envelope
+     */
+    @PostMapping({"/2fa/disable", "/api/v1/auth/2fa/disable"})
+    public ResponseEntity<ApiResponse<TwoFactorDisableResponse>> disable2fa(
+            @AuthenticationPrincipal UUID userId,
+            @Valid @RequestBody TwoFactorDisableRequest request) {
+        TwoFactorDisableResponse response = authService.disable2fa(userId, request);
         return ResponseEntity.ok(ApiResponse.ok(response));
     }
 
