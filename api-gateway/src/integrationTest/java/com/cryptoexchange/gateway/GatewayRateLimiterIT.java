@@ -16,6 +16,8 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
+import java.time.Instant;
+import java.util.UUID;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -236,6 +238,87 @@ class GatewayRateLimiterIT {
         assertThat(error.status()).isEqualTo(429);
         assertThat(error.code()).isEqualTo("RATE_LIMIT_EXCEEDED");
         assertThat(error.path()).isEqualTo("/api/v1/auth/login/2fa");
+    }
+
+    @Test
+    @DisplayName(
+            "Should permit up to 5 authenticated 2fa/disable calls, throttle 6th with HTTP 429, and isolate quota from login/2fa")
+    void disable2faRateLimit_bruteForceRapidCalls_throttlesOnSixthAndIsolatesFromLogin2fa() {
+        wireMockServer.stubFor(
+                post(urlEqualTo("/2fa/disable"))
+                        .willReturn(
+                                okJson("{\"data\":{\"enabled\":false}}")
+                                        .withHeader("Content-Type", "application/json")));
+        wireMockServer.stubFor(
+                post(urlEqualTo("/login/2fa"))
+                        .willReturn(
+                                okJson("{\"data\":{\"accessToken\":\"jwt\"}}")
+                                        .withHeader("Content-Type", "application/json")));
+
+        String clientIp = "198.51.100.12";
+        String accessToken =
+                TestJwtUtils.createToken(
+                        testKeyPair.getPrivate(),
+                        UUID.randomUUID().toString(),
+                        "ROLE_USER",
+                        "crypto-exchange",
+                        Instant.now().plusSeconds(900));
+        String disablePayload = "{\"totpCode\":\"123456\"}";
+
+        for (int i = 0; i < 5; i++) {
+            int expectedRemaining = 4 - i;
+            webTestClient
+                    .post()
+                    .uri("/api/v1/auth/2fa/disable")
+                    .header("X-Forwarded-For", clientIp)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .bodyValue(disablePayload)
+                    .exchange()
+                    .expectStatus()
+                    .isOk()
+                    .expectHeader()
+                    .valueEquals("X-RateLimit-Limit", "5")
+                    .expectHeader()
+                    .valueEquals("X-RateLimit-Remaining", String.valueOf(expectedRemaining))
+                    .expectHeader()
+                    .exists("X-RateLimit-Reset");
+        }
+
+        ApiErrorResponse error =
+                webTestClient
+                        .post()
+                        .uri("/api/v1/auth/2fa/disable")
+                        .header("X-Forwarded-For", clientIp)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .bodyValue(disablePayload)
+                        .exchange()
+                        .expectStatus()
+                        .isEqualTo(429)
+                        .expectHeader()
+                        .valueEquals("X-RateLimit-Remaining", "0")
+                        .expectBody(ApiErrorResponse.class)
+                        .returnResult()
+                        .getResponseBody();
+
+        assertThat(error).isNotNull();
+        assertThat(error.status()).isEqualTo(429);
+        assertThat(error.code()).isEqualTo("RATE_LIMIT_EXCEEDED");
+        assertThat(error.path()).isEqualTo("/api/v1/auth/2fa/disable");
+
+        // Quota for /login/2fa from the same IP must remain unaffected
+        webTestClient
+                .post()
+                .uri("/api/v1/auth/login/2fa")
+                .header("X-Forwarded-For", clientIp)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{\"tempToken\":\"temp.jwt\",\"totpCode\":\"123456\"}")
+                .exchange()
+                .expectStatus()
+                .isOk()
+                .expectHeader()
+                .valueEquals("X-RateLimit-Remaining", "4");
     }
 
     @Test

@@ -40,16 +40,17 @@ class TwoFactorSecretTest {
     }
 
     @Test
-    @DisplayName("disable marks secret as disabled")
-    void disable_setsEnabledFalse() {
-        UUID userId = UUID.randomUUID();
-        TwoFactorSecret secret = TwoFactorSecret.create(userId, "enc_secret");
-        secret.enable();
-        assertThat(secret.isEnabled()).isTrue();
+    @DisplayName("isReplayedStep detects steps at or below lastUsedStep")
+    void isReplayedStep_checksLastUsedStep() {
+        TwoFactorSecret secret = TwoFactorSecret.create(UUID.randomUUID(), "enc_secret");
 
-        secret.disable();
+        assertThat(secret.isReplayedStep(100L)).isFalse();
 
-        assertThat(secret.isEnabled()).isFalse();
+        secret.recordUsedStep(100L);
+
+        assertThat(secret.isReplayedStep(99L)).isTrue();
+        assertThat(secret.isReplayedStep(100L)).isTrue();
+        assertThat(secret.isReplayedStep(101L)).isFalse();
     }
 
     @Test

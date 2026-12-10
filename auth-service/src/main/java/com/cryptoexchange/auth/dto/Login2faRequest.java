@@ -32,4 +32,9 @@ public record Login2faRequest(
     public boolean isSingleFactorProvided() {
         return (totpCode != null) ^ (backupCode != null);
     }
+
+    @Override
+    public String toString() {
+        return "Login2faRequest[tempToken=[PROTECTED], totpCode=[PROTECTED], backupCode=[PROTECTED]]";
+    }
 }

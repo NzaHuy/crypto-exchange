@@ -23,6 +23,7 @@ public enum ErrorCode {
     TOKEN_INVALID(401, "Authentication token is invalid"),
     TWO_FACTOR_REQUIRED(401, "Two-factor authentication code required"),
     INVALID_2FA_CODE(400, "Invalid or expired two-factor authentication code"),
+    TWO_FACTOR_NOT_ENABLED(400, "Two-factor authentication is not enabled"),
     USER_ALREADY_EXISTS(409, "User with this email or username already exists"),
 
     // --- Wallet & Balance Errors ---

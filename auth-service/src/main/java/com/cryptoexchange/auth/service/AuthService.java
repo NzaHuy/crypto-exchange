@@ -14,6 +14,8 @@ import com.cryptoexchange.auth.dto.LogoutRequest;
 import com.cryptoexchange.auth.dto.RefreshTokenRequest;
 import com.cryptoexchange.auth.dto.RegisterRequest;
 import com.cryptoexchange.auth.dto.TwoFactorChallengeResponse;
+import com.cryptoexchange.auth.dto.TwoFactorDisableRequest;
+import com.cryptoexchange.auth.dto.TwoFactorDisableResponse;
 import com.cryptoexchange.auth.dto.TwoFactorSetupResponse;
 import com.cryptoexchange.auth.dto.TwoFactorVerifyRequest;
 import com.cryptoexchange.auth.dto.TwoFactorVerifyResponse;
@@ -249,19 +251,11 @@ public class AuthService {
     private boolean verifySecondFactor(
             User user, TwoFactorSecret secret, Login2faRequest request, Instant now) {
         if (request.totpCode() != null) {
-            String plaintextSecret =
-                    twoFactorEncryptionService.decrypt(secret.getSecretEncrypted());
-            OptionalLong matchedStepOpt =
-                    TotpVerifier.verifyAndGetStep(plaintextSecret, request.totpCode(), now);
-            if (matchedStepOpt.isEmpty()) {
+            OptionalLong freshStepOpt = verifyFreshTotpStep(secret, request.totpCode(), now);
+            if (freshStepOpt.isEmpty()) {
                 return false;
             }
-            long matchedStep = matchedStepOpt.getAsLong();
-            if (secret.getLastUsedStep() != null && matchedStep <= secret.getLastUsedStep()) {
-                log.warn("TOTP replay attempt detected for userId={}", user.getId());
-                return false;
-            }
-            secret.recordUsedStep(matchedStep);
+            secret.recordUsedStep(freshStepOpt.getAsLong());
             twoFactorSecretRepository.save(secret);
             return true;
         }
@@ -276,6 +270,20 @@ public class AuthService {
             }
         }
         return false;
+    }
+
+    private OptionalLong verifyFreshTotpStep(TwoFactorSecret secret, String totpCode, Instant now) {
+        String plaintextSecret = twoFactorEncryptionService.decrypt(secret.getSecretEncrypted());
+        OptionalLong matchedStepOpt = TotpVerifier.verifyAndGetStep(plaintextSecret, totpCode, now);
+        if (matchedStepOpt.isEmpty()) {
+            return OptionalLong.empty();
+        }
+        long matchedStep = matchedStepOpt.getAsLong();
+        if (secret.isReplayedStep(matchedStep)) {
+            log.warn("TOTP replay attempt detected for userId={}", secret.getUserId());
+            return OptionalLong.empty();
+        }
+        return matchedStepOpt;
     }
 
     /**
@@ -409,6 +417,44 @@ public class AuthService {
 
         log.info("Two-factor authentication verified and enabled for userId={}", userId);
         return new TwoFactorVerifyResponse(secret.isEnabled(), secret.getVerifiedAt());
+    }
+
+    /**
+     * Verifies a 6-digit TOTP code (with replay protection against previously consumed steps) and
+     * permanently removes two-factor authentication material for the authenticated user.
+     *
+     * <p>Hard-deletes the user's {@code two_factor_secrets} row, purges all associated {@code
+     * backup_codes}, and invalidates any pending {@code two_factor_challenges} while preserving
+     * active refresh token sessions.
+     *
+     * @param userId authenticated user identifier
+     * @param request deactivation payload containing the 6-digit TOTP code
+     * @return TwoFactorDisableResponse confirming {@code enabled = false}
+     * @throws UnauthorizedException if user is missing or inactive
+     * @throws BusinessException with {@code TWO_FACTOR_NOT_ENABLED} if 2FA is not active, or {@code
+     *     INVALID_2FA_CODE} if the TOTP code is invalid or replayed
+     */
+    @Transactional
+    public TwoFactorDisableResponse disable2fa(UUID userId, TwoFactorDisableRequest request) {
+        findActiveUserByIdForUpdate(userId);
+
+        TwoFactorSecret secret =
+                twoFactorSecretRepository
+                        .findByUserIdForUpdate(userId)
+                        .filter(TwoFactorSecret::isEnabled)
+                        .orElseThrow(() -> new BusinessException(ErrorCode.TWO_FACTOR_NOT_ENABLED));
+
+        if (verifyFreshTotpStep(secret, request.totpCode(), Instant.now()).isEmpty()) {
+            log.warn("Invalid or replayed two-factor disable attempt for userId={}", userId);
+            throw new BusinessException(ErrorCode.INVALID_2FA_CODE);
+        }
+
+        twoFactorSecretRepository.delete(secret);
+        backupCodeRepository.deleteAllByUserId(userId);
+        twoFactorChallengeRepository.deleteByUserIdAndUsedFalse(userId);
+
+        log.info("Two-factor authentication disabled for userId={}", userId);
+        return new TwoFactorDisableResponse(false);
     }
 
     private User findActiveUserByIdForUpdate(UUID userId) {

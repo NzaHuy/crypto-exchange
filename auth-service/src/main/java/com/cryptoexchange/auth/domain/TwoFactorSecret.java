@@ -103,11 +103,6 @@ public class TwoFactorSecret {
         this.verifiedAt = Instant.now();
     }
 
-    /** Deactivates two-factor authentication. */
-    public void disable() {
-        this.enabled = false;
-    }
-
     /**
      * Records the TOTP time-step consumed during a successful login verification to block replay
      * attacks within the same or earlier time steps.
@@ -116,6 +111,17 @@ public class TwoFactorSecret {
      */
     public void recordUsedStep(long step) {
         this.lastUsedStep = step;
+    }
+
+    /**
+     * Returns whether the given TOTP time-step has already been consumed or precedes the last
+     * consumed time-step, indicating a replay attempt.
+     *
+     * @param step candidate TOTP 30-second time step index
+     * @return true if the step is at or before {@code lastUsedStep}, false otherwise
+     */
+    public boolean isReplayedStep(long step) {
+        return this.lastUsedStep != null && step <= this.lastUsedStep;
     }
 
     /**

@@ -5,6 +5,7 @@ public enum RateLimitAction {
     LOGIN("login"),
     REGISTER("register"),
     TWO_FACTOR("2fa"),
+    TWO_FACTOR_DISABLE("2fa-disable"),
     ORDERS("orders"),
     GENERAL("general");
 

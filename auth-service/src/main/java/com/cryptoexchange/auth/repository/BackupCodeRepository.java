@@ -24,6 +24,16 @@ public interface BackupCodeRepository extends JpaRepository<BackupCode, UUID> {
     void deleteByUserIdAndUsedFalse(@Param("userId") UUID userId);
 
     /**
+     * Bulk deletes all backup codes (both consumed and unconsumed) associated with a user during
+     * two-factor deactivation.
+     *
+     * @param userId user identifier
+     */
+    @Modifying
+    @Query("DELETE FROM BackupCode b WHERE b.userId = :userId")
+    void deleteAllByUserId(@Param("userId") UUID userId);
+
+    /**
      * Retrieves all active, unconsumed backup codes for a given user.
      *
      * @param userId user identifier
