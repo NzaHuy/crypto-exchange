@@ -491,6 +491,7 @@ class GatewayRouteIT {
                 .containsExactlyInAnyOrder(
                         "auth-login-route",
                         "auth-login-2fa-route",
+                        "auth-2fa-disable-route",
                         "auth-register-route",
                         "auth-service-route",
                         "trading-order-placement-route",
