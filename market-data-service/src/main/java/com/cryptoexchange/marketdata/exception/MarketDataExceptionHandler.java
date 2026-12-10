@@ -13,6 +13,7 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.FieldError;
@@ -122,6 +123,26 @@ public class MarketDataExceptionHandler {
                 request,
                 traceId,
                 errors);
+    }
+
+    /** Translates datastore connectivity or timeout failures into HTTP 503. */
+    @ExceptionHandler(DataAccessException.class)
+    public ResponseEntity<ApiErrorResponse> handleDataAccessException(
+            DataAccessException ex, HttpServletRequest request) {
+        String traceId = resolveTraceId(request);
+        log.warn(
+                "Data store failure processing request {} [traceId={}]: {}",
+                request.getRequestURI(),
+                traceId,
+                ex.getMessage());
+
+        return buildErrorResponse(
+                HttpStatus.SERVICE_UNAVAILABLE,
+                ErrorCode.SERVICE_UNAVAILABLE,
+                "Market data service is temporarily unavailable",
+                request,
+                traceId,
+                List.of());
     }
 
     /** Fallback translating unhandled exceptions into HTTP 500. */
