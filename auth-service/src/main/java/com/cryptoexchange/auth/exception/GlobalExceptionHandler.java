@@ -55,8 +55,7 @@ public class GlobalExceptionHandler {
                 || lower.contains("secret")
                 || lower.contains("token")
                 || lower.contains("totp")
-                || lower.contains("backupcode")
-                || lower.contains("backup_code");
+                || lower.contains("backupcode");
     }
 
     /** Translates bean validation failures into HTTP 400 with masked sensitive credentials. */

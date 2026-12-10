@@ -251,19 +251,11 @@ public class AuthService {
     private boolean verifySecondFactor(
             User user, TwoFactorSecret secret, Login2faRequest request, Instant now) {
         if (request.totpCode() != null) {
-            String plaintextSecret =
-                    twoFactorEncryptionService.decrypt(secret.getSecretEncrypted());
-            OptionalLong matchedStepOpt =
-                    TotpVerifier.verifyAndGetStep(plaintextSecret, request.totpCode(), now);
-            if (matchedStepOpt.isEmpty()) {
+            OptionalLong freshStepOpt = verifyFreshTotpStep(secret, request.totpCode(), now);
+            if (freshStepOpt.isEmpty()) {
                 return false;
             }
-            long matchedStep = matchedStepOpt.getAsLong();
-            if (secret.getLastUsedStep() != null && matchedStep <= secret.getLastUsedStep()) {
-                log.warn("TOTP replay attempt detected for userId={}", user.getId());
-                return false;
-            }
-            secret.recordUsedStep(matchedStep);
+            secret.recordUsedStep(freshStepOpt.getAsLong());
             twoFactorSecretRepository.save(secret);
             return true;
         }
@@ -278,6 +270,20 @@ public class AuthService {
             }
         }
         return false;
+    }
+
+    private OptionalLong verifyFreshTotpStep(TwoFactorSecret secret, String totpCode, Instant now) {
+        String plaintextSecret = twoFactorEncryptionService.decrypt(secret.getSecretEncrypted());
+        OptionalLong matchedStepOpt = TotpVerifier.verifyAndGetStep(plaintextSecret, totpCode, now);
+        if (matchedStepOpt.isEmpty()) {
+            return OptionalLong.empty();
+        }
+        long matchedStep = matchedStepOpt.getAsLong();
+        if (secret.isReplayedStep(matchedStep)) {
+            log.warn("TOTP replay attempt detected for userId={}", secret.getUserId());
+            return OptionalLong.empty();
+        }
+        return matchedStepOpt;
     }
 
     /**
@@ -438,18 +444,8 @@ public class AuthService {
                         .filter(TwoFactorSecret::isEnabled)
                         .orElseThrow(() -> new BusinessException(ErrorCode.TWO_FACTOR_NOT_ENABLED));
 
-        Instant now = Instant.now();
-        String plaintextSecret = twoFactorEncryptionService.decrypt(secret.getSecretEncrypted());
-        OptionalLong matchedStepOpt =
-                TotpVerifier.verifyAndGetStep(plaintextSecret, request.totpCode(), now);
-        if (matchedStepOpt.isEmpty()) {
-            log.warn("Invalid two-factor disable attempt for userId={}", userId);
-            throw new BusinessException(ErrorCode.INVALID_2FA_CODE);
-        }
-
-        long matchedStep = matchedStepOpt.getAsLong();
-        if (secret.getLastUsedStep() != null && matchedStep <= secret.getLastUsedStep()) {
-            log.warn("TOTP replay attempt detected during 2FA disable for userId={}", userId);
+        if (verifyFreshTotpStep(secret, request.totpCode(), Instant.now()).isEmpty()) {
+            log.warn("Invalid or replayed two-factor disable attempt for userId={}", userId);
             throw new BusinessException(ErrorCode.INVALID_2FA_CODE);
         }
 

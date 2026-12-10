@@ -40,6 +40,20 @@ class TwoFactorSecretTest {
     }
 
     @Test
+    @DisplayName("isReplayedStep detects steps at or below lastUsedStep")
+    void isReplayedStep_checksLastUsedStep() {
+        TwoFactorSecret secret = TwoFactorSecret.create(UUID.randomUUID(), "enc_secret");
+
+        assertThat(secret.isReplayedStep(100L)).isFalse();
+
+        secret.recordUsedStep(100L);
+
+        assertThat(secret.isReplayedStep(99L)).isTrue();
+        assertThat(secret.isReplayedStep(100L)).isTrue();
+        assertThat(secret.isReplayedStep(101L)).isFalse();
+    }
+
+    @Test
     @DisplayName("ensureId sets UUID v7 when null, retains existing")
     void ensureId_setsUuidWhenNull_andRetainsExisting() {
         TwoFactorSecret secret = new TwoFactorSecret();

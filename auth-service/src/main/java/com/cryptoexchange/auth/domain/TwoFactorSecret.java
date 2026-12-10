@@ -114,6 +114,17 @@ public class TwoFactorSecret {
     }
 
     /**
+     * Returns whether the given TOTP time-step has already been consumed or precedes the last
+     * consumed time-step, indicating a replay attempt.
+     *
+     * @param step candidate TOTP 30-second time step index
+     * @return true if the step is at or before {@code lastUsedStep}, false otherwise
+     */
+    public boolean isReplayedStep(long step) {
+        return this.lastUsedStep != null && step <= this.lastUsedStep;
+    }
+
+    /**
      * Updates the encrypted secret for re-enrollment while remaining in unverified status.
      *
      * @param newSecretEncrypted new AES-GCM encrypted TOTP secret key

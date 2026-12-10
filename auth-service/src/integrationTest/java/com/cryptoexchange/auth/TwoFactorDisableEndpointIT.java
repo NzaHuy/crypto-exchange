@@ -87,10 +87,12 @@ class TwoFactorDisableEndpointIT {
         userRepository.deleteAll();
     }
 
+    private record TokenPair(String accessToken, String refreshToken) {}
+
     private record EnrolledAccount(
             String accessToken, String refreshToken, String secret, List<String> backupCodes) {}
 
-    private EnrolledAccount registerAndEnable2fa(String email, String username, String password)
+    private TokenPair registerAndLogin(String email, String username, String password)
             throws Exception {
         mockMvc.perform(
                         post("/register")
@@ -111,8 +113,15 @@ class TwoFactorDisableEndpointIT {
                         .andReturn();
         JsonNode loginData =
                 objectMapper.readTree(loginResult.getResponse().getContentAsString()).path("data");
-        String accessToken = loginData.path("accessToken").asText();
-        String refreshToken = loginData.path("refreshToken").asText();
+        return new TokenPair(
+                loginData.path("accessToken").asText(), loginData.path("refreshToken").asText());
+    }
+
+    private EnrolledAccount registerAndEnable2fa(String email, String username, String password)
+            throws Exception {
+        TokenPair tokens = registerAndLogin(email, username, password);
+        String accessToken = tokens.accessToken();
+        String refreshToken = tokens.refreshToken();
 
         MvcResult setupResult =
                 mockMvc.perform(
@@ -329,38 +338,11 @@ class TwoFactorDisableEndpointIT {
     @Test
     @DisplayName("POST /2fa/disable returns 400 TWO_FACTOR_NOT_ENABLED when 2FA is not active")
     void disable2fa_whenNotEnabled_returns400TwoFactorNotEnabled() throws Exception {
-        mockMvc.perform(
-                        post("/register")
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content(
-                                        objectMapper.writeValueAsString(
-                                                new RegisterRequest(
-                                                        "dave@crypto.local",
-                                                        "dave_trader",
-                                                        "SecurePass123"))))
-                .andExpect(status().isCreated());
-
-        MvcResult loginResult =
-                mockMvc.perform(
-                                post("/login")
-                                        .contentType(MediaType.APPLICATION_JSON)
-                                        .content(
-                                                objectMapper.writeValueAsString(
-                                                        new LoginRequest(
-                                                                "dave@crypto.local",
-                                                                "SecurePass123"))))
-                        .andExpect(status().isOk())
-                        .andReturn();
-        String accessToken =
-                objectMapper
-                        .readTree(loginResult.getResponse().getContentAsString())
-                        .path("data")
-                        .path("accessToken")
-                        .asText();
+        TokenPair tokens = registerAndLogin("dave@crypto.local", "dave_trader", "SecurePass123");
 
         mockMvc.perform(
                         post("/api/v1/auth/2fa/disable")
-                                .header("Authorization", "Bearer " + accessToken)
+                                .header("Authorization", "Bearer " + tokens.accessToken())
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(
                                         objectMapper.writeValueAsString(
