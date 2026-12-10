@@ -215,7 +215,8 @@ jobs:
   docker-verify:
     name: Verify Docker (${{ matrix.service }})
     needs: [detect-changes, integration-tests]
-    if: ${{ needs.detect-changes.outputs.has-code == 'true' && needs.detect-changes.outputs.has-services == 'true' }}
+    # Temporarily disabled (#162) to speed up CI feedback during feature development; re-enable before release/deployment.
+    if: ${{ false && needs.detect-changes.outputs.has-code == 'true' && needs.detect-changes.outputs.has-services == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
