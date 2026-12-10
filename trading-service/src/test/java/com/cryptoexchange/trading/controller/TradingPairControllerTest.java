@@ -9,8 +9,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.cryptoexchange.common.enums.ErrorCode;
 import com.cryptoexchange.common.exception.ResourceNotFoundException;
+import com.cryptoexchange.trading.config.SecurityConfig;
 import com.cryptoexchange.trading.domain.TradingPairStatus;
 import com.cryptoexchange.trading.dto.TradingPairResponse;
+import com.cryptoexchange.trading.security.Http401AuthenticationEntryPoint;
 import com.cryptoexchange.trading.service.TradingPairService;
 import java.math.BigDecimal;
 import java.util.Collections;
@@ -21,10 +23,12 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
 @WebMvcTest(TradingPairController.class)
+@Import({SecurityConfig.class, Http401AuthenticationEntryPoint.class})
 class TradingPairControllerTest {
 
     @Autowired private MockMvc mockMvc;

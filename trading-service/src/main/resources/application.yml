@@ -38,6 +38,10 @@ spring:
       value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
 
 trading:
+  wallet-service:
+    base-url: ${WALLET_SERVICE_URL:http://localhost:8083}
+    connect-timeout: ${WALLET_CONNECT_TIMEOUT:1s}
+    read-timeout: ${WALLET_READ_TIMEOUT:3s}
   snapshot:
     directory: ${SNAPSHOT_DIR:data/snapshots}
     interval-commands: ${SNAPSHOT_INTERVAL_COMMANDS:10000}
