@@ -601,7 +601,11 @@ class WalletRepositoryTest {
                         "Funds reserved",
                         Instant.now());
 
-        when(jdbcTemplate.query(anyString(), any(RowMapper.class), eq(orderId.toString())))
+        when(jdbcTemplate.query(
+                        anyString(),
+                        any(RowMapper.class),
+                        eq(orderId.toString()),
+                        eq("HOLD_PLACE")))
                 .thenReturn(List.of(entry));
 
         Optional<LedgerEntry> result = repository.findHoldPlaceByOrderId(orderId);
@@ -614,10 +618,120 @@ class WalletRepositoryTest {
     @SuppressWarnings("unchecked")
     void findHoldPlaceByOrderId_absent_returnsEmpty() {
         UUID orderId = UUID.randomUUID();
-        when(jdbcTemplate.query(anyString(), any(RowMapper.class), eq(orderId.toString())))
+        when(jdbcTemplate.query(
+                        anyString(),
+                        any(RowMapper.class),
+                        eq(orderId.toString()),
+                        eq("HOLD_PLACE")))
                 .thenReturn(List.of());
 
         Optional<LedgerEntry> result = repository.findHoldPlaceByOrderId(orderId);
+
+        assertThat(result).isEmpty();
+    }
+
+    @Test
+    @DisplayName("releaseBalanceOptimistic should return updated balance when version matches")
+    @SuppressWarnings("unchecked")
+    void releaseBalanceOptimistic_versionMatches_returnsUpdatedBalance() {
+        UUID userId = UUID.randomUUID();
+        BigDecimal amount = new BigDecimal("250.00000000");
+        Balance updated =
+                new Balance(
+                        UUID.randomUUID(),
+                        userId,
+                        "USDT",
+                        new BigDecimal("1000.00000000"),
+                        BigDecimal.ZERO,
+                        5L,
+                        Instant.now(),
+                        Instant.now());
+
+        when(jdbcTemplate.query(
+                        anyString(),
+                        any(RowMapper.class),
+                        eq(amount),
+                        eq(amount),
+                        eq(userId),
+                        eq("USDT"),
+                        eq(4L),
+                        eq(amount)))
+                .thenReturn(List.of(updated));
+
+        Optional<Balance> result = repository.releaseBalanceOptimistic(userId, "USDT", amount, 4L);
+
+        assertThat(result).contains(updated);
+    }
+
+    @Test
+    @DisplayName("releaseBalanceOptimistic should return empty Optional on version conflict")
+    @SuppressWarnings("unchecked")
+    void releaseBalanceOptimistic_versionConflict_returnsEmpty() {
+        UUID userId = UUID.randomUUID();
+        BigDecimal amount = new BigDecimal("250.00000000");
+
+        when(jdbcTemplate.query(
+                        anyString(),
+                        any(RowMapper.class),
+                        eq(amount),
+                        eq(amount),
+                        eq(userId),
+                        eq("USDT"),
+                        eq(4L),
+                        eq(amount)))
+                .thenReturn(List.of());
+
+        Optional<Balance> result = repository.releaseBalanceOptimistic(userId, "USDT", amount, 4L);
+
+        assertThat(result).isEmpty();
+    }
+
+    @Test
+    @DisplayName("findHoldReleaseByOrderId should return HOLD_RELEASE ledger entry when present")
+    @SuppressWarnings("unchecked")
+    void findHoldReleaseByOrderId_present_returnsEntry() {
+        UUID orderId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        LedgerEntry entry =
+                new LedgerEntry(
+                        UUID.randomUUID(),
+                        userId,
+                        "USDT",
+                        LedgerEntryType.HOLD_RELEASE,
+                        new BigDecimal("100.00000000"),
+                        LedgerDirection.CREDIT,
+                        new BigDecimal("1000.00000000"),
+                        BigDecimal.ZERO,
+                        LedgerSourceType.ORDER,
+                        orderId.toString(),
+                        "Funds released",
+                        Instant.now());
+
+        when(jdbcTemplate.query(
+                        anyString(),
+                        any(RowMapper.class),
+                        eq(orderId.toString()),
+                        eq("HOLD_RELEASE")))
+                .thenReturn(List.of(entry));
+
+        Optional<LedgerEntry> result = repository.findHoldReleaseByOrderId(orderId);
+
+        assertThat(result).contains(entry);
+    }
+
+    @Test
+    @DisplayName("findHoldReleaseByOrderId should return empty Optional when absent")
+    @SuppressWarnings("unchecked")
+    void findHoldReleaseByOrderId_absent_returnsEmpty() {
+        UUID orderId = UUID.randomUUID();
+        when(jdbcTemplate.query(
+                        anyString(),
+                        any(RowMapper.class),
+                        eq(orderId.toString()),
+                        eq("HOLD_RELEASE")))
+                .thenReturn(List.of());
+
+        Optional<LedgerEntry> result = repository.findHoldReleaseByOrderId(orderId);
 
         assertThat(result).isEmpty();
     }

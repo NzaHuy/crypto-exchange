@@ -64,12 +64,23 @@ public class WalletRepository {
             RETURNING id, user_id, asset, available, locked, version, created_at, updated_at
             """;
 
-    private static final String FIND_HOLD_PLACE_BY_ORDER_ID_SQL =
+    private static final String RELEASE_BALANCE_OPTIMISTIC_SQL =
+            """
+            UPDATE balances
+            SET available = available + ?,
+                locked = locked - ?,
+                version = version + 1,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE user_id = ? AND asset = ? AND version = ? AND locked >= ?
+            RETURNING id, user_id, asset, available, locked, version, created_at, updated_at
+            """;
+
+    private static final String FIND_ORDER_HOLD_BY_TYPE_SQL =
             """
             SELECT id, user_id, asset, entry_type, amount, direction,
                    balance_after, locked_after, source_type, source_id, description, created_at
             FROM ledger_entries
-            WHERE source_type = 'ORDER' AND source_id = ? AND entry_type = 'HOLD_PLACE'
+            WHERE source_type = 'ORDER' AND source_id = ? AND entry_type = ?
             LIMIT 1
             """;
 
@@ -206,12 +217,53 @@ public class WalletRepository {
      * @return Optional containing the existing HOLD_PLACE ledger entry if already reserved
      */
     public Optional<LedgerEntry> findHoldPlaceByOrderId(UUID orderId) {
+        return findOrderHoldByType(orderId, LedgerEntryType.HOLD_PLACE);
+    }
+
+    /**
+     * Atomically releases {@code amount} from {@code locked} back into {@code available} using
+     * optimistic locking on {@code version}.
+     *
+     * @param userId user identifier
+     * @param asset asset currency code
+     * @param amount positive amount to release
+     * @param expectedVersion expected optimistic lock version read prior to update
+     * @return Optional containing updated Balance if version matched and locked funds sufficed, or
+     *     empty on version conflict or insufficient locked balance
+     */
+    public Optional<Balance> releaseBalanceOptimistic(
+            UUID userId, String asset, BigDecimal amount, long expectedVersion) {
+        List<Balance> updated =
+                jdbcTemplate.query(
+                        RELEASE_BALANCE_OPTIMISTIC_SQL,
+                        BALANCE_ROW_MAPPER,
+                        amount,
+                        amount,
+                        userId,
+                        asset,
+                        expectedVersion,
+                        amount);
+        return updated.isEmpty() ? Optional.empty() : Optional.of(updated.getFirst());
+    }
+
+    /**
+     * Looks up an existing {@code HOLD_RELEASE} ledger entry for a given order ID.
+     *
+     * @param orderId originating order identifier
+     * @return Optional containing the existing HOLD_RELEASE ledger entry if already released
+     */
+    public Optional<LedgerEntry> findHoldReleaseByOrderId(UUID orderId) {
+        return findOrderHoldByType(orderId, LedgerEntryType.HOLD_RELEASE);
+    }
+
+    private Optional<LedgerEntry> findOrderHoldByType(UUID orderId, LedgerEntryType entryType) {
         Objects.requireNonNull(orderId, "orderId must not be null");
         List<LedgerEntry> entries =
                 jdbcTemplate.query(
-                        FIND_HOLD_PLACE_BY_ORDER_ID_SQL,
+                        FIND_ORDER_HOLD_BY_TYPE_SQL,
                         LEDGER_ENTRY_ROW_MAPPER,
-                        orderId.toString());
+                        orderId.toString(),
+                        entryType.name());
         return entries.isEmpty() ? Optional.empty() : Optional.of(entries.getFirst());
     }
 

@@ -1,5 +1,7 @@
 package com.cryptoexchange.wallet.controller;
 
+import com.cryptoexchange.common.dto.ReleaseBalanceRequest;
+import com.cryptoexchange.common.dto.ReleaseBalanceResponse;
 import com.cryptoexchange.common.dto.ReserveBalanceRequest;
 import com.cryptoexchange.common.dto.ReserveBalanceResponse;
 import com.cryptoexchange.common.response.ApiResponse;
@@ -145,6 +147,22 @@ public class WalletController {
     public ResponseEntity<ApiResponse<ReserveBalanceResponse>> reserve(
             @Valid @RequestBody ReserveBalanceRequest request) {
         ReserveBalanceResponse response = walletService.reserve(request);
+        return ResponseEntity.ok(ApiResponse.ok(response));
+    }
+
+    /**
+     * Releases locked funds for a terminated order by moving {@code amount} from {@code locked}
+     * back into {@code available} and recording an immutable {@code HOLD_RELEASE} ledger entry.
+     *
+     * <p>Internal inter-service endpoint blocked at the API Gateway perimeter.
+     *
+     * @param request validated balance release request
+     * @return 200 OK with release summary wrapped in an ApiResponse envelope
+     */
+    @PostMapping("/internal/v1/wallets/release")
+    public ResponseEntity<ApiResponse<ReleaseBalanceResponse>> release(
+            @Valid @RequestBody ReleaseBalanceRequest request) {
+        ReleaseBalanceResponse response = walletService.release(request);
         return ResponseEntity.ok(ApiResponse.ok(response));
     }
 }
