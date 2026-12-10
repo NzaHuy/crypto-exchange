@@ -42,9 +42,8 @@ public class SecurityConfig {
                                                         String[]::new))
                                         .permitAll()
                                         .requestMatchers(
-                                                "/pairs/**",
-                                                "/api/v1/trading/pairs/**",
-                                                "/actuator/**")
+                                                SecurityConstants.PUBLIC_PATH_PATTERNS.toArray(
+                                                        String[]::new))
                                         .permitAll()
                                         .anyRequest()
                                         .authenticated());

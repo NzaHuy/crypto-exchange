@@ -1,5 +1,6 @@
 package com.cryptoexchange.trading.client;
 
+import com.cryptoexchange.common.dto.ReleaseBalanceRequest;
 import com.cryptoexchange.common.dto.ReserveBalanceRequest;
 import com.cryptoexchange.common.dto.ReserveBalanceResponse;
 import com.cryptoexchange.common.enums.ErrorCode;
@@ -28,6 +29,7 @@ public class HttpWalletClient implements WalletClient {
 
     private static final Logger log = LoggerFactory.getLogger(HttpWalletClient.class);
     private static final String RESERVE_PATH = "/internal/v1/wallets/reserve";
+    private static final String RELEASE_PATH = "/internal/v1/wallets/release";
     private static final ParameterizedTypeReference<ApiResponse<ReserveBalanceResponse>>
             RESERVE_RESPONSE_TYPE = new ParameterizedTypeReference<>() {};
 
@@ -78,6 +80,18 @@ public class HttpWalletClient implements WalletClient {
             throw new BusinessException(
                     ErrorCode.SERVICE_UNAVAILABLE, "Wallet service is temporarily unavailable");
         }
+    }
+
+    @Override
+    public void release(ReleaseBalanceRequest request) {
+        walletRestClient
+                .post()
+                .uri(RELEASE_PATH)
+                .contentType(MediaType.APPLICATION_JSON)
+                .accept(MediaType.APPLICATION_JSON)
+                .body(request)
+                .retrieve()
+                .toBodilessEntity();
     }
 
     private BusinessException translateClientError(

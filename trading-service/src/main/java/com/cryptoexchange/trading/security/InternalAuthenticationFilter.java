@@ -44,9 +44,7 @@ public class InternalAuthenticationFilter extends OncePerRequestFilter {
                         ? path.substring(0, path.length() - 1)
                         : path;
         return SecurityConstants.PUBLIC_EXACT_PATHS.contains(normalized)
-                || normalized.startsWith("/pairs/")
-                || normalized.startsWith("/api/v1/trading/pairs/")
-                || normalized.startsWith("/actuator/");
+                || SecurityConstants.PUBLIC_PATH_PREFIXES.stream().anyMatch(normalized::startsWith);
     }
 
     @Override

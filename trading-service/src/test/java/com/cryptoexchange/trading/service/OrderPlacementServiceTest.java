@@ -3,6 +3,7 @@ package com.cryptoexchange.trading.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -11,6 +12,7 @@ import static org.mockito.Mockito.when;
 import com.cryptoexchange.common.command.OrderCommand;
 import com.cryptoexchange.common.command.PlaceOrderCommand;
 import com.cryptoexchange.common.constant.KafkaTopicConstants;
+import com.cryptoexchange.common.dto.ReleaseBalanceRequest;
 import com.cryptoexchange.common.dto.ReserveBalanceRequest;
 import com.cryptoexchange.common.dto.ReserveBalanceResponse;
 import com.cryptoexchange.common.enums.ErrorCode;
@@ -506,7 +508,9 @@ class OrderPlacementServiceTest {
     }
 
     @Test
-    @DisplayName("Concurrent duplicate clientOrderId constraint violation translates to 409")
+    @DisplayName(
+            "Concurrent duplicate clientOrderId constraint violation triggers compensating release"
+                    + " and translates to 409")
     void shouldTranslateDataIntegrityViolationToDuplicateResourceException() {
         when(tradingPairRepository.findBySymbol("BTC_USDT")).thenReturn(Optional.of(btcUsdt));
         when(orderRepository.existsByUserIdAndClientOrderId(USER_ID, "race-1")).thenReturn(false);
@@ -526,13 +530,15 @@ class OrderPlacementServiceTest {
 
         assertThatThrownBy(() -> service.placeOrder(USER_ID, request, TRACE_ID))
                 .isInstanceOf(DuplicateResourceException.class);
+
+        verify(walletClient).release(any(ReleaseBalanceRequest.class));
     }
 
     @Test
     @DisplayName(
-            "DataIntegrityViolationException without clientOrderId is rethrown rather than mapped"
-                    + " to 409")
-    void shouldRethrowDataIntegrityViolationWhenClientOrderIdIsNull() {
+            "Non-clientOrderId DataIntegrityViolationException triggers compensating release and"
+                    + " rethrows")
+    void shouldRethrowNonClientOrderIdDataIntegrityViolation() {
         when(tradingPairRepository.findBySymbol("BTC_USDT")).thenReturn(Optional.of(btcUsdt));
         when(orderRepository.saveAndFlush(any()))
                 .thenThrow(new DataIntegrityViolationException("chk_orders_quantity_positive"));
@@ -546,18 +552,49 @@ class OrderPlacementServiceTest {
                         new BigDecimal("50000.00"),
                         null,
                         null,
-                        null);
+                        "non-dup-constraint");
 
         assertThatThrownBy(() -> service.placeOrder(USER_ID, request, TRACE_ID))
                 .isInstanceOf(DataIntegrityViolationException.class);
+
+        verify(walletClient).release(any(ReleaseBalanceRequest.class));
     }
 
     @Test
-    @DisplayName("Unexpected DB runtime failure after reserve rethrows for error handling")
+    @DisplayName("Out-of-range FixedPoint values are rejected with 400 INVALID_INPUT")
+    void shouldRejectValuesExceedingFixedPointRange() {
+        when(tradingPairRepository.findBySymbol("BTC_USDT")).thenReturn(Optional.of(btcUsdt));
+
+        PlaceOrderRequest hugePrice =
+                new PlaceOrderRequest(
+                        "BTC_USDT",
+                        OrderSide.BUY,
+                        OrderType.LIMIT,
+                        new BigDecimal("0.10000"),
+                        new BigDecimal("999999999999.00"),
+                        null,
+                        null,
+                        null);
+
+        assertThatThrownBy(() -> service.placeOrder(USER_ID, hugePrice, TRACE_ID))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.INVALID_INPUT);
+
+        verify(walletClient, never()).reserve(any());
+    }
+
+    @Test
+    @DisplayName(
+            "Unexpected DB runtime failure triggers compensating release and handles release"
+                    + " failure gracefully")
     void shouldRethrowUnexpectedDbFailureAfterReserve() {
         when(tradingPairRepository.findBySymbol("BTC_USDT")).thenReturn(Optional.of(btcUsdt));
         when(orderRepository.saveAndFlush(any()))
                 .thenThrow(new IllegalStateException("DB connection lost"));
+        doThrow(new RuntimeException("Wallet release also failed"))
+                .when(walletClient)
+                .release(any(ReleaseBalanceRequest.class));
 
         PlaceOrderRequest request =
                 new PlaceOrderRequest(
@@ -573,6 +610,8 @@ class OrderPlacementServiceTest {
         assertThatThrownBy(() -> service.placeOrder(USER_ID, request, TRACE_ID))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("DB connection lost");
+
+        verify(walletClient).release(any(ReleaseBalanceRequest.class));
     }
 
     private void assertErrorCode(PlaceOrderRequest request, ErrorCode expected) {

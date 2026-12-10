@@ -11,6 +11,7 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
+import com.cryptoexchange.common.dto.ReleaseBalanceRequest;
 import com.cryptoexchange.common.dto.ReserveBalanceRequest;
 import com.cryptoexchange.common.dto.ReserveBalanceResponse;
 import com.cryptoexchange.common.enums.ErrorCode;
@@ -225,5 +226,22 @@ class HttpWalletClientTest {
                 .isInstanceOf(BusinessException.class)
                 .extracting(ex -> ((BusinessException) ex).getErrorCode())
                 .isEqualTo(ErrorCode.SERVICE_UNAVAILABLE);
+    }
+
+    @Test
+    @DisplayName("release posts ReleaseBalanceRequest to /internal/v1/wallets/release")
+    void shouldPostReleaseRequestToWalletService() {
+        ReleaseBalanceRequest req =
+                new ReleaseBalanceRequest(USER_ID, ORDER_ID, "USDT", new BigDecimal("500.00"));
+
+        mockServer
+                .expect(requestTo("http://wallet-service:8083/internal/v1/wallets/release"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(content().contentType(MediaType.APPLICATION_JSON))
+                .andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
+
+        walletClient.release(req);
+
+        mockServer.verify();
     }
 }

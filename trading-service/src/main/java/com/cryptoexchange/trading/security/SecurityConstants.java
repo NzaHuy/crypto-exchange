@@ -1,5 +1,6 @@
 package com.cryptoexchange.trading.security;
 
+import java.util.List;
 import java.util.Set;
 
 /** Centralized security constants for trading-service filter chain and authorization rules. */
@@ -16,6 +17,14 @@ public final class SecurityConstants {
                     "/actuator/health",
                     "/actuator/info",
                     "/actuator/prometheus");
+
+    /** Public path prefixes bypassed by the internal authentication filter. */
+    public static final List<String> PUBLIC_PATH_PREFIXES =
+            List.of("/pairs/", "/api/v1/trading/pairs/", "/actuator/");
+
+    /** Ant-style public path patterns derived from {@link #PUBLIC_PATH_PREFIXES}. */
+    public static final List<String> PUBLIC_PATH_PATTERNS =
+            PUBLIC_PATH_PREFIXES.stream().map(prefix -> prefix + "**").toList();
 
     private SecurityConstants() {
         // Prevent instantiation of constant class
