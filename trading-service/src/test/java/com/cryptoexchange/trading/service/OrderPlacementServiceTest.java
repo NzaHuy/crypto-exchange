@@ -220,12 +220,20 @@ class OrderPlacementServiceTest {
     }
 
     @Test
-    @DisplayName("computeBuyReserveAmount rounds up to 8 decimals when product exceeds 8 decimals")
+    @DisplayName(
+            "computeBuyReserveAmount rounds up to 8 decimals and strips trailing-zero scale beyond"
+                    + " 8")
     void shouldRoundUpBuyReserveAmountWhenScaleExceedsEight() {
-        BigDecimal result =
+        BigDecimal rounded =
                 OrderPlacementService.computeBuyReserveAmount(
                         new BigDecimal("0.00001"), new BigDecimal("0.00001"));
-        assertThat(result).isEqualTo(new BigDecimal("0.00000001"));
+        assertThat(rounded).isEqualTo(new BigDecimal("0.00000001"));
+
+        BigDecimal trailingZeros =
+                OrderPlacementService.computeBuyReserveAmount(
+                        new BigDecimal("50000.0000"), new BigDecimal("0.10000"));
+        assertThat(trailingZeros).isEqualByComparingTo("5000");
+        assertThat(trailingZeros.scale()).isLessThanOrEqualTo(8);
     }
 
     @Test
@@ -518,6 +526,30 @@ class OrderPlacementServiceTest {
 
         assertThatThrownBy(() -> service.placeOrder(USER_ID, request, TRACE_ID))
                 .isInstanceOf(DuplicateResourceException.class);
+    }
+
+    @Test
+    @DisplayName(
+            "DataIntegrityViolationException without clientOrderId is rethrown rather than mapped"
+                    + " to 409")
+    void shouldRethrowDataIntegrityViolationWhenClientOrderIdIsNull() {
+        when(tradingPairRepository.findBySymbol("BTC_USDT")).thenReturn(Optional.of(btcUsdt));
+        when(orderRepository.saveAndFlush(any()))
+                .thenThrow(new DataIntegrityViolationException("chk_orders_quantity_positive"));
+
+        PlaceOrderRequest request =
+                new PlaceOrderRequest(
+                        "BTC_USDT",
+                        OrderSide.BUY,
+                        OrderType.LIMIT,
+                        new BigDecimal("0.10000"),
+                        new BigDecimal("50000.00"),
+                        null,
+                        null,
+                        null);
+
+        assertThatThrownBy(() -> service.placeOrder(USER_ID, request, TRACE_ID))
+                .isInstanceOf(DataIntegrityViolationException.class);
     }
 
     @Test

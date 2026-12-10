@@ -99,10 +99,11 @@ public class OrderPlacementService {
         BigDecimal reserveAmount =
                 request.side() == OrderSide.BUY
                         ? computeBuyReserveAmount(request.price(), request.quantity())
-                        : request.quantity();
+                        : normalizeReserveAmount(request.quantity());
 
-        walletClient.reserve(
-                new ReserveBalanceRequest(userId, orderId, reserveAsset, reserveAmount));
+        ReserveBalanceRequest reserveRequest =
+                new ReserveBalanceRequest(userId, orderId, reserveAsset, reserveAmount);
+        walletClient.reserve(reserveRequest);
 
         OrderEntity savedOrder =
                 persistOrderAndOutbox(
@@ -112,8 +113,7 @@ public class OrderPlacementService {
                         normalizedSymbol,
                         resolvedTif,
                         traceId,
-                        reserveAsset,
-                        reserveAmount);
+                        reserveRequest);
 
         return OrderResponse.from(savedOrder);
     }
@@ -216,11 +216,18 @@ public class OrderPlacementService {
     }
 
     static BigDecimal computeBuyReserveAmount(BigDecimal price, BigDecimal quantity) {
-        BigDecimal raw = price.multiply(quantity);
-        if (raw.stripTrailingZeros().scale() > MAX_WALLET_SCALE) {
-            return raw.setScale(MAX_WALLET_SCALE, RoundingMode.CEILING);
+        return normalizeReserveAmount(price.multiply(quantity));
+    }
+
+    static BigDecimal normalizeReserveAmount(BigDecimal raw) {
+        BigDecimal stripped = raw.stripTrailingZeros();
+        if (stripped.scale() < 0) {
+            return stripped.setScale(0, RoundingMode.UNNECESSARY);
         }
-        return raw;
+        if (stripped.scale() > MAX_WALLET_SCALE) {
+            return stripped.setScale(MAX_WALLET_SCALE, RoundingMode.CEILING);
+        }
+        return stripped;
     }
 
     private OrderEntity persistOrderAndOutbox(
@@ -230,8 +237,7 @@ public class OrderPlacementService {
             String normalizedSymbol,
             TimeInForce resolvedTif,
             String traceId,
-            String reserveAsset,
-            BigDecimal reserveAmount) {
+            ReserveBalanceRequest reserveRequest) {
         Instant now = Instant.now();
         UUID commandId = UuidCreator.getTimeOrderedEpoch();
 
@@ -293,24 +299,27 @@ public class OrderPlacementService {
             return saved;
         } catch (DataIntegrityViolationException ex) {
             log.error(
-                    "RECONCILIATION_REQUIRED: Duplicate clientOrderId race after wallet reserve"
+                    "RECONCILIATION_REQUIRED: Data integrity violation after wallet reserve"
                             + " succeeded [orderId={}, userId={}, asset={}, amount={}]",
                     orderId,
                     userId,
-                    reserveAsset,
-                    reserveAmount.toPlainString(),
+                    reserveRequest.asset().code(),
+                    reserveRequest.amount().toPlainString(),
                     ex);
-            throw new DuplicateResourceException(
-                    ErrorCode.DUPLICATE_RESOURCE,
-                    "Order with clientOrderId already exists: " + request.clientOrderId());
+            if (request.clientOrderId() != null) {
+                throw new DuplicateResourceException(
+                        ErrorCode.DUPLICATE_RESOURCE,
+                        "Order with clientOrderId already exists: " + request.clientOrderId());
+            }
+            throw ex;
         } catch (RuntimeException ex) {
             log.error(
                     "RECONCILIATION_REQUIRED: Failed to persist order/outbox after wallet reserve"
                             + " succeeded [orderId={}, userId={}, asset={}, amount={}]",
                     orderId,
                     userId,
-                    reserveAsset,
-                    reserveAmount.toPlainString(),
+                    reserveRequest.asset().code(),
+                    reserveRequest.amount().toPlainString(),
                     ex);
             throw ex;
         }

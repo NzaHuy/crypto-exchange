@@ -57,12 +57,7 @@ public class InternalAuthenticationFilter extends OncePerRequestFilter {
         String xUserId = request.getHeader(HeaderConstants.X_USER_ID);
         if (xUserId != null) {
             if (xUserId.isBlank()) {
-                log.warn(
-                        "Fail-closed: Blank X-User-Id header received on {}",
-                        request.getRequestURI());
-                request.setAttribute(SecurityConstants.AUTH_ERROR_CODE, ErrorCode.TOKEN_INVALID);
-                authenticationEntryPoint.commence(
-                        request, response, new BadCredentialsException("Blank X-User-Id header"));
+                rejectInvalidHeader(request, response, "Blank X-User-Id header", null);
                 return;
             }
 
@@ -70,14 +65,7 @@ public class InternalAuthenticationFilter extends OncePerRequestFilter {
             try {
                 userId = UUID.fromString(xUserId.trim());
             } catch (IllegalArgumentException e) {
-                log.warn(
-                        "Fail-closed: Malformed X-User-Id header received on {}",
-                        request.getRequestURI());
-                request.setAttribute(SecurityConstants.AUTH_ERROR_CODE, ErrorCode.TOKEN_INVALID);
-                authenticationEntryPoint.commence(
-                        request,
-                        response,
-                        new BadCredentialsException("Malformed X-User-Id header", e));
+                rejectInvalidHeader(request, response, "Malformed X-User-Id header", e);
                 return;
             }
 
@@ -89,6 +77,21 @@ public class InternalAuthenticationFilter extends OncePerRequestFilter {
 
         // Unauthenticated passthrough to Spring Security authorization check
         filterChain.doFilter(request, response);
+    }
+
+    private void rejectInvalidHeader(
+            HttpServletRequest request,
+            HttpServletResponse response,
+            String reason,
+            Throwable cause)
+            throws IOException {
+        log.warn("Fail-closed: {} received on {}", reason, request.getRequestURI());
+        request.setAttribute(SecurityConstants.AUTH_ERROR_CODE, ErrorCode.TOKEN_INVALID);
+        BadCredentialsException ex =
+                cause == null
+                        ? new BadCredentialsException(reason)
+                        : new BadCredentialsException(reason, cause);
+        authenticationEntryPoint.commence(request, response, ex);
     }
 
     private static String resolveUserRole(String roleHeader) {
