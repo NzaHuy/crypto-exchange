@@ -75,21 +75,12 @@ public class WalletRepository {
             RETURNING id, user_id, asset, available, locked, version, created_at, updated_at
             """;
 
-    private static final String FIND_HOLD_PLACE_BY_ORDER_ID_SQL =
+    private static final String FIND_ORDER_HOLD_BY_TYPE_SQL =
             """
             SELECT id, user_id, asset, entry_type, amount, direction,
                    balance_after, locked_after, source_type, source_id, description, created_at
             FROM ledger_entries
-            WHERE source_type = 'ORDER' AND source_id = ? AND entry_type = 'HOLD_PLACE'
-            LIMIT 1
-            """;
-
-    private static final String FIND_HOLD_RELEASE_BY_ORDER_ID_SQL =
-            """
-            SELECT id, user_id, asset, entry_type, amount, direction,
-                   balance_after, locked_after, source_type, source_id, description, created_at
-            FROM ledger_entries
-            WHERE source_type = 'ORDER' AND source_id = ? AND entry_type = 'HOLD_RELEASE'
+            WHERE source_type = 'ORDER' AND source_id = ? AND entry_type = ?
             LIMIT 1
             """;
 
@@ -226,13 +217,7 @@ public class WalletRepository {
      * @return Optional containing the existing HOLD_PLACE ledger entry if already reserved
      */
     public Optional<LedgerEntry> findHoldPlaceByOrderId(UUID orderId) {
-        Objects.requireNonNull(orderId, "orderId must not be null");
-        List<LedgerEntry> entries =
-                jdbcTemplate.query(
-                        FIND_HOLD_PLACE_BY_ORDER_ID_SQL,
-                        LEDGER_ENTRY_ROW_MAPPER,
-                        orderId.toString());
-        return entries.isEmpty() ? Optional.empty() : Optional.of(entries.getFirst());
+        return findOrderHoldByType(orderId, LedgerEntryType.HOLD_PLACE);
     }
 
     /**
@@ -268,12 +253,17 @@ public class WalletRepository {
      * @return Optional containing the existing HOLD_RELEASE ledger entry if already released
      */
     public Optional<LedgerEntry> findHoldReleaseByOrderId(UUID orderId) {
+        return findOrderHoldByType(orderId, LedgerEntryType.HOLD_RELEASE);
+    }
+
+    private Optional<LedgerEntry> findOrderHoldByType(UUID orderId, LedgerEntryType entryType) {
         Objects.requireNonNull(orderId, "orderId must not be null");
         List<LedgerEntry> entries =
                 jdbcTemplate.query(
-                        FIND_HOLD_RELEASE_BY_ORDER_ID_SQL,
+                        FIND_ORDER_HOLD_BY_TYPE_SQL,
                         LEDGER_ENTRY_ROW_MAPPER,
-                        orderId.toString());
+                        orderId.toString(),
+                        entryType.name());
         return entries.isEmpty() ? Optional.empty() : Optional.of(entries.getFirst());
     }
 

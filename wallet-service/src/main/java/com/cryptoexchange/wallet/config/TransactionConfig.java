@@ -17,7 +17,7 @@ public class TransactionConfig {
      * short-lived transaction.
      */
     @Bean
-    public TransactionOperations reservationTransactionOperations(
+    public TransactionOperations holdTransactionOperations(
             PlatformTransactionManager transactionManager) {
         TransactionTemplate template = new TransactionTemplate(transactionManager);
         template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);

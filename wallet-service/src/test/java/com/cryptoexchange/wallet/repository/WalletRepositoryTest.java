@@ -601,7 +601,11 @@ class WalletRepositoryTest {
                         "Funds reserved",
                         Instant.now());
 
-        when(jdbcTemplate.query(anyString(), any(RowMapper.class), eq(orderId.toString())))
+        when(jdbcTemplate.query(
+                        anyString(),
+                        any(RowMapper.class),
+                        eq(orderId.toString()),
+                        eq("HOLD_PLACE")))
                 .thenReturn(List.of(entry));
 
         Optional<LedgerEntry> result = repository.findHoldPlaceByOrderId(orderId);
@@ -614,7 +618,11 @@ class WalletRepositoryTest {
     @SuppressWarnings("unchecked")
     void findHoldPlaceByOrderId_absent_returnsEmpty() {
         UUID orderId = UUID.randomUUID();
-        when(jdbcTemplate.query(anyString(), any(RowMapper.class), eq(orderId.toString())))
+        when(jdbcTemplate.query(
+                        anyString(),
+                        any(RowMapper.class),
+                        eq(orderId.toString()),
+                        eq("HOLD_PLACE")))
                 .thenReturn(List.of());
 
         Optional<LedgerEntry> result = repository.findHoldPlaceByOrderId(orderId);
@@ -699,7 +707,11 @@ class WalletRepositoryTest {
                         "Funds released",
                         Instant.now());
 
-        when(jdbcTemplate.query(anyString(), any(RowMapper.class), eq(orderId.toString())))
+        when(jdbcTemplate.query(
+                        anyString(),
+                        any(RowMapper.class),
+                        eq(orderId.toString()),
+                        eq("HOLD_RELEASE")))
                 .thenReturn(List.of(entry));
 
         Optional<LedgerEntry> result = repository.findHoldReleaseByOrderId(orderId);
@@ -712,7 +724,11 @@ class WalletRepositoryTest {
     @SuppressWarnings("unchecked")
     void findHoldReleaseByOrderId_absent_returnsEmpty() {
         UUID orderId = UUID.randomUUID();
-        when(jdbcTemplate.query(anyString(), any(RowMapper.class), eq(orderId.toString())))
+        when(jdbcTemplate.query(
+                        anyString(),
+                        any(RowMapper.class),
+                        eq(orderId.toString()),
+                        eq("HOLD_RELEASE")))
                 .thenReturn(List.of());
 
         Optional<LedgerEntry> result = repository.findHoldReleaseByOrderId(orderId);
