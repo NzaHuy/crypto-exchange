@@ -10,6 +10,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.cryptoexchange.common.constant.HeaderConstants;
+import com.cryptoexchange.common.dto.ReleaseBalanceRequest;
+import com.cryptoexchange.common.dto.ReleaseBalanceResponse;
 import com.cryptoexchange.common.dto.ReserveBalanceRequest;
 import com.cryptoexchange.common.dto.ReserveBalanceResponse;
 import com.cryptoexchange.common.enums.ErrorCode;
@@ -614,6 +616,120 @@ class WalletControllerTest {
 
         mockMvc.perform(
                         post("/internal/v1/wallets/reserve")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(invalidJson))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"));
+    }
+
+    @Test
+    @DisplayName(
+            "POST /internal/v1/wallets/release should return 200 OK with ApiResponse envelope without X-User-Id")
+    void release_validRequest_returns200Ok() throws Exception {
+        UUID orderId = UUID.randomUUID();
+        ReleaseBalanceRequest request =
+                new ReleaseBalanceRequest(
+                        testUserId, orderId, "USDT", new BigDecimal("250.00000000"));
+        ReleaseBalanceResponse response =
+                new ReleaseBalanceResponse(
+                        testUserId,
+                        orderId,
+                        "USDT",
+                        new BigDecimal("250.00000000"),
+                        new BigDecimal("1000.00000000"));
+
+        when(walletService.release(any(ReleaseBalanceRequest.class))).thenReturn(response);
+
+        mockMvc.perform(
+                        post("/internal/v1/wallets/release")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.userId").value(testUserId.toString()))
+                .andExpect(jsonPath("$.data.orderId").value(orderId.toString()))
+                .andExpect(jsonPath("$.data.asset").value("USDT"))
+                .andExpect(jsonPath("$.data.releasedAmount").value("250.00000000"))
+                .andExpect(jsonPath("$.data.availableBalance").value("1000.00000000"));
+    }
+
+    @Test
+    @DisplayName(
+            "POST /internal/v1/wallets/release should return 404 RESOURCE_NOT_FOUND when reservation is missing")
+    void release_missingReservation_returns404() throws Exception {
+        UUID orderId = UUID.randomUUID();
+        ReleaseBalanceRequest request =
+                new ReleaseBalanceRequest(
+                        testUserId, orderId, "USDT", new BigDecimal("100.00000000"));
+
+        when(walletService.release(any(ReleaseBalanceRequest.class)))
+                .thenThrow(
+                        new BusinessException(
+                                ErrorCode.RESOURCE_NOT_FOUND,
+                                "No reservation found for order: " + orderId));
+
+        mockMvc.perform(
+                        post("/internal/v1/wallets/release")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
+    }
+
+    @Test
+    @DisplayName(
+            "POST /internal/v1/wallets/release should return 400 INSUFFICIENT_BALANCE when locked balance is low")
+    void release_insufficientLockedBalance_returns400() throws Exception {
+        UUID orderId = UUID.randomUUID();
+        ReleaseBalanceRequest request =
+                new ReleaseBalanceRequest(
+                        testUserId, orderId, "USDT", new BigDecimal("500.00000000"));
+
+        when(walletService.release(any(ReleaseBalanceRequest.class)))
+                .thenThrow(
+                        new InsufficientBalanceException(
+                                "Insufficient locked balance for asset: USDT"));
+
+        mockMvc.perform(
+                        post("/internal/v1/wallets/release")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INSUFFICIENT_BALANCE"));
+    }
+
+    @Test
+    @DisplayName(
+            "POST /internal/v1/wallets/release should return 409 CONCURRENT_MODIFICATION on exhausted retries")
+    void release_concurrentModification_returns409() throws Exception {
+        UUID orderId = UUID.randomUUID();
+        ReleaseBalanceRequest request =
+                new ReleaseBalanceRequest(
+                        testUserId, orderId, "USDT", new BigDecimal("100.00000000"));
+
+        when(walletService.release(any(ReleaseBalanceRequest.class)))
+                .thenThrow(
+                        new BusinessException(
+                                ErrorCode.CONCURRENT_MODIFICATION,
+                                "Unable to release balance due to concurrent updates; please retry"));
+
+        mockMvc.perform(
+                        post("/internal/v1/wallets/release")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CONCURRENT_MODIFICATION"));
+    }
+
+    @Test
+    @DisplayName("POST /internal/v1/wallets/release should return 400 when payload is invalid")
+    void release_invalidPayload_returns400() throws Exception {
+        String invalidJson =
+                "{\"userId\": null, \"orderId\": \""
+                        + UUID.randomUUID()
+                        + "\", \"asset\": \"USDT\", \"amount\": \"10.00\"}";
+
+        mockMvc.perform(
+                        post("/internal/v1/wallets/release")
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(invalidJson))
                 .andExpect(status().isBadRequest())

@@ -1,5 +1,7 @@
 package com.cryptoexchange.wallet.service;
 
+import com.cryptoexchange.common.dto.ReleaseBalanceRequest;
+import com.cryptoexchange.common.dto.ReleaseBalanceResponse;
 import com.cryptoexchange.common.dto.ReserveBalanceRequest;
 import com.cryptoexchange.common.dto.ReserveBalanceResponse;
 import com.cryptoexchange.common.enums.ErrorCode;
@@ -389,6 +391,160 @@ public class WalletService {
                 orderId,
                 userId);
         return new ReserveBalanceResponse(
+                userId, orderId, Asset.of(asset), existing.amount(), existing.balanceAfter());
+    }
+
+    /**
+     * Atomically releases locked funds for a terminated order by moving {@code amount} from {@code
+     * locked} back into {@code available} and recording an immutable {@code HOLD_RELEASE} ledger
+     * entry.
+     *
+     * <p>Enforces order-scoped idempotency by {@code orderId}, validates against the originating
+     * {@code HOLD_PLACE} ledger entry, and uses optimistic locking on {@code balances.version} with
+     * up to 10 short-lived transactional attempts.
+     *
+     * @param request validated balance release request
+     * @return release response containing released amount and resulting available balance
+     */
+    public ReleaseBalanceResponse release(ReleaseBalanceRequest request) {
+        Objects.requireNonNull(request, "request must not be null");
+
+        String asset = validateAndNormalizeAsset(request.asset().code());
+        BigDecimal amount = validateAmount(request.amount());
+        UUID userId = request.userId();
+        UUID orderId = request.orderId();
+
+        Optional<LedgerEntry> existingRelease = walletRepository.findHoldReleaseByOrderId(orderId);
+        if (existingRelease.isPresent()) {
+            return resolveIdempotentRelease(existingRelease.get(), userId, orderId, asset, amount);
+        }
+
+        validateOriginatingHold(userId, orderId, asset, amount);
+
+        for (int attempt = 1; attempt <= MAX_RESERVE_ATTEMPTS; attempt++) {
+            try {
+                ReleaseBalanceResponse response =
+                        reservationTransactionOperations.execute(
+                                status -> attemptRelease(userId, orderId, asset, amount));
+                if (response != null) {
+                    return response;
+                }
+            } catch (DataIntegrityViolationException | InsufficientBalanceException ex) {
+                Optional<LedgerEntry> concurrentRelease =
+                        walletRepository.findHoldReleaseByOrderId(orderId);
+                if (concurrentRelease.isPresent()) {
+                    return resolveIdempotentRelease(
+                            concurrentRelease.get(), userId, orderId, asset, amount);
+                }
+                throw ex;
+            }
+
+            if (attempt < MAX_RESERVE_ATTEMPTS) {
+                sleepOptimisticBackoff();
+            }
+        }
+
+        log.warn(
+                "Exhausted {} optimistic lock attempts releasing balance: user={}, orderId={}, asset={}",
+                MAX_RESERVE_ATTEMPTS,
+                userId,
+                orderId,
+                asset);
+        throw new BusinessException(
+                ErrorCode.CONCURRENT_MODIFICATION,
+                "Unable to release balance due to concurrent updates; please retry");
+    }
+
+    private void validateOriginatingHold(
+            UUID userId, UUID orderId, String asset, BigDecimal amount) {
+        LedgerEntry originatingHold =
+                walletRepository
+                        .findHoldPlaceByOrderId(orderId)
+                        .orElseThrow(
+                                () ->
+                                        new BusinessException(
+                                                ErrorCode.RESOURCE_NOT_FOUND,
+                                                "No reservation found for order: " + orderId));
+
+        if (!originatingHold.userId().equals(userId) || !originatingHold.asset().equals(asset)) {
+            throw new BusinessException(
+                    ErrorCode.INVALID_INPUT,
+                    "Release parameters do not match original reservation for order: " + orderId);
+        }
+
+        if (amount.compareTo(originatingHold.amount()) > 0) {
+            throw new BusinessException(
+                    ErrorCode.INVALID_AMOUNT,
+                    "Release amount exceeds reserved amount for order: " + orderId);
+        }
+    }
+
+    private ReleaseBalanceResponse attemptRelease(
+            UUID userId, UUID orderId, String asset, BigDecimal amount) {
+        Balance current =
+                walletRepository
+                        .findBalance(userId, asset)
+                        .orElseThrow(
+                                () ->
+                                        new InsufficientBalanceException(
+                                                "Insufficient locked balance for asset: " + asset));
+
+        if (current.locked().compareTo(amount) < 0) {
+            throw new InsufficientBalanceException(
+                    "Insufficient locked balance for asset: " + asset);
+        }
+
+        Optional<Balance> updatedOpt =
+                walletRepository.releaseBalanceOptimistic(userId, asset, amount, current.version());
+        if (updatedOpt.isEmpty()) {
+            return null;
+        }
+
+        Balance updated = updatedOpt.get();
+        Instant now = Instant.now();
+        LedgerEntry ledgerEntry =
+                new LedgerEntry(
+                        UuidCreator.getTimeOrderedEpoch(),
+                        userId,
+                        asset,
+                        LedgerEntryType.HOLD_RELEASE,
+                        amount,
+                        LedgerDirection.CREDIT,
+                        updated.available(),
+                        updated.locked(),
+                        LedgerSourceType.ORDER,
+                        orderId.toString(),
+                        "Funds released for order " + orderId,
+                        now);
+        walletRepository.insertLedgerEntry(ledgerEntry);
+
+        log.info(
+                "Successfully released balance: user={}, orderId={}, asset={}, amount={}, availableAfter={}, lockedAfter={}",
+                userId,
+                orderId,
+                asset,
+                amount,
+                updated.available(),
+                updated.locked());
+
+        return new ReleaseBalanceResponse(
+                userId, orderId, Asset.of(asset), amount, updated.available());
+    }
+
+    private ReleaseBalanceResponse resolveIdempotentRelease(
+            LedgerEntry existing, UUID userId, UUID orderId, String asset, BigDecimal amount) {
+        if (!existing.userId().equals(userId)
+                || !existing.asset().equals(asset)
+                || existing.amount().compareTo(amount) != 0) {
+            throw new BusinessException(
+                    ErrorCode.DUPLICATE_RESOURCE,
+                    "Order ID already released with different parameters");
+        }
+        log.info(
+                "Idempotent release request detected for orderId {} and user {}. Returning original snapshot.",
+                orderId,
+                userId);
+        return new ReleaseBalanceResponse(
                 userId, orderId, Asset.of(asset), existing.amount(), existing.balanceAfter());
     }
 
