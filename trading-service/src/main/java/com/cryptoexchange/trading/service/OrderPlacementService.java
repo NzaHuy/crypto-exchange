@@ -1,0 +1,379 @@
+package com.cryptoexchange.trading.service;
+
+import com.cryptoexchange.common.command.PlaceOrderCommand;
+import com.cryptoexchange.common.constant.KafkaTopicConstants;
+import com.cryptoexchange.common.dto.ReleaseBalanceRequest;
+import com.cryptoexchange.common.dto.ReserveBalanceRequest;
+import com.cryptoexchange.common.enums.ErrorCode;
+import com.cryptoexchange.common.enums.OrderSide;
+import com.cryptoexchange.common.enums.OrderStatus;
+import com.cryptoexchange.common.enums.OrderType;
+import com.cryptoexchange.common.enums.TimeInForce;
+import com.cryptoexchange.common.exception.BusinessException;
+import com.cryptoexchange.common.exception.DuplicateResourceException;
+import com.cryptoexchange.common.exception.ResourceNotFoundException;
+import com.cryptoexchange.common.model.Symbol;
+import com.cryptoexchange.common.util.FixedPoint;
+import com.cryptoexchange.trading.client.WalletClient;
+import com.cryptoexchange.trading.domain.OrderEntity;
+import com.cryptoexchange.trading.domain.OutboxEvent;
+import com.cryptoexchange.trading.domain.TradingPair;
+import com.cryptoexchange.trading.domain.TradingPairStatus;
+import com.cryptoexchange.trading.dto.OrderResponse;
+import com.cryptoexchange.trading.dto.PlaceOrderRequest;
+import com.cryptoexchange.trading.repository.OrderRepository;
+import com.cryptoexchange.trading.repository.OutboxEventRepository;
+import com.cryptoexchange.trading.repository.TradingPairRepository;
+import com.cryptoexchange.trading.util.SymbolNormalizer;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.github.f4b6a3.uuid.UuidCreator;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.Instant;
+import java.util.Locale;
+import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/**
+ * Orchestrates spot order placement: trading-pair precision validation, synchronous pre-trade
+ * balance reservation in Wallet Service, atomic persistence of the order and its transactional
+ * outbox command, and best-effort compensating balance release on post-reserve persistence failure.
+ */
+@Service
+public class OrderPlacementService {
+
+    private static final Logger log = LoggerFactory.getLogger(OrderPlacementService.class);
+    private static final int MAX_WALLET_SCALE = 8;
+    private static final String AGGREGATE_TYPE_ORDER = "ORDER";
+    private static final String EVENT_TYPE_PLACE_ORDER = "PLACE_ORDER";
+    private static final String CLIENT_ORDER_ID_UNIQUE_INDEX = "uq_orders_user_client_order_id";
+
+    private final TradingPairRepository tradingPairRepository;
+    private final OrderRepository orderRepository;
+    private final OutboxEventRepository outboxEventRepository;
+    private final WalletClient walletClient;
+    private final TransactionTemplate transactionTemplate;
+    private final ObjectMapper objectMapper;
+
+    public OrderPlacementService(
+            TradingPairRepository tradingPairRepository,
+            OrderRepository orderRepository,
+            OutboxEventRepository outboxEventRepository,
+            WalletClient walletClient,
+            TransactionTemplate transactionTemplate,
+            ObjectMapper objectMapper) {
+        this.tradingPairRepository = tradingPairRepository;
+        this.orderRepository = orderRepository;
+        this.outboxEventRepository = outboxEventRepository;
+        this.walletClient = walletClient;
+        this.transactionTemplate = transactionTemplate;
+        this.objectMapper = objectMapper.copy();
+    }
+
+    /**
+     * Validates an order request, reserves funds synchronously in Wallet Service, and atomically
+     * persists the order in PENDING_NEW status alongside a PLACE_ORDER outbox event.
+     *
+     * @param userId authenticated owner UUID
+     * @param request validated order placement payload
+     * @param traceId distributed tracing identifier
+     * @return created order representation in PENDING_NEW status
+     */
+    public OrderResponse placeOrder(UUID userId, PlaceOrderRequest request, String traceId) {
+        if (request.type() == OrderType.MARKET) {
+            throw new BusinessException(
+                    ErrorCode.INVALID_INPUT, "MARKET orders are not yet supported");
+        }
+
+        TimeInForce resolvedTif = resolveTimeInForce(request);
+        Symbol symbol = Symbol.of(SymbolNormalizer.normalize(request.symbol()));
+        TradingPair pair = loadActiveTradingPair(symbol);
+
+        validateOrderAgainstPair(request, pair);
+        checkDuplicateClientOrderId(userId, request.clientOrderId());
+
+        UUID orderId = UuidCreator.getTimeOrderedEpoch();
+        String reserveAsset =
+                request.side() == OrderSide.BUY ? pair.getQuoteAsset() : pair.getBaseAsset();
+        BigDecimal reserveAmount =
+                request.side() == OrderSide.BUY
+                        ? computeBuyReserveAmount(request.price(), request.quantity())
+                        : normalizeReserveAmount(request.quantity());
+
+        ReserveBalanceRequest reserveRequest =
+                new ReserveBalanceRequest(userId, orderId, reserveAsset, reserveAmount);
+        walletClient.reserve(reserveRequest);
+
+        OrderCreationContext context =
+                new OrderCreationContext(
+                        orderId, userId, symbol, request, resolvedTif, traceId, reserveRequest);
+        OrderEntity savedOrder = persistOrderAndOutbox(context);
+        return OrderResponse.from(savedOrder);
+    }
+
+    private static TimeInForce resolveTimeInForce(PlaceOrderRequest request) {
+        try {
+            return request.type()
+                    .validatePlacement(request.price(), request.stopPrice(), request.timeInForce());
+        } catch (IllegalArgumentException ex) {
+            throw new BusinessException(ErrorCode.INVALID_INPUT, ex.getMessage());
+        }
+    }
+
+    private TradingPair loadActiveTradingPair(Symbol symbol) {
+        TradingPair pair =
+                tradingPairRepository
+                        .findBySymbol(symbol.value())
+                        .orElseThrow(
+                                () ->
+                                        new ResourceNotFoundException(
+                                                ErrorCode.TRADING_PAIR_NOT_FOUND,
+                                                "Trading pair not found: " + symbol.value()));
+        if (pair.getStatus() != TradingPairStatus.TRADING) {
+            throw new BusinessException(
+                    ErrorCode.MARKET_CLOSED, "Trading pair is currently halted: " + symbol.value());
+        }
+        return pair;
+    }
+
+    private static void validateOrderAgainstPair(PlaceOrderRequest request, TradingPair pair) {
+        validateFixedPointRange("quantity", request.quantity());
+        validateFixedPointRange("price", request.price());
+        if (request.stopPrice() != null) {
+            validateFixedPointRange("stopPrice", request.stopPrice());
+        }
+
+        validateQuantity(request.quantity(), pair);
+        validatePrice("price", request.price(), pair);
+        if (request.stopPrice() != null) {
+            validatePrice("stopPrice", request.stopPrice(), pair);
+        }
+
+        BigDecimal notional = request.price().multiply(request.quantity());
+        if (notional.compareTo(pair.getMinNotional()) < 0) {
+            throw new BusinessException(
+                    ErrorCode.INVALID_INPUT,
+                    "Order notional "
+                            + notional.toPlainString()
+                            + " is below minimum notional "
+                            + pair.getMinNotional().stripTrailingZeros().toPlainString());
+        }
+    }
+
+    private static void validateFixedPointRange(String fieldName, BigDecimal value) {
+        try {
+            FixedPoint.fromBigDecimal(value);
+        } catch (IllegalArgumentException | ArithmeticException ex) {
+            throw new BusinessException(
+                    ErrorCode.INVALID_INPUT, fieldName + " is out of representable range or scale");
+        }
+    }
+
+    private static void validateQuantity(BigDecimal quantity, TradingPair pair) {
+        if (quantity.compareTo(pair.getMinQuantity()) < 0) {
+            throw new BusinessException(
+                    ErrorCode.INVALID_INPUT,
+                    "Quantity must be at least "
+                            + pair.getMinQuantity().stripTrailingZeros().toPlainString());
+        }
+        if (pair.getMaxQuantity() != null && quantity.compareTo(pair.getMaxQuantity()) > 0) {
+            throw new BusinessException(
+                    ErrorCode.INVALID_INPUT,
+                    "Quantity must not exceed "
+                            + pair.getMaxQuantity().stripTrailingZeros().toPlainString());
+        }
+        if (quantity.remainder(pair.getStepSize()).compareTo(BigDecimal.ZERO) != 0) {
+            throw new BusinessException(
+                    ErrorCode.INVALID_QUANTITY_STEP_SIZE,
+                    "Quantity must be a multiple of step size "
+                            + pair.getStepSize().stripTrailingZeros().toPlainString());
+        }
+    }
+
+    private static void validatePrice(String fieldName, BigDecimal price, TradingPair pair) {
+        if (pair.getMinPrice() != null && price.compareTo(pair.getMinPrice()) < 0) {
+            throw new BusinessException(
+                    ErrorCode.INVALID_INPUT,
+                    fieldName
+                            + " must be at least "
+                            + pair.getMinPrice().stripTrailingZeros().toPlainString());
+        }
+        if (pair.getMaxPrice() != null && price.compareTo(pair.getMaxPrice()) > 0) {
+            throw new BusinessException(
+                    ErrorCode.INVALID_INPUT,
+                    fieldName
+                            + " must not exceed "
+                            + pair.getMaxPrice().stripTrailingZeros().toPlainString());
+        }
+        if (price.remainder(pair.getTickSize()).compareTo(BigDecimal.ZERO) != 0) {
+            throw new BusinessException(
+                    ErrorCode.INVALID_PRICE_TICK_SIZE,
+                    fieldName
+                            + " must be a multiple of tick size "
+                            + pair.getTickSize().stripTrailingZeros().toPlainString());
+        }
+    }
+
+    private void checkDuplicateClientOrderId(UUID userId, String clientOrderId) {
+        if (clientOrderId != null
+                && orderRepository.existsByUserIdAndClientOrderId(userId, clientOrderId)) {
+            throw new DuplicateResourceException(
+                    ErrorCode.DUPLICATE_RESOURCE,
+                    "Order with clientOrderId already exists: " + clientOrderId);
+        }
+    }
+
+    static BigDecimal computeBuyReserveAmount(BigDecimal price, BigDecimal quantity) {
+        return normalizeReserveAmount(price.multiply(quantity));
+    }
+
+    static BigDecimal normalizeReserveAmount(BigDecimal raw) {
+        BigDecimal stripped = raw.stripTrailingZeros();
+        if (stripped.scale() < 0) {
+            return stripped.setScale(0, RoundingMode.UNNECESSARY);
+        }
+        if (stripped.scale() > MAX_WALLET_SCALE) {
+            return stripped.setScale(MAX_WALLET_SCALE, RoundingMode.CEILING);
+        }
+        return stripped;
+    }
+
+    private OrderEntity persistOrderAndOutbox(OrderCreationContext ctx) {
+        Instant now = Instant.now();
+        UUID commandId = UuidCreator.getTimeOrderedEpoch();
+        PlaceOrderRequest request = ctx.request();
+
+        OrderEntity orderEntity =
+                new OrderEntity(
+                        ctx.orderId(),
+                        request.clientOrderId(),
+                        ctx.userId(),
+                        ctx.symbol().value(),
+                        request.side(),
+                        request.type(),
+                        ctx.resolvedTif(),
+                        request.price(),
+                        request.quantity(),
+                        request.stopPrice(),
+                        OrderStatus.PENDING_NEW,
+                        now,
+                        now);
+
+        PlaceOrderCommand command =
+                new PlaceOrderCommand(
+                        commandId,
+                        now,
+                        ctx.traceId(),
+                        ctx.orderId(),
+                        ctx.userId(),
+                        request.clientOrderId(),
+                        ctx.symbol(),
+                        request.side(),
+                        request.type(),
+                        request.price(),
+                        request.quantity(),
+                        ctx.resolvedTif(),
+                        request.stopPrice());
+
+        String payload = serializeCommand(command);
+        OutboxEvent outboxEvent =
+                new OutboxEvent(
+                        commandId,
+                        AGGREGATE_TYPE_ORDER,
+                        ctx.orderId().toString(),
+                        EVENT_TYPE_PLACE_ORDER,
+                        KafkaTopicConstants.ORDER_COMMANDS,
+                        ctx.symbol().value(),
+                        payload,
+                        now);
+
+        try {
+            OrderEntity saved =
+                    transactionTemplate.execute(
+                            status -> {
+                                OrderEntity persisted = orderRepository.saveAndFlush(orderEntity);
+                                outboxEventRepository.save(outboxEvent);
+                                return persisted;
+                            });
+            if (saved == null) {
+                throw new IllegalStateException("Order persistence transaction returned null");
+            }
+            return saved;
+        } catch (DataIntegrityViolationException ex) {
+            compensateWalletReserve(ctx.reserveRequest(), ex);
+            if (request.clientOrderId() != null && isClientOrderIdConstraintViolation(ex)) {
+                throw new DuplicateResourceException(
+                        ErrorCode.DUPLICATE_RESOURCE,
+                        "Order with clientOrderId already exists: " + request.clientOrderId());
+            }
+            throw ex;
+        } catch (RuntimeException ex) {
+            compensateWalletReserve(ctx.reserveRequest(), ex);
+            throw ex;
+        }
+    }
+
+    private void compensateWalletReserve(
+            ReserveBalanceRequest reserveRequest, RuntimeException persistenceException) {
+        try {
+            walletClient.release(
+                    new ReleaseBalanceRequest(
+                            reserveRequest.userId(),
+                            reserveRequest.orderId(),
+                            reserveRequest.asset(),
+                            reserveRequest.amount()));
+            log.warn(
+                    "Compensating wallet balance release succeeded after persistence failure"
+                            + " [orderId={}, userId={}, asset={}, amount={}]",
+                    reserveRequest.orderId(),
+                    reserveRequest.userId(),
+                    reserveRequest.asset().code(),
+                    reserveRequest.amount().toPlainString());
+        } catch (RuntimeException releaseEx) {
+            log.error(
+                    "RECONCILIATION_REQUIRED: Compensating wallet release failed after order"
+                            + " persistence error [orderId={}, userId={}, asset={}, amount={}]",
+                    reserveRequest.orderId(),
+                    reserveRequest.userId(),
+                    reserveRequest.asset().code(),
+                    reserveRequest.amount().toPlainString(),
+                    releaseEx);
+            log.debug("Original order persistence failure", persistenceException);
+        }
+    }
+
+    private static boolean isClientOrderIdConstraintViolation(Throwable ex) {
+        Throwable current = ex;
+        while (current != null) {
+            String message = current.getMessage();
+            if (message != null
+                    && message.toLowerCase(Locale.ROOT).contains(CLIENT_ORDER_ID_UNIQUE_INDEX)) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
+    }
+
+    private String serializeCommand(PlaceOrderCommand command) {
+        try {
+            return objectMapper.writeValueAsString(command);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Failed to serialize PlaceOrderCommand", ex);
+        }
+    }
+
+    private record OrderCreationContext(
+            UUID orderId,
+            UUID userId,
+            Symbol symbol,
+            PlaceOrderRequest request,
+            TimeInForce resolvedTif,
+            String traceId,
+            ReserveBalanceRequest reserveRequest) {}
+}

@@ -15,4 +15,13 @@
         <Class name="com.cryptoexchange.trading.kafka.OrderCommandConsumer"/>
         <Bug pattern="EI_EXPOSE_REP2"/>
     </Match>
+    <!-- Spring-injected RestClient and TransactionTemplate collaborators -->
+    <Match>
+        <Class name="com.cryptoexchange.trading.client.HttpWalletClient"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <Class name="com.cryptoexchange.trading.service.OrderPlacementService"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
 </FindBugsFilter>
