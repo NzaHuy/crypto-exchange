@@ -11,6 +11,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
+env:
+  DOCKER_VERIFY_ENABLED: "false"
+
 permissions:
   contents: read
   pull-requests: read
@@ -152,7 +155,7 @@ jobs:
 
       - name: Generate Code Coverage & Test Summary
         if: always()
-        run: python3 .github/scripts/coverage-summary.py
+        run: node .github/scripts/reporting/generate-coverage-summary.js --step-summary "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Coverage Reports
         if: always()
@@ -247,34 +250,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Verify Upstream Job Results
-        run: |
-          echo "Evaluating CI pipeline status..."
-          echo "Detect Changes: ${{ needs.detect-changes.result }}"
-          echo "Secret Scan: ${{ needs.secret-scan.result }}"
-          echo "Code Quality: ${{ needs.code-quality.result }}"
-          echo "Unit Tests: ${{ needs.unit-tests.result }}"
-          echo "Integration Tests: ${{ needs.integration-tests.result }}"
-          echo "Docker Verify: ${{ needs.docker-verify.result }}"
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-          FAILED=0
-          for status in "${{ needs.detect-changes.result }}" "${{ needs.secret-scan.result }}" "${{ needs.code-quality.result }}" "${{ needs.unit-tests.result }}" "${{ needs.integration-tests.result }}"; do
-            if [ "$status" = "failure" ] || [ "$status" = "cancelled" ]; then
-              FAILED=1
-            fi
-          done
-
-          # docker-verify may be skipped if no services changed, but must not fail/cancel if it ran
-          if [ "${{ needs.docker-verify.result }}" = "failure" ] || [ "${{ needs.docker-verify.result }}" = "cancelled" ]; then
-            FAILED=1
-          fi
-
-          if [ $FAILED -ne 0 ]; then
-            echo "CI Status Gate: Upstream check(s) failed or cancelled."
-            exit 1
-          fi
-
-          echo "CI Status Gate: All verification checks passed!"
+      - name: Evaluate CI Status Gate
+        env:
+          RESULT_DETECT_CHANGES: ${{ needs.detect-changes.result }}
+          RESULT_SECRET_SCAN: ${{ needs.secret-scan.result }}
+          RESULT_CODE_QUALITY: ${{ needs.code-quality.result }}
+          RESULT_UNIT_TESTS: ${{ needs.unit-tests.result }}
+          RESULT_INTEGRATION_TESTS: ${{ needs.integration-tests.result }}
+          RESULT_DOCKER_VERIFY: ${{ needs.docker-verify.result }}
+        run: bash .github/scripts/ci-gate.sh
 
   pr-summary:
     name: GitBot PR Summary
@@ -308,9 +295,6 @@ jobs:
         with:
           name: jacoco-coverage-reports
 
-      - name: Generate Consolidated Test & Coverage Summary
-        run: python3 .github/scripts/coverage-summary.py
-
       - name: Download Gitleaks Report
         uses: actions/download-artifact@v4
         continue-on-error: true
@@ -321,7 +305,18 @@ jobs:
         uses: actions/github-script@v7
         env:
           NEEDS_CONTEXT: ${{ toJson(needs) }}
+          SARIF_PATH: results.sarif
         with:
           script: |
-            const postSummary = require('./.github/scripts/pr-summary.js');
-            await postSummary({ github, context, core });
+            const postSummary = require('./.github/scripts/reporting/post-pr-summary.js');
+            const needs = JSON.parse(process.env.NEEDS_CONTEXT || '{}');
+            await postSummary({
+              github,
+              context,
+              core,
+              needs,
+              rootDir: '.',
+              sarifPath: process.env.SARIF_PATH,
+              stepSummaryPath: process.env.GITHUB_STEP_SUMMARY,
+              dockerVerifyEnabled: process.env.DOCKER_VERIFY_ENABLED === 'true',
+            });
