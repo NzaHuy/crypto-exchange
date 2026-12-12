@@ -119,10 +119,10 @@ jobs:
       - name: Setup Java 21 & Gradle
         uses: ./.github/actions/setup-project
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+          cache-read-only: true
 
       - name: Assemble All Modules and Run Quality Checks
-        run: ./gradlew assemble spotlessCheck checkstyleMain spotbugsMain --parallel
+        run: ./gradlew assemble spotlessCheck checkstyleMain spotbugsMain --parallel --continue
 
       - name: Upload Verification Reports on Failure
         if: failure()
@@ -151,7 +151,7 @@ jobs:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
       - name: Run Unit Tests & JaCoCo Report
-        run: ./gradlew test jacocoTestReport jacocoTestCoverageVerification --parallel
+        run: ./gradlew test jacocoTestReport jacocoTestCoverageVerification --parallel --continue
 
       - name: Generate Code Coverage & Test Summary
         if: always()
@@ -182,11 +182,15 @@ jobs:
           retention-days: 7
 
   integration-tests:
-    name: Integration Tests
+    name: Integration Tests (${{ matrix.service }})
     needs: [detect-changes, secret-scan, code-quality, unit-tests]
-    if: ${{ needs.detect-changes.outputs.has-code == 'true' }}
+    if: ${{ needs.detect-changes.outputs.has-code == 'true' && needs.detect-changes.outputs.has-services == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      matrix:
+        service: ${{ needs.detect-changes.outputs.has-services == 'true' && fromJson(needs.detect-changes.outputs.services) || fromJson('["none"]') }}
+      fail-fast: false
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -194,25 +198,25 @@ jobs:
       - name: Setup Java 21 & Gradle
         uses: ./.github/actions/setup-project
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+          cache-read-only: true
 
       - name: Run Integration Tests
-        run: ./gradlew integrationTest --parallel
+        run: ./gradlew :${{ matrix.service }}:integrationTest --continue
 
       - name: Upload Integration Test XML Results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: test-results-integration-xml
-          path: "**/build/test-results/integrationTest/*.xml"
+          name: test-results-integration-xml-${{ matrix.service }}
+          path: "${{ matrix.service }}/build/test-results/integrationTest/*.xml"
           retention-days: 1
 
       - name: Upload Integration Test Reports on Failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: test-reports-integration
-          path: "**/build/reports/tests/integrationTest/"
+          name: test-reports-integration-${{ matrix.service }}
+          path: "${{ matrix.service }}/build/reports/tests/integrationTest/"
           retention-days: 7
 
   docker-verify:
@@ -287,7 +291,7 @@ jobs:
         uses: actions/download-artifact@v4
         continue-on-error: true
         with:
-          name: test-results-integration-xml
+          pattern: test-results-integration-xml-*
 
       - name: Download Coverage Reports
         uses: actions/download-artifact@v4
