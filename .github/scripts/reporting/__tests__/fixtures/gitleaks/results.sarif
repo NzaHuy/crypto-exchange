@@ -1,0 +1,32 @@
+{
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "gitleaks"
+        }
+      },
+      "results": [
+        {
+          "ruleId": "generic-api-key",
+          "message": {
+            "text": "generic-api-key has detected secret for file config/dev.yml at commit abc123."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "config/dev.yml"
+                },
+                "region": {
+                  "startLine": 42
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

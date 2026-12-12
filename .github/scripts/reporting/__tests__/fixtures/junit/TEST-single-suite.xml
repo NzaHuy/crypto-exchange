@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.cryptoexchange.wallet.WalletServiceTest" tests="10" skipped="1" failures="1" errors="1" time="2.345">
+  <testcase name="shouldReserve" classname="com.cryptoexchange.wallet.WalletServiceTest" time="1.000"/>
+  <system-out><![CDATA[<debug>ignored xml inside cdata</debug>]]></system-out>
+</testsuite>
