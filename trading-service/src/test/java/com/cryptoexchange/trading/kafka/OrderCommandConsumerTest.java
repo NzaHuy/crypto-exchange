@@ -1,6 +1,7 @@
 package com.cryptoexchange.trading.kafka;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
@@ -17,11 +18,15 @@ import com.cryptoexchange.common.command.OrderCommand;
 import com.cryptoexchange.common.command.PlaceOrderCommand;
 import com.cryptoexchange.common.constant.KafkaTopicConstants;
 import com.cryptoexchange.common.enums.CancellationReason;
+import com.cryptoexchange.common.enums.ErrorCode;
 import com.cryptoexchange.common.enums.OrderSide;
+import com.cryptoexchange.common.enums.OrderStatus;
 import com.cryptoexchange.common.enums.OrderType;
 import com.cryptoexchange.common.enums.TimeInForce;
 import com.cryptoexchange.common.event.OrderAcceptedEvent;
 import com.cryptoexchange.common.event.OrderCancelledEvent;
+import com.cryptoexchange.common.event.OrderExpiredEvent;
+import com.cryptoexchange.common.event.OrderRejectedEvent;
 import com.cryptoexchange.common.event.OrderTriggeredEvent;
 import com.cryptoexchange.common.event.TradeExecutedEvent;
 import com.cryptoexchange.common.model.Symbol;
@@ -34,6 +39,7 @@ import com.cryptoexchange.trading.repository.TradingPairRepository;
 import com.cryptoexchange.trading.snapshot.MatchingEngineSnapshot;
 import com.cryptoexchange.trading.snapshot.SnapshotService;
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -75,6 +81,8 @@ class OrderCommandConsumerTest {
         when(snapshotService.loadAllSnapshots()).thenReturn(Map.of());
         when(snapshotService.saveSnapshotAsync(any()))
                 .thenReturn(CompletableFuture.completedFuture(null));
+        when(kafkaTemplate.send(any(), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(null));
 
         consumer =
                 new OrderCommandConsumer(
@@ -83,7 +91,9 @@ class OrderCommandConsumerTest {
                         kafkaTemplate,
                         tradingPairRepository,
                         null,
-                        5L);
+                        5L,
+                        Duration.ofSeconds(5),
+                        10_000);
     }
 
     private PlaceOrderCommand createPlaceOrder(
@@ -169,7 +179,7 @@ class OrderCommandConsumerTest {
                         Instant.now(),
                         "trace-2",
                         orderId,
-                        UUID.randomUUID(),
+                        placeCmd.userId(),
                         SYMBOL);
         consumer.onMessage(
                 new ConsumerRecord<>(
@@ -591,7 +601,7 @@ class OrderCommandConsumerTest {
                         Instant.now(),
                         "trace-cancel",
                         buyOrderId,
-                        UUID.randomUUID(),
+                        buyCmd.userId(),
                         SYMBOL);
         consumer.onMessage(
                 new ConsumerRecord<>(
@@ -649,7 +659,14 @@ class OrderCommandConsumerTest {
     void consumerWorksWithNullKafkaTemplate() {
         OrderCommandConsumer consumerWithoutKafka =
                 new OrderCommandConsumer(
-                        snapshotService, readinessIndicator, null, null, null, 1000L);
+                        snapshotService,
+                        readinessIndicator,
+                        null,
+                        null,
+                        null,
+                        1000L,
+                        Duration.ofSeconds(5),
+                        10_000);
         consumerWithoutKafka.setState(EngineLifecycleState.ACTIVE);
 
         UUID orderId = UUID.randomUUID();
@@ -686,7 +703,9 @@ class OrderCommandConsumerTest {
                         kafkaTemplate,
                         tradingPairRepository,
                         factory,
-                        5L);
+                        5L,
+                        Duration.ofSeconds(5),
+                        10_000);
         ConsumerSeekAware.ConsumerSeekCallback callback =
                 mock(ConsumerSeekAware.ConsumerSeekCallback.class);
 
@@ -997,7 +1016,9 @@ class OrderCommandConsumerTest {
                         kafkaTemplate,
                         tradingPairRepository,
                         localConsumerFactory,
-                        5L);
+                        5L,
+                        Duration.ofSeconds(5),
+                        10_000);
         Consumer<String, OrderCommand> metaConsumer = mock(Consumer.class);
         when(localConsumerFactory.createConsumer()).thenReturn(metaConsumer);
         when(metaConsumer.beginningOffsets(any())).thenReturn(Map.of(tp0, 0L, tp1, 0L));
@@ -1038,5 +1059,539 @@ class OrderCommandConsumerTest {
                 null);
 
         verifyNoMoreInteractions(kafkaTemplate);
+    }
+
+    @Test
+    @DisplayName("emits OrderExpiredEvent with quoteAmount for BUY IOC unfilled order")
+    void emitsOrderExpiredEventForUnfilledIocBuy() {
+        consumer.setState(EngineLifecycleState.ACTIVE);
+        UUID orderId = UUID.randomUUID();
+        PlaceOrderCommand iocBuy =
+                new PlaceOrderCommand(
+                        UUID.randomUUID(),
+                        Instant.now(),
+                        "trace-ioc",
+                        orderId,
+                        UUID.randomUUID(),
+                        "cli-ioc",
+                        SYMBOL,
+                        OrderSide.BUY,
+                        OrderType.LIMIT,
+                        new BigDecimal("50000.00000000"),
+                        new BigDecimal("2.00000000"),
+                        TimeInForce.IOC,
+                        null);
+
+        consumer.onMessage(
+                new ConsumerRecord<>(
+                        KafkaTopicConstants.ORDER_COMMANDS, 0, 1L, SYMBOL.value(), iocBuy),
+                mock(Acknowledgment.class),
+                null);
+
+        verify(kafkaTemplate, never())
+                .send(
+                        eq(KafkaTopicConstants.ORDER_EVENTS),
+                        eq(SYMBOL.value()),
+                        any(OrderAcceptedEvent.class));
+        verify(kafkaTemplate)
+                .send(
+                        eq(KafkaTopicConstants.ORDER_EVENTS),
+                        eq(SYMBOL.value()),
+                        argThat(
+                                payload ->
+                                        payload instanceof OrderExpiredEvent expired
+                                                && expired.orderId().equals(orderId)
+                                                && expired.traceId().equals("trace-ioc")
+                                                && expired.remainingQuantity()
+                                                                .compareTo(new BigDecimal("2"))
+                                                        == 0
+                                                && expired.quoteAmount()
+                                                                .compareTo(new BigDecimal("100000"))
+                                                        == 0));
+    }
+
+    @Test
+    @DisplayName("emits OrderExpiredEvent with null quoteAmount for partial MARKET BUY")
+    void emitsOrderExpiredEventForPartialMarketBuy() {
+        consumer.setState(EngineLifecycleState.ACTIVE);
+        // Resting SELL 1.0 @ 50000
+        PlaceOrderCommand ask = createPlaceOrder(UUID.randomUUID(), OrderSide.SELL, "50000", "1.0");
+        consumer.onMessage(
+                new ConsumerRecord<>(
+                        KafkaTopicConstants.ORDER_COMMANDS, 0, 1L, SYMBOL.value(), ask),
+                null,
+                null);
+
+        UUID marketOrderId = UUID.randomUUID();
+        PlaceOrderCommand marketBuy =
+                new PlaceOrderCommand(
+                        UUID.randomUUID(),
+                        Instant.now(),
+                        "trace-mkt",
+                        marketOrderId,
+                        UUID.randomUUID(),
+                        "cli-mkt",
+                        SYMBOL,
+                        OrderSide.BUY,
+                        OrderType.MARKET,
+                        null,
+                        new BigDecimal("2.50000000"),
+                        TimeInForce.IOC,
+                        null);
+
+        consumer.onMessage(
+                new ConsumerRecord<>(
+                        KafkaTopicConstants.ORDER_COMMANDS, 0, 2L, SYMBOL.value(), marketBuy),
+                null,
+                null);
+
+        verify(kafkaTemplate)
+                .send(
+                        eq(KafkaTopicConstants.TRADES),
+                        eq(SYMBOL.value()),
+                        argThat(
+                                payload ->
+                                        payload instanceof TradeExecutedEvent trade
+                                                && "trace-mkt".equals(trade.traceId())));
+        verify(kafkaTemplate)
+                .send(
+                        eq(KafkaTopicConstants.ORDER_EVENTS),
+                        eq(SYMBOL.value()),
+                        argThat(
+                                payload ->
+                                        payload instanceof OrderExpiredEvent expired
+                                                && expired.orderId().equals(marketOrderId)
+                                                && expired.price() == null
+                                                && expired.quoteAmount() == null
+                                                && expired.remainingQuantity()
+                                                                .compareTo(new BigDecimal("1.5"))
+                                                        == 0));
+    }
+
+    @Test
+    @DisplayName("emits OrderRejectedEvent for FOK insufficient liquidity and MARKET empty book")
+    void emitsOrderRejectedEventForFokAndEmptyMarket() {
+        consumer.setState(EngineLifecycleState.ACTIVE);
+
+        UUID fokId = UUID.randomUUID();
+        PlaceOrderCommand fokBuy =
+                new PlaceOrderCommand(
+                        UUID.randomUUID(),
+                        Instant.now(),
+                        "trace-fok",
+                        fokId,
+                        UUID.randomUUID(),
+                        "cli-fok",
+                        SYMBOL,
+                        OrderSide.BUY,
+                        OrderType.LIMIT,
+                        new BigDecimal("50000.00000000"),
+                        new BigDecimal("1.00000000"),
+                        TimeInForce.FOK,
+                        null);
+        consumer.onMessage(
+                new ConsumerRecord<>(
+                        KafkaTopicConstants.ORDER_COMMANDS, 0, 1L, SYMBOL.value(), fokBuy),
+                null,
+                null);
+
+        verify(kafkaTemplate)
+                .send(
+                        eq(KafkaTopicConstants.ORDER_EVENTS),
+                        eq(SYMBOL.value()),
+                        argThat(
+                                payload ->
+                                        payload instanceof OrderRejectedEvent rejected
+                                                && rejected.orderId().equals(fokId)
+                                                && rejected.reasonCode() == ErrorCode.INVALID_INPUT
+                                                && rejected.quoteAmount()
+                                                                .compareTo(new BigDecimal("50000"))
+                                                        == 0));
+
+        UUID marketId = UUID.randomUUID();
+        PlaceOrderCommand marketSell =
+                new PlaceOrderCommand(
+                        UUID.randomUUID(),
+                        Instant.now(),
+                        "trace-mkt-rej",
+                        marketId,
+                        UUID.randomUUID(),
+                        "cli-mkt-rej",
+                        SYMBOL,
+                        OrderSide.SELL,
+                        OrderType.MARKET,
+                        null,
+                        new BigDecimal("1.00000000"),
+                        TimeInForce.IOC,
+                        null);
+        consumer.onMessage(
+                new ConsumerRecord<>(
+                        KafkaTopicConstants.ORDER_COMMANDS, 0, 2L, SYMBOL.value(), marketSell),
+                null,
+                null);
+
+        verify(kafkaTemplate)
+                .send(
+                        eq(KafkaTopicConstants.ORDER_EVENTS),
+                        eq(SYMBOL.value()),
+                        argThat(
+                                payload ->
+                                        payload instanceof OrderRejectedEvent rejected
+                                                && rejected.orderId().equals(marketId)
+                                                && rejected.reasonCode() == ErrorCode.INVALID_INPUT
+                                                && rejected.quoteAmount() == null));
+    }
+
+    @Test
+    @DisplayName("emits OrderRejectedEvent instead of throwing on immediate-trigger STOP_LIMIT")
+    void emitsOrderRejectedEventOnImmediateTriggerStopLimit() {
+        consumer.setState(EngineLifecycleState.ACTIVE);
+
+        // Execute a trade at 50000 to establish LTP = 50000
+        PlaceOrderCommand ask = createPlaceOrder(UUID.randomUUID(), OrderSide.SELL, "50000", "1.0");
+        PlaceOrderCommand bid = createPlaceOrder(UUID.randomUUID(), OrderSide.BUY, "50000", "1.0");
+        consumer.onMessage(
+                new ConsumerRecord<>(
+                        KafkaTopicConstants.ORDER_COMMANDS, 0, 1L, SYMBOL.value(), ask),
+                null,
+                null);
+        consumer.onMessage(
+                new ConsumerRecord<>(
+                        KafkaTopicConstants.ORDER_COMMANDS, 0, 2L, SYMBOL.value(), bid),
+                null,
+                null);
+
+        // Stop-buy at 49000 triggers immediately since LTP is 50000 >= 49000
+        UUID stopId = UUID.randomUUID();
+        PlaceOrderCommand immediateStop =
+                new PlaceOrderCommand(
+                        UUID.randomUUID(),
+                        Instant.now(),
+                        "trace-stop-rej",
+                        stopId,
+                        UUID.randomUUID(),
+                        "cli-stop-rej",
+                        SYMBOL,
+                        OrderSide.BUY,
+                        OrderType.STOP_LIMIT,
+                        new BigDecimal("50500.00000000"),
+                        new BigDecimal("1.00000000"),
+                        TimeInForce.GTC,
+                        new BigDecimal("49000.00000000"));
+        Acknowledgment ack = mock(Acknowledgment.class);
+
+        consumer.onMessage(
+                new ConsumerRecord<>(
+                        KafkaTopicConstants.ORDER_COMMANDS, 0, 3L, SYMBOL.value(), immediateStop),
+                ack,
+                null);
+
+        verify(ack).acknowledge();
+        verify(kafkaTemplate)
+                .send(
+                        eq(KafkaTopicConstants.ORDER_EVENTS),
+                        eq(SYMBOL.value()),
+                        argThat(
+                                payload ->
+                                        payload instanceof OrderRejectedEvent rejected
+                                                && rejected.orderId().equals(stopId)
+                                                && rejected.reasonCode() == ErrorCode.INVALID_INPUT
+                                                && rejected.reasonMessage()
+                                                        .contains("would trigger immediately")));
+    }
+
+    @Test
+    @DisplayName(
+            "immediately filled LIMIT order emits TradeExecutedEvent with traceId and no OrderAcceptedEvent")
+    void immediatelyFilledLimitEmitsTradeWithoutOrderAccepted() {
+        consumer.setState(EngineLifecycleState.ACTIVE);
+        PlaceOrderCommand ask = createPlaceOrder(UUID.randomUUID(), OrderSide.SELL, "50000", "1.0");
+        consumer.onMessage(
+                new ConsumerRecord<>(
+                        KafkaTopicConstants.ORDER_COMMANDS, 0, 1L, SYMBOL.value(), ask),
+                null,
+                null);
+
+        UUID takerId = UUID.randomUUID();
+        PlaceOrderCommand takerBuy =
+                new PlaceOrderCommand(
+                        UUID.randomUUID(),
+                        Instant.now(),
+                        "trace-fill-1",
+                        takerId,
+                        UUID.randomUUID(),
+                        "cli-fill",
+                        SYMBOL,
+                        OrderSide.BUY,
+                        OrderType.LIMIT,
+                        new BigDecimal("50000"),
+                        new BigDecimal("1.0"),
+                        TimeInForce.GTC,
+                        null);
+        consumer.onMessage(
+                new ConsumerRecord<>(
+                        KafkaTopicConstants.ORDER_COMMANDS, 0, 2L, SYMBOL.value(), takerBuy),
+                null,
+                null);
+
+        verify(kafkaTemplate)
+                .send(
+                        eq(KafkaTopicConstants.TRADES),
+                        eq(SYMBOL.value()),
+                        argThat(
+                                payload ->
+                                        payload instanceof TradeExecutedEvent trade
+                                                && "trace-fill-1".equals(trade.traceId())
+                                                && trade.taker().status() == OrderStatus.FILLED));
+        verify(kafkaTemplate, never())
+                .send(
+                        eq(KafkaTopicConstants.ORDER_EVENTS),
+                        eq(SYMBOL.value()),
+                        argThat(
+                                payload ->
+                                        payload instanceof OrderAcceptedEvent accepted
+                                                && accepted.orderId().equals(takerId)));
+    }
+
+    @Test
+    @DisplayName(
+            "publish failure blocks without ack and retry publishes cached events without re-running engine")
+    void publishFailureBlocksAndRetryDoesNotReExecuteEngine() {
+        consumer.setState(EngineLifecycleState.ACTIVE);
+
+        CompletableFuture<Object> failedFuture =
+                CompletableFuture.failedFuture(new RuntimeException("broker down"));
+        when(kafkaTemplate.send(any(), any(), any()))
+                .thenReturn((CompletableFuture) failedFuture)
+                .thenReturn(CompletableFuture.completedFuture(null));
+
+        UUID orderId = UUID.randomUUID();
+        PlaceOrderCommand cmd = createPlaceOrder(orderId, OrderSide.BUY, "50000", "1.0");
+        ConsumerRecord<String, OrderCommand> record =
+                new ConsumerRecord<>(
+                        KafkaTopicConstants.ORDER_COMMANDS, 0, 10L, SYMBOL.value(), cmd);
+        Acknowledgment ack = mock(Acknowledgment.class);
+
+        // First attempt: engine executes, publish fails -> throws & does NOT ack
+        assertThatThrownBy(() -> consumer.onMessage(record, ack, null))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Failed to publish output event");
+        verify(ack, never()).acknowledge();
+        assertThat(consumer.getOrCreateEngine(SYMBOL).getOrderSequence()).isEqualTo(1L);
+        assertThat(consumer.getProcessedCommands()).isEqualTo(0L);
+
+        // Second attempt (Spring Kafka retry of same offset): skips engine, publishes cached event
+        // and acks
+        consumer.onMessage(record, ack, null);
+
+        verify(ack).acknowledge();
+        assertThat(consumer.getOrCreateEngine(SYMBOL).getOrderSequence()).isEqualTo(1L);
+        assertThat(consumer.getProcessedCommands()).isEqualTo(1L);
+        verify(kafkaTemplate, times(2))
+                .send(
+                        eq(KafkaTopicConstants.ORDER_EVENTS),
+                        eq(SYMBOL.value()),
+                        any(OrderAcceptedEvent.class));
+    }
+
+    @Test
+    @DisplayName("deduplicates repeated commandId and repeated active orderId")
+    void deduplicatesRepeatedCommandIdAndActiveOrderId() {
+        consumer.setState(EngineLifecycleState.ACTIVE);
+
+        UUID orderId = UUID.randomUUID();
+        PlaceOrderCommand cmd = createPlaceOrder(orderId, OrderSide.BUY, "50000", "1.0");
+        Acknowledgment ack1 = mock(Acknowledgment.class);
+        Acknowledgment ack2 = mock(Acknowledgment.class);
+        Acknowledgment ack3 = mock(Acknowledgment.class);
+
+        consumer.onMessage(
+                new ConsumerRecord<>(
+                        KafkaTopicConstants.ORDER_COMMANDS, 0, 1L, SYMBOL.value(), cmd),
+                ack1,
+                null);
+        // Same commandId redelivered at a new offset (at-least-once outbox redelivery)
+        consumer.onMessage(
+                new ConsumerRecord<>(
+                        KafkaTopicConstants.ORDER_COMMANDS, 0, 2L, SYMBOL.value(), cmd),
+                ack2,
+                null);
+        // Different commandId but same active orderId
+        PlaceOrderCommand sameOrderIdNewCmd =
+                new PlaceOrderCommand(
+                        UUID.randomUUID(),
+                        cmd.timestamp(),
+                        cmd.traceId(),
+                        orderId,
+                        cmd.userId(),
+                        cmd.clientOrderId(),
+                        SYMBOL,
+                        OrderSide.BUY,
+                        OrderType.LIMIT,
+                        cmd.price(),
+                        cmd.quantity(),
+                        TimeInForce.GTC,
+                        null);
+        consumer.onMessage(
+                new ConsumerRecord<>(
+                        KafkaTopicConstants.ORDER_COMMANDS,
+                        0,
+                        3L,
+                        SYMBOL.value(),
+                        sameOrderIdNewCmd),
+                ack3,
+                null);
+
+        verify(ack1).acknowledge();
+        verify(ack2).acknowledge();
+        verify(ack3).acknowledge();
+        assertThat(consumer.getOrCreateEngine(SYMBOL).getOrderSequence()).isEqualTo(1L);
+        assertThat(consumer.getProcessedCommands()).isEqualTo(1L);
+        verify(kafkaTemplate, times(1))
+                .send(
+                        eq(KafkaTopicConstants.ORDER_EVENTS),
+                        eq(SYMBOL.value()),
+                        any(OrderAcceptedEvent.class));
+    }
+
+    @Test
+    @DisplayName("cancel command with mismatched userId or unknown orderId is ignored safely")
+    void cancelCommandWithMismatchedUserIdOrUnknownOrderIsIgnored() {
+        consumer.setState(EngineLifecycleState.ACTIVE);
+
+        UUID orderId = UUID.randomUUID();
+        PlaceOrderCommand placeCmd = createPlaceOrder(orderId, OrderSide.SELL, "55000", "2.0");
+        consumer.onMessage(
+                new ConsumerRecord<>(
+                        KafkaTopicConstants.ORDER_COMMANDS, 0, 1L, SYMBOL.value(), placeCmd),
+                null,
+                null);
+
+        // Wrong user attempts cancel
+        CancelOrderCommand wrongUserCancel =
+                new CancelOrderCommand(
+                        UUID.randomUUID(),
+                        Instant.now(),
+                        "trace-wrong",
+                        orderId,
+                        UUID.randomUUID(),
+                        SYMBOL);
+        consumer.onMessage(
+                new ConsumerRecord<>(
+                        KafkaTopicConstants.ORDER_COMMANDS, 0, 2L, SYMBOL.value(), wrongUserCancel),
+                null,
+                null);
+
+        // Unknown orderId cancel
+        CancelOrderCommand unknownCancel =
+                new CancelOrderCommand(
+                        UUID.randomUUID(),
+                        Instant.now(),
+                        "trace-unknown",
+                        UUID.randomUUID(),
+                        placeCmd.userId(),
+                        SYMBOL);
+        consumer.onMessage(
+                new ConsumerRecord<>(
+                        KafkaTopicConstants.ORDER_COMMANDS, 0, 3L, SYMBOL.value(), unknownCancel),
+                null,
+                null);
+
+        // Order must still be resting on book and NO OrderCancelledEvent emitted
+        assertThat(consumer.getOrCreateEngine(SYMBOL).containsOrder(orderId)).isTrue();
+        verify(kafkaTemplate, never())
+                .send(
+                        eq(KafkaTopicConstants.ORDER_EVENTS),
+                        eq(SYMBOL.value()),
+                        any(OrderCancelledEvent.class));
+    }
+
+    @Test
+    @DisplayName(
+            "onPartitionsRevoked clears revoked partition state including dedup cache without affecting siblings")
+    void onPartitionsRevokedClearsPartitionState() {
+        consumer.setState(EngineLifecycleState.ACTIVE);
+        UUID orderId = UUID.randomUUID();
+        PlaceOrderCommand cmd = createPlaceOrder(orderId, OrderSide.BUY, "50000", "1.0");
+        consumer.onMessage(
+                new ConsumerRecord<>(
+                        KafkaTopicConstants.ORDER_COMMANDS, 0, 1L, SYMBOL.value(), cmd),
+                null,
+                null);
+        assertThat(consumer.getOrCreateEngine(SYMBOL).containsOrder(orderId)).isTrue();
+
+        consumer.onPartitionsRevoked(
+                List.of(new TopicPartition(KafkaTopicConstants.ORDER_COMMANDS, 0)));
+
+        // After revocation, re-processing the same commandId on partition 0 is no longer blocked by
+        // stale dedup state and engine state was cleared
+        assertThat(consumer.getOrCreateEngine(SYMBOL).containsOrder(orderId)).isFalse();
+        consumer.onPartitionsRevoked(List.of());
+    }
+
+    @Test
+    @DisplayName(
+            "partial multi-event publish failure resumes from failed event index without resending acked events")
+    void partialMultiEventPublishFailureResumesWithoutResendingAckedEvents() {
+        consumer.setState(EngineLifecycleState.ACTIVE);
+
+        // Resting SELL 1.0 @ 50000
+        PlaceOrderCommand ask = createPlaceOrder(UUID.randomUUID(), OrderSide.SELL, "50000", "1.0");
+        consumer.onMessage(
+                new ConsumerRecord<>(
+                        KafkaTopicConstants.ORDER_COMMANDS, 0, 1L, SYMBOL.value(), ask),
+                null,
+                null);
+
+        // IOC BUY 2.0 @ 50000 -> produces 2 events: TradeExecutedEvent (index 0) +
+        // OrderExpiredEvent (index 1)
+        CompletableFuture<Object> failedSecondEvent =
+                CompletableFuture.failedFuture(new RuntimeException("broker hiccup on event 2"));
+        when(kafkaTemplate.send(any(), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(null)) // TradeExecutedEvent succeeds
+                .thenReturn((CompletableFuture) failedSecondEvent) // OrderExpiredEvent fails
+                .thenReturn(CompletableFuture.completedFuture(null)); // Retry succeeds
+
+        UUID iocOrderId = UUID.randomUUID();
+        PlaceOrderCommand iocBuy =
+                new PlaceOrderCommand(
+                        UUID.randomUUID(),
+                        Instant.now(),
+                        "trace-partial-fail",
+                        iocOrderId,
+                        UUID.randomUUID(),
+                        "cli-partial-fail",
+                        SYMBOL,
+                        OrderSide.BUY,
+                        OrderType.LIMIT,
+                        new BigDecimal("50000"),
+                        new BigDecimal("2.0"),
+                        TimeInForce.IOC,
+                        null);
+        ConsumerRecord<String, OrderCommand> record =
+                new ConsumerRecord<>(
+                        KafkaTopicConstants.ORDER_COMMANDS, 0, 2L, SYMBOL.value(), iocBuy);
+        Acknowledgment ack = mock(Acknowledgment.class);
+
+        assertThatThrownBy(() -> consumer.onMessage(record, ack, null))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Failed to publish output event");
+        verify(ack, never()).acknowledge();
+
+        // Retry same offset: must NOT resend TradeExecutedEvent, only resend OrderExpiredEvent
+        consumer.onMessage(record, ack, null);
+
+        verify(ack).acknowledge();
+        verify(kafkaTemplate, times(1))
+                .send(
+                        eq(KafkaTopicConstants.TRADES),
+                        eq(SYMBOL.value()),
+                        any(TradeExecutedEvent.class));
+        verify(kafkaTemplate, times(2))
+                .send(
+                        eq(KafkaTopicConstants.ORDER_EVENTS),
+                        eq(SYMBOL.value()),
+                        any(OrderExpiredEvent.class));
+        assertThat(consumer.getOrCreateEngine(SYMBOL).getOrderSequence()).isEqualTo(2L);
     }
 }

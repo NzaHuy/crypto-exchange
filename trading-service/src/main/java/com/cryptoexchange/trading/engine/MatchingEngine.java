@@ -280,6 +280,19 @@ public final class MatchingEngine {
      *     and resting state
      */
     public MatchResult processOrder(Order takerOrder) {
+        return processOrder(takerOrder, null);
+    }
+
+    /**
+     * Processes an incoming order with an explicit distributed trace identifier propagated into
+     * emitted {@link TradeExecutedEvent} and {@link OrderTriggeredEvent} records.
+     *
+     * @param takerOrder incoming order to process
+     * @param traceId optional trace identifier from the originating command
+     * @return immutable MatchResult containing emitted trades, cancelled makers, triggered events,
+     *     and resting state
+     */
+    public MatchResult processOrder(Order takerOrder, String traceId) {
         if (takerOrder == null) {
             throw new IllegalArgumentException("takerOrder must not be null");
         }
@@ -328,7 +341,7 @@ public final class MatchingEngine {
 
         triggerQueue.clear();
 
-        boolean restedOnBook = matchActiveOrder(takerOrder, trades, cancelledMakers);
+        boolean restedOnBook = matchActiveOrder(takerOrder, trades, cancelledMakers, traceId);
 
         // Iterative trigger cascade loop
         int cascadeCount = 0;
@@ -346,9 +359,9 @@ public final class MatchingEngine {
                             : ((triggered.getTimestamp() > 0)
                                     ? Instant.ofEpochMilli(triggered.getTimestamp())
                                     : Instant.EPOCH);
-            triggeredEvents.add(createOrderTriggeredEvent(triggered, triggerInstant));
+            triggeredEvents.add(createOrderTriggeredEvent(triggered, triggerInstant, traceId));
 
-            matchActiveOrder(triggered, trades, cancelledMakers);
+            matchActiveOrder(triggered, trades, cancelledMakers, traceId);
         }
 
         return new MatchResult(takerOrder, trades, cancelledMakers, triggeredEvents, restedOnBook);
@@ -375,6 +388,38 @@ public final class MatchingEngine {
     }
 
     /**
+     * Checks whether an order with the given external UUID is currently resting in either the
+     * active order book or the stop order book.
+     *
+     * @param externalOrderId the external order UUID
+     * @return true if the order is active or untriggered in this engine
+     */
+    public boolean containsOrder(UUID externalOrderId) {
+        return externalOrderId != null && externalOrderIdToInternalId.containsKey(externalOrderId);
+    }
+
+    /**
+     * Looks up a resting or untriggered order by external UUID without removing it.
+     *
+     * @param externalOrderId the external order UUID
+     * @return the matching Order, or null if not found
+     */
+    public Order findOrder(UUID externalOrderId) {
+        if (externalOrderId == null) {
+            return null;
+        }
+        long internalOrderId = externalOrderIdToInternalId.getLong(externalOrderId);
+        if (internalOrderId < 0L) {
+            return null;
+        }
+        Order activeOrder = orderBook.getOrder(internalOrderId);
+        if (activeOrder != null) {
+            return activeOrder;
+        }
+        return stopOrderBook.getOrder(internalOrderId);
+    }
+
+    /**
      * Cancels an order by external UUID in either the active resting order book or the stop order
      * book.
      *
@@ -398,7 +443,8 @@ public final class MatchingEngine {
         }
     }
 
-    private OrderTriggeredEvent createOrderTriggeredEvent(Order order, Instant triggerTimestamp) {
+    private OrderTriggeredEvent createOrderTriggeredEvent(
+            Order order, Instant triggerTimestamp, String traceId) {
         UUID eventId =
                 deterministicUuid(
                         "trigger-event:"
@@ -411,7 +457,7 @@ public final class MatchingEngine {
         return new OrderTriggeredEvent(
                 eventId,
                 triggerTimestamp,
-                null,
+                traceId,
                 order.getExternalOrderId(),
                 order.getUserId(),
                 null,
@@ -425,7 +471,10 @@ public final class MatchingEngine {
     }
 
     private boolean matchActiveOrder(
-            Order takerOrder, List<TradeExecutedEvent> trades, List<Order> cancelledMakers) {
+            Order takerOrder,
+            List<TradeExecutedEvent> trades,
+            List<Order> cancelledMakers,
+            String traceId) {
         if (takerOrder.isMarket() && takerOrder.getTimeInForce() != TimeInForce.IOC) {
             throw new IllegalArgumentException(
                     "MARKET orders must have IOC time-in-force, got: "
@@ -579,7 +628,7 @@ public final class MatchingEngine {
                     new TradeExecutedEvent(
                             eventId,
                             tradeTimestamp,
-                            null,
+                            traceId,
                             tradeId,
                             this.symbol,
                             execPriceBd,

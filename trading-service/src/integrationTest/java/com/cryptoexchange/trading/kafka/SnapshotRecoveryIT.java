@@ -105,6 +105,8 @@ class SnapshotRecoveryIT extends AbstractTradingIT {
         registry.add("spring.kafka.bootstrap-servers", kafkaContainer::getBootstrapServers);
         registry.add("trading.snapshot.interval-commands", () -> "3");
         registry.add("trading.snapshot.directory", () -> snapshotTempDir.toString());
+        registry.add("trading.kafka.consumer.concurrency", () -> "1");
+        registry.add("trading.outbox.enabled", () -> "false");
     }
 
     private static void createTopics(String bootstrapServers) {
@@ -115,11 +117,7 @@ class SnapshotRecoveryIT extends AbstractTradingIT {
                             List.of(
                                     new NewTopic(KafkaTopicConstants.ORDER_COMMANDS, 1, (short) 1),
                                     new NewTopic(KafkaTopicConstants.ORDER_EVENTS, 1, (short) 1),
-                                    new NewTopic(KafkaTopicConstants.TRADES, 1, (short) 1),
-                                    new NewTopic(
-                                            KafkaTopicConstants.ORDER_COMMANDS + ".DLT",
-                                            1,
-                                            (short) 1)))
+                                    new NewTopic(KafkaTopicConstants.TRADES, 1, (short) 1)))
                     .all()
                     .get(15, TimeUnit.SECONDS);
         } catch (Exception e) {
@@ -153,8 +151,8 @@ class SnapshotRecoveryIT extends AbstractTradingIT {
 
     @Test
     @DisplayName(
-            "Testcontainers Kafka end-to-end: empty startup readiness, periodic snapshot, restart seek+replay, and DLT routing")
-    void endToEndSnapshotKafkaReplayAndDlt() throws Exception {
+            "Testcontainers Kafka end-to-end: empty startup readiness, periodic snapshot, restart seek+replay, and strict blocking on error")
+    void endToEndSnapshotKafkaReplayAndStrictBlocking() throws Exception {
         // 1. Empty topic startup should automatically transition engine to ACTIVE
         await().atMost(Duration.ofSeconds(15))
                 .untilAsserted(
@@ -227,7 +225,9 @@ class SnapshotRecoveryIT extends AbstractTradingIT {
                             kafkaTemplate,
                             tradingPairRepository,
                             consumerFactory,
-                            100L);
+                            100L,
+                            Duration.ofSeconds(5),
+                            10_000);
 
             ConcurrentMessageListenerContainer<String, OrderCommand> recoveredContainer =
                     orderCommandKafkaListenerContainerFactory.createContainer(
@@ -285,20 +285,20 @@ class SnapshotRecoveryIT extends AbstractTradingIT {
                                                                                     .toString()));
                                 });
 
-                // 4. Send poison pill (malformed JSON) and verify Dead Letter Topic routing
+                // 4. Send malformed JSON followed by a valid order and verify strict blocking
+                //    (never skips — preserves ordering)
+                long sequenceBeforeCorrupt =
+                        recoveredConsumer.getOrCreateEngine(SYMBOL).getOrderSequence();
+                UUID blockedOrderId = UUID.randomUUID();
                 try (KafkaProducer<String, byte[]> rawProducer =
-                                new KafkaProducer<>(
-                                        Map.of(
-                                                ProducerConfig.BOOTSTRAP_SERVERS_CONFIG,
-                                                kafkaContainer.getBootstrapServers(),
-                                                ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG,
-                                                StringSerializer.class,
-                                                ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG,
-                                                ByteArraySerializer.class));
-                        KafkaConsumer<String, String> dltConsumer =
-                                createStringConsumer("it-dlt-verifier")) {
-                    dltConsumer.subscribe(
-                            Collections.singletonList(KafkaTopicConstants.ORDER_COMMANDS + ".DLT"));
+                        new KafkaProducer<>(
+                                Map.of(
+                                        ProducerConfig.BOOTSTRAP_SERVERS_CONFIG,
+                                        kafkaContainer.getBootstrapServers(),
+                                        ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG,
+                                        StringSerializer.class,
+                                        ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG,
+                                        ByteArraySerializer.class))) {
                     rawProducer
                             .send(
                                     new ProducerRecord<>(
@@ -306,18 +306,19 @@ class SnapshotRecoveryIT extends AbstractTradingIT {
                                             SYMBOL.value(),
                                             "{corrupted-json".getBytes(StandardCharsets.UTF_8)))
                             .get(10, TimeUnit.SECONDS);
+                    kafkaTemplate
+                            .send(
+                                    KafkaTopicConstants.ORDER_COMMANDS,
+                                    SYMBOL.value(),
+                                    placeBuy(blockedOrderId, "50013", baseTime.plusSeconds(13)))
+                            .get(10, TimeUnit.SECONDS);
 
-                    List<ConsumerRecord<String, String>> dltRecords = new ArrayList<>();
-                    await().atMost(Duration.ofSeconds(10))
-                            .untilAsserted(
-                                    () -> {
-                                        dltRecords.addAll(
-                                                pollForRecords(
-                                                        dltConsumer, Duration.ofMillis(500)));
-                                        assertThat(dltRecords)
-                                                .anyMatch(
-                                                        r -> r.value().contains("{corrupted-json"));
-                                    });
+                    List<ConsumerRecord<String, String>> eventsAfterCorrupt =
+                            pollForRecords(eventConsumer, Duration.ofSeconds(2));
+                    assertThat(eventsAfterCorrupt)
+                            .noneMatch(r -> r.value().contains(blockedOrderId.toString()));
+                    assertThat(recoveredConsumer.getOrCreateEngine(SYMBOL).getOrderSequence())
+                            .isEqualTo(sequenceBeforeCorrupt);
                 }
             } finally {
                 recoveredContainer.stop();

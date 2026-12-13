@@ -1,72 +1,63 @@
 package com.cryptoexchange.trading.config;
 
 import com.cryptoexchange.common.command.OrderCommand;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import java.util.LinkedHashMap;
+import java.time.Duration;
 import java.util.Map;
-import org.apache.kafka.common.TopicPartition;
-import org.apache.kafka.common.serialization.ByteArraySerializer;
-import org.apache.kafka.common.serialization.Serializer;
-import org.apache.kafka.common.serialization.StringSerializer;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
 import org.springframework.kafka.core.ConsumerFactory;
-import org.springframework.kafka.core.DefaultKafkaProducerFactory;
-import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.listener.ContainerProperties;
-import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
 import org.springframework.kafka.listener.DefaultErrorHandler;
-import org.springframework.kafka.support.serializer.DelegatingByTypeSerializer;
-import org.springframework.kafka.support.serializer.JsonSerializer;
-import org.springframework.util.backoff.FixedBackOff;
+import org.springframework.util.backoff.ExponentialBackOff;
 
 /**
- * Kafka configuration setting up listener container factories, Dead Letter Topic routing, and
- * manual acknowledgment for the matching engine command stream.
+ * Kafka configuration for the matching engine command stream.
+ *
+ * <p>Configures one consumer thread per partition for strict per-symbol ordering, manual immediate
+ * acknowledgment, and a strict blocking error handler with capped exponential backoff (no dead
+ * letter topic skipping) so processing or serialization failures never violate price-time priority.
  */
 @Configuration
 public class KafkaConfig {
+
+    private static final long DEFAULT_IDLE_EVENT_INTERVAL_MS = 250L;
+    private static final double BACKOFF_MULTIPLIER = 2.0;
 
     @Bean
     public ConcurrentKafkaListenerContainerFactory<String, OrderCommand>
             orderCommandKafkaListenerContainerFactory(
                     ConsumerFactory<String, OrderCommand> consumerFactory,
-                    KafkaTemplate<String, Object> kafkaTemplate,
-                    ObjectMapper objectMapper) {
+                    @Value("${trading.kafka.consumer.concurrency:6}") int concurrency,
+                    @Value("${trading.kafka.consumer.retry-initial-interval:100ms}")
+                            Duration retryInitialInterval,
+                    @Value("${trading.kafka.consumer.retry-max-interval:5s}")
+                            Duration retryMaxInterval) {
+        if (concurrency < 1) {
+            throw new IllegalArgumentException("concurrency must be >= 1, got: " + concurrency);
+        }
+        long initialMs = Math.max(1L, retryInitialInterval.toMillis());
+        long maxMs = Math.max(initialMs, retryMaxInterval.toMillis());
+
         ConcurrentKafkaListenerContainerFactory<String, OrderCommand> factory =
                 new ConcurrentKafkaListenerContainerFactory<>();
         factory.setConsumerFactory(consumerFactory);
+        factory.setConcurrency(concurrency);
         factory.getContainerProperties().setAckMode(ContainerProperties.AckMode.MANUAL_IMMEDIATE);
-        factory.getContainerProperties().setIdleEventInterval(250L);
+        factory.getContainerProperties().setIdleEventInterval(DEFAULT_IDLE_EVENT_INTERVAL_MS);
+        factory.getContainerProperties().setObservationEnabled(true);
 
-        KafkaTemplate<String, Object> dltTemplate =
-                createDeadLetterTemplate(kafkaTemplate, objectMapper);
-        DeadLetterPublishingRecoverer recoverer =
-                new DeadLetterPublishingRecoverer(
-                        dltTemplate,
-                        (record, ex) ->
-                                new TopicPartition(record.topic() + ".DLT", record.partition()));
+        ExponentialBackOff backOff = new ExponentialBackOff(initialMs, BACKOFF_MULTIPLIER);
+        backOff.setMaxInterval(maxMs);
 
-        DefaultErrorHandler errorHandler =
-                new DefaultErrorHandler(recoverer, new FixedBackOff(0L, 0L));
+        DefaultErrorHandler errorHandler = new DefaultErrorHandler(backOff);
+        // Treat every exception (including deserialization failures) as retryable so a partition
+        // blocks indefinitely rather than skipping records and corrupting price-time priority.
+        errorHandler.setClassifications(Map.of(), true);
+        errorHandler.setCommitRecovered(false);
         factory.setCommonErrorHandler(errorHandler);
 
         return factory;
-    }
-
-    private static KafkaTemplate<String, Object> createDeadLetterTemplate(
-            KafkaTemplate<String, Object> primaryTemplate, ObjectMapper objectMapper) {
-        Map<Class<?>, Serializer<?>> delegates = new LinkedHashMap<>();
-        delegates.put(byte[].class, new ByteArraySerializer());
-        delegates.put(Object.class, new JsonSerializer<>(objectMapper));
-        DelegatingByTypeSerializer valueSerializer =
-                new DelegatingByTypeSerializer(delegates, true);
-        DefaultKafkaProducerFactory<String, Object> dltProducerFactory =
-                new DefaultKafkaProducerFactory<>(
-                        primaryTemplate.getProducerFactory().getConfigurationProperties(),
-                        new StringSerializer(),
-                        valueSerializer);
-        return new KafkaTemplate<>(dltProducerFactory);
     }
 }
