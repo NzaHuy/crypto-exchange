@@ -20,3 +20,4 @@ runs:
       uses: gradle/actions/setup-gradle@v4
       with:
         cache-read-only: ${{ inputs.cache-read-only }}
+        gradle-home-cache-cleanup: true
