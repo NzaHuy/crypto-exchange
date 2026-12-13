@@ -15,6 +15,7 @@ import com.cryptoexchange.gateway.websocket.registry.DefaultWebSocketSubscriptio
 import com.cryptoexchange.gateway.websocket.registry.WebSocketSubscriptionRegistry;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -36,7 +37,9 @@ class GatewayWebSocketHandlerTest {
     void setUp() {
         objectMapper = new ObjectMapper();
         GatewayWebSocketProperties properties = GatewayWebSocketProperties.DEFAULT;
-        registry = new DefaultWebSocketSubscriptionRegistry(objectMapper, properties);
+        registry =
+                new DefaultWebSocketSubscriptionRegistry(
+                        objectMapper, properties, Clock.systemUTC());
         WebSocketTokenValidator tokenValidator =
                 new DefaultWebSocketTokenValidator(new GatewayJwtValidator(null));
         rateLimiter = new DefaultWebSocketRateLimiter(properties);
@@ -123,5 +126,24 @@ class GatewayWebSocketHandlerTest {
         }
 
         assertThat(registry.isSessionRegistered("test-session-error")).isFalse();
+    }
+
+    @Test
+    @DisplayName("Should redact AUTH payloads in logs while preserving non-AUTH payloads")
+    void shouldRedactAuthPayloadForLog() {
+        String authPayload =
+                "{\"method\":\"AUTH\",\"params\":[\"eyJhbGciOiJSUzI1NiJ9.secret.sig\"],\"id\":0}";
+        String redacted = GatewayWebSocketHandler.redactPayloadForLog(authPayload);
+        assertThat(redacted).isEqualTo("[REDACTED AUTH PAYLOAD]");
+        assertThat(redacted).doesNotContain("eyJhbGciOiJSUzI1NiJ9");
+
+        String unicodeEscapedAuth =
+                "{\"method\":\"\\u0041UTH\",\"params\":[\"eyJhbGciOiJSUzI1NiJ9.secret.sig\"],\"id\":0}";
+        assertThat(GatewayWebSocketHandler.redactPayloadForLog(unicodeEscapedAuth))
+                .isEqualTo("[REDACTED AUTH PAYLOAD]");
+
+        String pingPayload = "{\"method\":\"PING\",\"id\":1}";
+        assertThat(GatewayWebSocketHandler.redactPayloadForLog(pingPayload)).isEqualTo(pingPayload);
+        assertThat(GatewayWebSocketHandler.redactPayloadForLog(null)).isNull();
     }
 }

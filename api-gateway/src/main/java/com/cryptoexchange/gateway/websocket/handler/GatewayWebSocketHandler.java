@@ -18,6 +18,7 @@ import reactor.core.publisher.Sinks;
 public class GatewayWebSocketHandler implements WebSocketHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GatewayWebSocketHandler.class);
+    private static final String REDACTED_AUTH_LOG = "[REDACTED AUTH PAYLOAD]";
 
     private final JsonRpcProtocolHandler jsonRpcProtocolHandler;
     private final WebSocketSubscriptionRegistry subscriptionRegistry;
@@ -46,10 +47,12 @@ public class GatewayWebSocketHandler implements WebSocketHandler {
                                     try {
                                         if (message.getType() == WebSocketMessage.Type.TEXT) {
                                             String payload = message.getPayloadAsText();
-                                            log.debug(
-                                                    "Received message from session {}: {}",
-                                                    sessionId,
-                                                    payload);
+                                            if (log.isDebugEnabled()) {
+                                                log.debug(
+                                                        "Received message from session {}: {}",
+                                                        sessionId,
+                                                        redactPayloadForLog(payload));
+                                            }
                                             String response =
                                                     jsonRpcProtocolHandler.handle(
                                                             sessionId, payload);
@@ -92,5 +95,15 @@ public class GatewayWebSocketHandler implements WebSocketHandler {
                             rateLimiter.releaseSession(sessionId);
                             subscriptionRegistry.unregisterSession(sessionId);
                         });
+    }
+
+    static String redactPayloadForLog(String payload) {
+        if (payload != null
+                && (payload.contains("\"AUTH\"")
+                        || payload.contains("\\u")
+                        || payload.contains("\\U"))) {
+            return REDACTED_AUTH_LOG;
+        }
+        return payload;
     }
 }

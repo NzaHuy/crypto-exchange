@@ -16,7 +16,9 @@ import io.jsonwebtoken.Jwts;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.PublicKey;
+import java.time.Clock;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Date;
@@ -43,7 +45,9 @@ class JsonRpcProtocolHandlerTest {
     void setUp() throws Exception {
         objectMapper = new ObjectMapper();
         GatewayWebSocketProperties properties = GatewayWebSocketProperties.DEFAULT;
-        registry = new DefaultWebSocketSubscriptionRegistry(objectMapper, properties);
+        registry =
+                new DefaultWebSocketSubscriptionRegistry(
+                        objectMapper, properties, Clock.systemUTC());
 
         KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
         kpg.initialize(2048);
@@ -379,7 +383,7 @@ class JsonRpcProtocolHandlerTest {
     }
 
     @Test
-    @DisplayName("Should return UNAUTHORIZED when AUTH token is expired")
+    @DisplayName("Should return TOKEN_EXPIRED (-32002) when AUTH token is expired")
     void shouldReturnUnauthorizedWhenAuthTokenIsExpired() throws Exception {
         Instant past = Instant.now().minusSeconds(3600);
         String expiredJwt =
@@ -397,7 +401,7 @@ class JsonRpcProtocolHandlerTest {
         String response = handler.handle("session-1", invalidPayload);
 
         JsonNode node = objectMapper.readTree(response);
-        assertThat(node.get("error").get("code").asInt()).isEqualTo(JsonRpcError.UNAUTHORIZED);
+        assertThat(node.get("error").get("code").asInt()).isEqualTo(JsonRpcError.TOKEN_EXPIRED);
         assertThat(node.get("id").asLong()).isEqualTo(34L);
     }
 
@@ -544,7 +548,7 @@ class JsonRpcProtocolHandlerTest {
                         "{\"method\":\"AUTH\",\"params\":[\"" + expiredJwt + "\"],\"id\":52}");
         JsonNode failedNode = objectMapper.readTree(authFailed);
         assertThat(failedNode.get("error").get("code").asInt())
-                .isEqualTo(JsonRpcError.UNAUTHORIZED);
+                .isEqualTo(JsonRpcError.TOKEN_EXPIRED);
 
         // Verification: Session MUST be de-authenticated and private streams purged
         assertThat(registry.isSessionAuthenticated("session-1")).isFalse();
@@ -579,5 +583,132 @@ class JsonRpcProtocolHandlerTest {
             JsonNode controlNode = objectMapper.readTree(controlResp);
             assertThat(controlNode.has("error")).isFalse();
         }
+    }
+
+    @Test
+    @DisplayName(
+            "Should return expiresAt on valid AUTH, renew same user, and reject cross-user switch")
+    void shouldReturnExpiresAtRenewSameUserAndRejectCrossUserSwitch() throws Exception {
+        Instant now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+        Instant firstExp = now.plusSeconds(900);
+        String userAJwt1 =
+                Jwts.builder()
+                        .issuer("crypto-exchange")
+                        .subject("user-A")
+                        .claim("type", "ACCESS")
+                        .issuedAt(Date.from(now))
+                        .expiration(Date.from(firstExp))
+                        .signWith(keyPair.getPrivate(), Jwts.SIG.RS256)
+                        .compact();
+
+        String firstAuth =
+                handler.handle(
+                        "session-1",
+                        "{\"method\":\"AUTH\",\"params\":[\"" + userAJwt1 + "\"],\"id\":100}");
+        JsonNode firstNode = objectMapper.readTree(firstAuth);
+        assertThat(firstNode.get("result").get("authenticated").asBoolean()).isTrue();
+        assertThat(firstNode.get("result").get("userId").asText()).isEqualTo("user-A");
+        assertThat(firstNode.get("result").get("expiresAt").asLong())
+                .isEqualTo(firstExp.toEpochMilli());
+
+        // Subscribe to private stream
+        handler.handle(
+                "session-1",
+                "{\"method\":\"SUBSCRIBE\",\"params\":[\"account@order\"],\"id\":101}");
+        assertThat(registry.getSubscriptions("session-1")).contains("account@order");
+
+        // Re-authenticate same user with extended expiry -> keeps private stream
+        Instant renewedExp = now.plusSeconds(1800);
+        String userAJwt2 =
+                Jwts.builder()
+                        .issuer("crypto-exchange")
+                        .subject("user-A")
+                        .claim("type", "ACCESS")
+                        .issuedAt(Date.from(now))
+                        .expiration(Date.from(renewedExp))
+                        .signWith(keyPair.getPrivate(), Jwts.SIG.RS256)
+                        .compact();
+        String renewAuth =
+                handler.handle(
+                        "session-1",
+                        "{\"method\":\"AUTH\",\"params\":[\"" + userAJwt2 + "\"],\"id\":102}");
+        JsonNode renewNode = objectMapper.readTree(renewAuth);
+        assertThat(renewNode.get("result").get("expiresAt").asLong())
+                .isEqualTo(renewedExp.toEpochMilli());
+        assertThat(registry.getSubscriptions("session-1")).contains("account@order");
+
+        // Attempt to switch to User B -> rejected with -32001 and session de-authenticated
+        String userBJwt =
+                Jwts.builder()
+                        .issuer("crypto-exchange")
+                        .subject("user-B")
+                        .claim("type", "ACCESS")
+                        .issuedAt(Date.from(now))
+                        .expiration(Date.from(renewedExp))
+                        .signWith(keyPair.getPrivate(), Jwts.SIG.RS256)
+                        .compact();
+        String switchResp =
+                handler.handle(
+                        "session-1",
+                        "{\"method\":\"AUTH\",\"params\":[\"" + userBJwt + "\"],\"id\":103}");
+        JsonNode switchNode = objectMapper.readTree(switchResp);
+        assertThat(switchNode.get("error").get("code").asInt())
+                .isEqualTo(JsonRpcError.UNAUTHORIZED);
+        assertThat(switchNode.get("error").get("message").asText()).contains("cannot switch user");
+        assertThat(registry.isSessionAuthenticated("session-1")).isFalse();
+        assertThat(registry.getSubscriptions("session-1")).doesNotContain("account@order");
+    }
+
+    @Test
+    @DisplayName(
+            "Should reject AUTH with extra params (-32602) without de-authenticating active"
+                    + " session")
+    void shouldRejectAuthWithExtraParamsAndPreserveExistingSession() throws Exception {
+        Instant now = Instant.now();
+        String validJwt =
+                Jwts.builder()
+                        .issuer("crypto-exchange")
+                        .subject("user-42")
+                        .claim("type", "ACCESS")
+                        .issuedAt(Date.from(now))
+                        .expiration(Date.from(now.plusSeconds(900)))
+                        .signWith(keyPair.getPrivate(), Jwts.SIG.RS256)
+                        .compact();
+
+        handler.handle(
+                "session-1", "{\"method\":\"AUTH\",\"params\":[\"" + validJwt + "\"],\"id\":110}");
+        assertThat(registry.isSessionAuthenticated("session-1")).isTrue();
+
+        String malformed =
+                handler.handle(
+                        "session-1",
+                        "{\"method\":\"AUTH\",\"params\":[\""
+                                + validJwt
+                                + "\",\"extra\"],\"id\":111}");
+        JsonNode malformedNode = objectMapper.readTree(malformed);
+        assertThat(malformedNode.get("error").get("code").asInt())
+                .isEqualTo(JsonRpcError.INVALID_PARAMS);
+        assertThat(registry.isSessionAuthenticated("session-1")).isTrue();
+    }
+
+    @Test
+    @DisplayName("Should process AUTH notification without id silently per JSON-RPC 2.0")
+    void shouldProcessAuthNotificationWithoutIdSilently() {
+        Instant now = Instant.now();
+        String validJwt =
+                Jwts.builder()
+                        .issuer("crypto-exchange")
+                        .subject("user-notify")
+                        .claim("type", "ACCESS")
+                        .issuedAt(Date.from(now))
+                        .expiration(Date.from(now.plusSeconds(900)))
+                        .signWith(keyPair.getPrivate(), Jwts.SIG.RS256)
+                        .compact();
+
+        String response =
+                handler.handle(
+                        "session-1", "{\"method\":\"AUTH\",\"params\":[\"" + validJwt + "\"]}");
+        assertThat(response).isNull();
+        assertThat(registry.getSessionUserId("session-1")).contains("user-notify");
     }
 }

@@ -81,6 +81,7 @@ gateway:
     max-subscriptions-per-connection: ${WS_MAX_SUBSCRIPTIONS:50}
     buffer-capacity: ${WS_BUFFER_CAPACITY:512}
     max-control-messages-per-second: ${WS_MAX_CONTROL_MESSAGES_PER_SEC:5}
+    session-expiry-sweep-interval-ms: ${WS_SESSION_EXPIRY_SWEEP_INTERVAL_MS:30000}
   security:
     public-endpoints:
       - /api/v1/auth/login
