@@ -22,6 +22,7 @@ import java.io.OutputStream;
 import java.math.BigDecimal;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -34,6 +35,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -52,6 +54,7 @@ class OrderPlacementIT extends AbstractTradingIT {
     @Autowired private MockMvc mockMvc;
     @Autowired private JdbcTemplate jdbcTemplate;
     @Autowired private ObjectMapper objectMapper;
+    @Autowired private StringRedisTemplate stringRedisTemplate;
 
     private UUID testUserId;
 
@@ -96,10 +99,12 @@ class OrderPlacementIT extends AbstractTradingIT {
         testUserId = UUID.randomUUID();
         capturedWalletRequests.clear();
         walletResponder.set(this::respondSuccess);
+        seedTickerReferencePrice("BTC_USDT", "50000.00", Instant.now().toEpochMilli());
     }
 
     @AfterEach
     void cleanUpDatabase() {
+        stringRedisTemplate.delete("ticker:BTC_USDT");
         jdbcTemplate.update(
                 "DELETE FROM outbox_events WHERE aggregate_id IN (SELECT id::text FROM orders"
                         + " WHERE user_id = ?)",
@@ -191,7 +196,7 @@ class OrderPlacementIT extends AbstractTradingIT {
                   "side": "SELL",
                   "type": "LIMIT",
                   "quantity": "0.01000",
-                  "price": "60000.00",
+                  "price": "52000.00",
                   "clientOrderId": "shared-client-id"
                 }
                 """;
@@ -312,6 +317,182 @@ class OrderPlacementIT extends AbstractTradingIT {
                                 .content("{}"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+    }
+
+    @Test
+    @DisplayName(
+            "POST /orders rejects LIMIT order at +15% deviation with 400 CIRCUIT_BREAKER_TRIGGERED")
+    void shouldRejectLimitOrderAtPlus15PercentDeviation() throws Exception {
+        String body =
+                """
+                {
+                  "symbol": "BTC_USDT",
+                  "side": "BUY",
+                  "type": "LIMIT",
+                  "quantity": "0.10000",
+                  "price": "57500.00",
+                  "clientOrderId": "cb-plus-15"
+                }
+                """;
+
+        MvcResult result =
+                mockMvc.perform(
+                                post("/orders")
+                                        .header(HeaderConstants.X_USER_ID, testUserId.toString())
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content(body))
+                        .andExpect(status().isBadRequest())
+                        .andExpect(jsonPath("$.code").value("CIRCUIT_BREAKER_TRIGGERED"))
+                        .andReturn();
+
+        ApiErrorResponse error =
+                objectMapper.readValue(
+                        result.getResponse().getContentAsString(), ApiErrorResponse.class);
+        assertThat(error.message()).contains("50000");
+        assertThat(error.message()).contains("+15.00%");
+        assertThat(capturedWalletRequests).isEmpty();
+    }
+
+    @Test
+    @DisplayName(
+            "POST /orders rejects LIMIT order at -15% deviation with 400 CIRCUIT_BREAKER_TRIGGERED")
+    void shouldRejectLimitOrderAtMinus15PercentDeviation() throws Exception {
+        String body =
+                """
+                {
+                  "symbol": "BTC_USDT",
+                  "side": "SELL",
+                  "type": "LIMIT",
+                  "quantity": "0.10000",
+                  "price": "42500.00",
+                  "clientOrderId": "cb-minus-15"
+                }
+                """;
+
+        MvcResult result =
+                mockMvc.perform(
+                                post("/orders")
+                                        .header(HeaderConstants.X_USER_ID, testUserId.toString())
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content(body))
+                        .andExpect(status().isBadRequest())
+                        .andExpect(jsonPath("$.code").value("CIRCUIT_BREAKER_TRIGGERED"))
+                        .andReturn();
+
+        ApiErrorResponse error =
+                objectMapper.readValue(
+                        result.getResponse().getContentAsString(), ApiErrorResponse.class);
+        assertThat(error.message()).contains("50000");
+        assertThat(error.message()).contains("-15.00%");
+        assertThat(capturedWalletRequests).isEmpty();
+    }
+
+    @Test
+    @DisplayName("POST /orders accepts LIMIT order at exact +10% boundary")
+    void shouldAllowLimitOrderAtExact10PercentBoundary() throws Exception {
+        String body =
+                """
+                {
+                  "symbol": "BTC_USDT",
+                  "side": "BUY",
+                  "type": "LIMIT",
+                  "quantity": "0.10000",
+                  "price": "55000.00",
+                  "clientOrderId": "cb-exact-10"
+                }
+                """;
+
+        mockMvc.perform(
+                        post("/orders")
+                                .header(HeaderConstants.X_USER_ID, testUserId.toString())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(body))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.status").value("PENDING_NEW"));
+
+        assertThat(capturedWalletRequests).hasSize(1);
+    }
+
+    @Test
+    @DisplayName(
+            "POST /orders accepts STOP_LIMIT with stopPrice outside ±10% when price is within ±10% of stopPrice")
+    void shouldAllowStopLimitWithFarStopPriceAndValidLimitSpread() throws Exception {
+        String body =
+                """
+                {
+                  "symbol": "BTC_USDT",
+                  "side": "SELL",
+                  "type": "STOP_LIMIT",
+                  "quantity": "0.10000",
+                  "stopPrice": "42000.00",
+                  "price": "41800.00",
+                  "clientOrderId": "cb-stop-limit-ok"
+                }
+                """;
+
+        mockMvc.perform(
+                        post("/orders")
+                                .header(HeaderConstants.X_USER_ID, testUserId.toString())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(body))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.status").value("PENDING_NEW"));
+
+        assertThat(capturedWalletRequests).hasSize(1);
+    }
+
+    @Test
+    @DisplayName(
+            "POST /orders fails closed with 503 when Redis reference price is missing or stale")
+    void shouldReturn503WhenReferencePriceMissingOrStale() throws Exception {
+        String body =
+                """
+                {
+                  "symbol": "BTC_USDT",
+                  "side": "BUY",
+                  "type": "LIMIT",
+                  "quantity": "0.10000",
+                  "price": "50000.00",
+                  "clientOrderId": "cb-unavailable"
+                }
+                """;
+
+        // 1. Missing key
+        stringRedisTemplate.delete("ticker:BTC_USDT");
+        mockMvc.perform(
+                        post("/orders")
+                                .header(HeaderConstants.X_USER_ID, testUserId.toString())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(body))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("SERVICE_UNAVAILABLE"));
+
+        // 2. Stale timestamp (> 60s old)
+        seedTickerReferencePrice(
+                "BTC_USDT", "50000.00", Instant.now().minusSeconds(120).toEpochMilli());
+        mockMvc.perform(
+                        post("/orders")
+                                .header(HeaderConstants.X_USER_ID, testUserId.toString())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(body))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("SERVICE_UNAVAILABLE"));
+
+        assertThat(capturedWalletRequests).isEmpty();
+    }
+
+    private void seedTickerReferencePrice(String symbol, String lastPrice, long timestampMillis) {
+        try {
+            String json =
+                    objectMapper.writeValueAsString(
+                            Map.of(
+                                    "symbol", symbol,
+                                    "lastPrice", lastPrice,
+                                    "timestamp", timestampMillis));
+            stringRedisTemplate.opsForValue().set("ticker:" + symbol, json);
+        } catch (IOException ex) {
+            throw new IllegalStateException("Failed to serialize ticker payload", ex);
+        }
     }
 
     private void respondSuccess(HttpExchange exchange, ReserveBalanceRequest req)
