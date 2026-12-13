@@ -24,6 +24,7 @@ import com.cryptoexchange.common.exception.BusinessException;
 import com.cryptoexchange.common.exception.DuplicateResourceException;
 import com.cryptoexchange.common.exception.InsufficientBalanceException;
 import com.cryptoexchange.common.exception.ResourceNotFoundException;
+import com.cryptoexchange.common.model.Symbol;
 import com.cryptoexchange.trading.client.WalletClient;
 import com.cryptoexchange.trading.domain.OrderEntity;
 import com.cryptoexchange.trading.domain.OutboxEvent;
@@ -62,6 +63,7 @@ class OrderPlacementServiceTest {
     @Mock private OrderRepository orderRepository;
     @Mock private OutboxEventRepository outboxEventRepository;
     @Mock private WalletClient walletClient;
+    @Mock private PriceProtectionService priceProtectionService;
     @Mock private TransactionTemplate transactionTemplate;
 
     private ObjectMapper objectMapper;
@@ -77,6 +79,7 @@ class OrderPlacementServiceTest {
                         orderRepository,
                         outboxEventRepository,
                         walletClient,
+                        priceProtectionService,
                         transactionTemplate,
                         objectMapper);
         btcUsdt = createTradingPair("BTC_USDT", "BTC", "USDT", TradingPairStatus.TRADING);
@@ -612,6 +615,37 @@ class OrderPlacementServiceTest {
                 .hasMessageContaining("DB connection lost");
 
         verify(walletClient).release(any(ReleaseBalanceRequest.class));
+    }
+
+    @Test
+    @DisplayName(
+            "Price protection rejection aborts order before wallet reservation or DB persistence")
+    void shouldAbortBeforeWalletReserveWhenCircuitBreakerTriggered() {
+        when(tradingPairRepository.findBySymbol("BTC_USDT")).thenReturn(Optional.of(btcUsdt));
+        doThrow(
+                        new BusinessException(
+                                ErrorCode.CIRCUIT_BREAKER_TRIGGERED,
+                                "Order price deviates +15.00%"))
+                .when(priceProtectionService)
+                .validateOrderPrice(
+                        Symbol.of("BTC_USDT"), OrderType.LIMIT, new BigDecimal("57500.00"), null);
+
+        PlaceOrderRequest request =
+                new PlaceOrderRequest(
+                        "BTC_USDT",
+                        OrderSide.BUY,
+                        OrderType.LIMIT,
+                        new BigDecimal("0.10000"),
+                        new BigDecimal("57500.00"),
+                        null,
+                        TimeInForce.GTC,
+                        "cb-order-1");
+
+        assertErrorCode(request, ErrorCode.CIRCUIT_BREAKER_TRIGGERED);
+
+        verify(walletClient, never()).reserve(any());
+        verify(orderRepository, never()).saveAndFlush(any());
+        verify(outboxEventRepository, never()).save(any());
     }
 
     private void assertErrorCode(PlaceOrderRequest request, ErrorCode expected) {

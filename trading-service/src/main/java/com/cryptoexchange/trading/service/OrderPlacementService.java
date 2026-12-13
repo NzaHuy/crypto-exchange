@@ -57,6 +57,7 @@ public class OrderPlacementService {
     private final OrderRepository orderRepository;
     private final OutboxEventRepository outboxEventRepository;
     private final WalletClient walletClient;
+    private final PriceProtectionService priceProtectionService;
     private final TransactionTemplate transactionTemplate;
     private final ObjectMapper objectMapper;
 
@@ -65,12 +66,14 @@ public class OrderPlacementService {
             OrderRepository orderRepository,
             OutboxEventRepository outboxEventRepository,
             WalletClient walletClient,
+            PriceProtectionService priceProtectionService,
             TransactionTemplate transactionTemplate,
             ObjectMapper objectMapper) {
         this.tradingPairRepository = tradingPairRepository;
         this.orderRepository = orderRepository;
         this.outboxEventRepository = outboxEventRepository;
         this.walletClient = walletClient;
+        this.priceProtectionService = priceProtectionService;
         this.transactionTemplate = transactionTemplate;
         this.objectMapper = objectMapper.copy();
     }
@@ -96,6 +99,8 @@ public class OrderPlacementService {
 
         validateOrderAgainstPair(request, pair);
         checkDuplicateClientOrderId(userId, request.clientOrderId());
+        priceProtectionService.validateOrderPrice(
+                symbol, request.type(), request.price(), request.stopPrice());
 
         UUID orderId = UuidCreator.getTimeOrderedEpoch();
         String reserveAsset =

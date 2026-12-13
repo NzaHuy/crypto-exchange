@@ -4,6 +4,11 @@ spring:
   threads:
     virtual:
       enabled: true
+  data:
+    redis:
+      host: ${SPRING_DATA_REDIS_HOST:localhost}
+      port: ${SPRING_DATA_REDIS_PORT:6379}
+      timeout: ${TRADING_REDIS_TIMEOUT:500ms}
   datasource:
     url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/trading_db
     username: ${POSTGRES_USER:crypto_admin}
@@ -46,6 +51,10 @@ trading:
     directory: ${SNAPSHOT_DIR:data/snapshots}
     interval-commands: ${SNAPSHOT_INTERVAL_COMMANDS:10000}
     enabled: ${SNAPSHOT_ENABLED:true}
+  price-protection:
+    enabled: ${PRICE_PROTECTION_ENABLED:true}
+    max-deviation-percent: ${PRICE_PROTECTION_MAX_DEVIATION_PERCENT:10}
+    max-age: ${PRICE_PROTECTION_MAX_AGE:60s}
 
 server:
   port: 8082
