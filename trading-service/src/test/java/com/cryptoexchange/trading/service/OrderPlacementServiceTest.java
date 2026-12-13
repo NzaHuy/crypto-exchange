@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -24,6 +25,7 @@ import com.cryptoexchange.common.exception.BusinessException;
 import com.cryptoexchange.common.exception.DuplicateResourceException;
 import com.cryptoexchange.common.exception.InsufficientBalanceException;
 import com.cryptoexchange.common.exception.ResourceNotFoundException;
+import com.cryptoexchange.common.model.Asset;
 import com.cryptoexchange.common.model.Symbol;
 import com.cryptoexchange.trading.client.WalletClient;
 import com.cryptoexchange.trading.domain.OrderEntity;
@@ -38,6 +40,9 @@ import com.cryptoexchange.trading.repository.OutboxEventRepository;
 import com.cryptoexchange.trading.repository.TradingPairRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import io.micrometer.tracing.Span;
+import io.micrometer.tracing.TraceContext;
+import io.micrometer.tracing.Tracer;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Optional;
@@ -81,7 +86,8 @@ class OrderPlacementServiceTest {
                         walletClient,
                         priceProtectionService,
                         transactionTemplate,
-                        objectMapper);
+                        objectMapper,
+                        Optional.empty());
         btcUsdt = createTradingPair("BTC_USDT", "BTC", "USDT", TradingPairStatus.TRADING);
 
         lenient()
@@ -646,6 +652,60 @@ class OrderPlacementServiceTest {
         verify(walletClient, never()).reserve(any());
         verify(orderRepository, never()).saveAndFlush(any());
         verify(outboxEventRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("placeOrder captures active W3C traceparent onto persisted outbox event")
+    void placeOrderCapturesActiveTraceparent() {
+        Tracer tracer = mock(Tracer.class);
+        Span span = mock(Span.class);
+        TraceContext traceContext = mock(TraceContext.class);
+        when(tracer.currentSpan()).thenReturn(span);
+        when(span.context()).thenReturn(traceContext);
+        when(traceContext.traceId()).thenReturn("4bf92f3577b34da6a3ce929d0e0e4736");
+        when(traceContext.spanId()).thenReturn("00f067aa0ba902b7");
+        when(traceContext.sampled()).thenReturn(true);
+
+        OrderPlacementService tracedService =
+                new OrderPlacementService(
+                        tradingPairRepository,
+                        orderRepository,
+                        outboxEventRepository,
+                        walletClient,
+                        priceProtectionService,
+                        transactionTemplate,
+                        objectMapper,
+                        Optional.of(tracer));
+
+        when(tradingPairRepository.findBySymbol("BTC_USDT")).thenReturn(Optional.of(btcUsdt));
+        when(walletClient.reserve(any()))
+                .thenReturn(
+                        new ReserveBalanceResponse(
+                                UUID.randomUUID(),
+                                USER_ID,
+                                Asset.of("USDT"),
+                                new BigDecimal("50000.00000000"),
+                                new BigDecimal("50000.00000000")));
+        when(orderRepository.saveAndFlush(any(OrderEntity.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        PlaceOrderRequest request =
+                new PlaceOrderRequest(
+                        "BTC_USDT",
+                        OrderSide.BUY,
+                        OrderType.LIMIT,
+                        new BigDecimal("1.00000"),
+                        new BigDecimal("50000.00"),
+                        null,
+                        TimeInForce.GTC,
+                        null);
+
+        tracedService.placeOrder(USER_ID, request, TRACE_ID);
+
+        ArgumentCaptor<OutboxEvent> outboxCaptor = ArgumentCaptor.forClass(OutboxEvent.class);
+        verify(outboxEventRepository).save(outboxCaptor.capture());
+        assertThat(outboxCaptor.getValue().getTraceparent())
+                .isEqualTo("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01");
     }
 
     private void assertErrorCode(PlaceOrderRequest request, ErrorCode expected) {

@@ -56,10 +56,13 @@ public class OutboxEvent {
     @Column(name = "published_at")
     private Instant publishedAt;
 
+    @Column(name = "traceparent", length = 128, updatable = false)
+    private String traceparent;
+
     /** Protected no-argument constructor required by JPA. */
     protected OutboxEvent() {}
 
-    /** Constructs a new PENDING outbox event ready for persistence. */
+    /** Constructs a new PENDING outbox event ready for persistence without trace context. */
     public OutboxEvent(
             UUID id,
             String aggregateType,
@@ -69,6 +72,29 @@ public class OutboxEvent {
             String partitionKey,
             String payload,
             Instant createdAt) {
+        this(
+                id,
+                aggregateType,
+                aggregateId,
+                eventType,
+                topic,
+                partitionKey,
+                payload,
+                createdAt,
+                null);
+    }
+
+    /** Constructs a new PENDING outbox event ready for persistence with optional trace context. */
+    public OutboxEvent(
+            UUID id,
+            String aggregateType,
+            String aggregateId,
+            String eventType,
+            String topic,
+            String partitionKey,
+            String payload,
+            Instant createdAt,
+            String traceparent) {
         this.id = Objects.requireNonNull(id, "id must not be null");
         this.aggregateType =
                 Objects.requireNonNull(aggregateType, "aggregateType must not be null");
@@ -80,6 +106,7 @@ public class OutboxEvent {
         this.status = OutboxEventStatus.PENDING;
         this.retryCount = 0;
         this.createdAt = Objects.requireNonNull(createdAt, "createdAt must not be null");
+        this.traceparent = traceparent;
     }
 
     public UUID getId() {
@@ -124,6 +151,27 @@ public class OutboxEvent {
 
     public Instant getPublishedAt() {
         return publishedAt;
+    }
+
+    public String getTraceparent() {
+        return traceparent;
+    }
+
+    /** Transitions this outbox event to PUBLISHED and records the publication timestamp. */
+    public void markPublished(Instant publishedAt) {
+        this.status = OutboxEventStatus.PUBLISHED;
+        this.publishedAt = Objects.requireNonNull(publishedAt, "publishedAt must not be null");
+    }
+
+    /** Increments and returns the publish retry count after a transient delivery failure. */
+    public int incrementRetryCount() {
+        this.retryCount++;
+        return this.retryCount;
+    }
+
+    /** Transitions this outbox event to FAILED after retry exhaustion or a non-retryable error. */
+    public void markFailed() {
+        this.status = OutboxEventStatus.FAILED;
     }
 
     @Override

@@ -28,10 +28,14 @@ import com.cryptoexchange.trading.util.SymbolNormalizer;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.f4b6a3.uuid.UuidCreator;
+import io.micrometer.tracing.Span;
+import io.micrometer.tracing.TraceContext;
+import io.micrometer.tracing.Tracer;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -60,6 +64,7 @@ public class OrderPlacementService {
     private final PriceProtectionService priceProtectionService;
     private final TransactionTemplate transactionTemplate;
     private final ObjectMapper objectMapper;
+    private final Tracer tracer;
 
     public OrderPlacementService(
             TradingPairRepository tradingPairRepository,
@@ -68,7 +73,8 @@ public class OrderPlacementService {
             WalletClient walletClient,
             PriceProtectionService priceProtectionService,
             TransactionTemplate transactionTemplate,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            Optional<Tracer> tracer) {
         this.tradingPairRepository = tradingPairRepository;
         this.orderRepository = orderRepository;
         this.outboxEventRepository = outboxEventRepository;
@@ -76,6 +82,7 @@ public class OrderPlacementService {
         this.priceProtectionService = priceProtectionService;
         this.transactionTemplate = transactionTemplate;
         this.objectMapper = objectMapper.copy();
+        this.tracer = tracer.orElse(null);
     }
 
     /**
@@ -295,7 +302,8 @@ public class OrderPlacementService {
                         KafkaTopicConstants.ORDER_COMMANDS,
                         ctx.symbol().value(),
                         payload,
-                        now);
+                        now,
+                        resolveCurrentTraceparent());
 
         try {
             OrderEntity saved =
@@ -371,6 +379,24 @@ public class OrderPlacementService {
         } catch (JsonProcessingException ex) {
             throw new IllegalStateException("Failed to serialize PlaceOrderCommand", ex);
         }
+    }
+
+    private String resolveCurrentTraceparent() {
+        if (tracer == null) {
+            return null;
+        }
+        Span currentSpan = tracer.currentSpan();
+        if (currentSpan == null || currentSpan.context() == null) {
+            return null;
+        }
+        TraceContext context = currentSpan.context();
+        String traceId = context.traceId();
+        String spanId = context.spanId();
+        if (traceId == null || traceId.length() != 32 || spanId == null || spanId.length() != 16) {
+            return null;
+        }
+        String flags = Boolean.TRUE.equals(context.sampled()) ? "01" : "00";
+        return "00-" + traceId + "-" + spanId + "-" + flags;
     }
 
     private record OrderCreationContext(

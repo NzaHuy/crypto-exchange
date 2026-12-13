@@ -9,6 +9,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.TestPropertySource;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
@@ -20,6 +21,7 @@ import org.testcontainers.utility.DockerImageName;
  * PostgreSQL on port 5432 and falling back to an on-demand PostgreSQL Testcontainer.
  */
 @SpringBootTest
+@TestPropertySource(properties = "trading.outbox.enabled=false")
 public abstract class AbstractTradingIT {
 
     private static final Logger log = LoggerFactory.getLogger(AbstractTradingIT.class);
