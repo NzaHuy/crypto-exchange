@@ -10,6 +10,7 @@ import java.net.URI;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Date;
 import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
@@ -20,8 +21,10 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.http.HttpStatus;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.reactive.server.WebTestClient;
 import org.springframework.web.reactive.socket.client.ReactorNettyWebSocketClient;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -48,6 +51,7 @@ class GatewayWebSocketIT {
     static void configureProperties(DynamicPropertyRegistry registry) {
         registry.add("jwt.public-key", () -> TestJwtUtils.toPem(testKeyPair.getPublic()));
         registry.add("jwt.issuer", () -> "crypto-exchange");
+        registry.add("gateway.websocket.session-expiry-sweep-interval-ms", () -> "100");
     }
 
     @BeforeEach
@@ -271,6 +275,7 @@ class GatewayWebSocketIT {
             assertThat(authNode.has("error")).isFalse();
             assertThat(authNode.get("result").get("authenticated").asBoolean()).isTrue();
             assertThat(authNode.get("result").get("userId").asText()).isEqualTo("it-user-123");
+            assertThat(authNode.get("result").get("expiresAt").asLong()).isGreaterThan(0L);
 
             // 4. Now subscribe to private stream -> should succeed
             ws.send("{\"method\":\"SUBSCRIBE\",\"params\":[\"account@order\"],\"id\":43}");
@@ -374,6 +379,118 @@ class GatewayWebSocketIT {
             JsonNode recoveredNode = objectMapper.readTree(recoveredResp);
             assertThat(recoveredNode.has("error")).isFalse();
             assertThat(recoveredNode.get("id").asInt()).isEqualTo(11);
+        }
+    }
+
+    @Test
+    @DisplayName(
+            "Should reject /ws handshake with HTTP 400 when token is passed in URL query params")
+    void handshake_withTokenQueryParam_shouldReturnBadRequestWithoutEchoingSecret() {
+        WebTestClient webTestClient =
+                WebTestClient.bindToServer().baseUrl("http://localhost:" + port).build();
+        String secretJwt = "eyJhbGciOiJSUzI1NiJ9.leaked-payload.signature";
+
+        webTestClient
+                .get()
+                .uri("/ws?token=" + secretJwt)
+                .exchange()
+                .expectStatus()
+                .isEqualTo(HttpStatus.BAD_REQUEST)
+                .expectBody(String.class)
+                .value(
+                        body -> {
+                            assertThat(body).contains("INVALID_INPUT");
+                            assertThat(body).contains("AUTH");
+                            assertThat(body).doesNotContain(secretJwt);
+                        });
+    }
+
+    @Test
+    @DisplayName(
+            "Should return -32002 for expired JWT, reject cross-user switch, and push"
+                    + " SESSION_EXPIRED on TTL expiry")
+    void authLifecycle_shouldEnforceExpiredCodeUserImmutabilityAndSessionTtl() throws Exception {
+        try (TestWebSocketClientSession ws = new TestWebSocketClientSession(client, wsUri)) {
+            Instant now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+
+            // 1. Expired JWT returns -32002
+            String expiredJwt =
+                    Jwts.builder()
+                            .issuer("crypto-exchange")
+                            .subject("ttl-user-1")
+                            .claim("type", "ACCESS")
+                            .issuedAt(Date.from(now.minusSeconds(120)))
+                            .expiration(Date.from(now.minusSeconds(60)))
+                            .signWith(testKeyPair.getPrivate(), Jwts.SIG.RS256)
+                            .compact();
+            ws.send("{\"method\":\"AUTH\",\"params\":[\"" + expiredJwt + "\"],\"id\":200}");
+            JsonNode expiredNode = objectMapper.readTree(ws.receive(5));
+            assertThat(expiredNode.get("error").get("code").asInt()).isEqualTo(-32002);
+
+            // 2. Authenticate with short-lived JWT (2s TTL)
+            Instant shortExp = now.plusSeconds(2);
+            String shortLivedJwt =
+                    Jwts.builder()
+                            .issuer("crypto-exchange")
+                            .subject("ttl-user-1")
+                            .claim("type", "ACCESS")
+                            .issuedAt(Date.from(now))
+                            .expiration(Date.from(shortExp))
+                            .signWith(testKeyPair.getPrivate(), Jwts.SIG.RS256)
+                            .compact();
+            ws.send("{\"method\":\"AUTH\",\"params\":[\"" + shortLivedJwt + "\"],\"id\":201}");
+            JsonNode authNode = objectMapper.readTree(ws.receive(5));
+            assertThat(authNode.get("result").get("authenticated").asBoolean()).isTrue();
+            assertThat(authNode.get("result").get("userId").asText()).isEqualTo("ttl-user-1");
+            assertThat(authNode.get("result").get("expiresAt").asLong())
+                    .isEqualTo(shortExp.toEpochMilli());
+
+            // 3. Extra param returns -32602 without de-authenticating
+            ws.send(
+                    "{\"method\":\"AUTH\",\"params\":[\""
+                            + shortLivedJwt
+                            + "\",\"extra\"],\"id\":202}");
+            JsonNode extraNode = objectMapper.readTree(ws.receive(5));
+            assertThat(extraNode.get("error").get("code").asInt()).isEqualTo(-32602);
+
+            // 4. Subscribe to both public and private streams
+            ws.send(
+                    "{\"method\":\"SUBSCRIBE\",\"params\":[\"btcusdt@trade\",\"account@order\"],\"id\":203}");
+            JsonNode subNode = objectMapper.readTree(ws.receive(5));
+            assertThat(subNode.has("error")).isFalse();
+
+            // 5. Wait for TTL expiry -> active sweep pushes SESSION_EXPIRED on account@auth
+            String expiredPush = ws.receive(5);
+            assertThat(expiredPush).isNotNull();
+            JsonNode pushNode = objectMapper.readTree(expiredPush);
+            assertThat(pushNode.get("stream").asText()).isEqualTo("account@auth");
+            assertThat(pushNode.get("data").get("event").asText()).isEqualTo("SESSION_EXPIRED");
+
+            // Private broadcast must not be delivered after expiry
+            subscriptionRegistry.broadcastUser(
+                    "ttl-user-1", "account@order", Map.of("orderId", "ord-after-expiry"));
+            assertThat(ws.receive(1)).isNull();
+
+            // Public broadcast continues over the preserved TCP connection
+            subscriptionRegistry.broadcast("btcusdt@trade", Map.of("p", "68000.00"));
+            JsonNode publicNode = objectMapper.readTree(ws.receive(5));
+            assertThat(publicNode.get("stream").asText()).isEqualTo("btcusdt@trade");
+
+            // 6. Attempt to authenticate as a different user on the same session -> rejected
+            String otherUserJwt =
+                    Jwts.builder()
+                            .issuer("crypto-exchange")
+                            .subject("ttl-user-2")
+                            .claim("type", "ACCESS")
+                            .issuedAt(Date.from(now))
+                            .expiration(Date.from(now.plusSeconds(3600)))
+                            .signWith(testKeyPair.getPrivate(), Jwts.SIG.RS256)
+                            .compact();
+            ws.send("{\"method\":\"AUTH\",\"params\":[\"" + otherUserJwt + "\"],\"id\":204}");
+            JsonNode switchNode = objectMapper.readTree(ws.receive(5));
+            assertThat(switchNode.get("error").get("code").asInt()).isEqualTo(-32001);
+            assertThat(switchNode.get("error").get("message").asText())
+                    .contains("cannot switch user");
         }
     }
 }

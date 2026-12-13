@@ -4,10 +4,13 @@ import com.cryptoexchange.gateway.websocket.config.GatewayWebSocketProperties;
 import com.cryptoexchange.gateway.websocket.model.StreamDataMessage;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Clock;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -33,20 +36,28 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
                     "^[a-z0-9_-]+@(trade|ticker|depth([0-9]+)?(@[0-9]+ms)?|kline_[a-z0-9_]+)$");
     private static final Pattern PRIVATE_STREAM_PATTERN =
             Pattern.compile("^account@(order|balance)$");
+    private static final String ACCOUNT_AUTH_STREAM = "account@auth";
+    private static final Map<String, String> SESSION_EXPIRED_EVENT =
+            Map.of("event", "SESSION_EXPIRED");
+
+    private record SessionAuth(String userId, Instant expiresAt) {}
 
     private final ObjectMapper objectMapper;
     private final GatewayWebSocketProperties properties;
+    private final Clock clock;
     private final ConcurrentMap<String, Set<String>> sessionToStreams = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, Set<String>> streamToSessions = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, Sinks.Many<String>> sessionSinks =
             new ConcurrentHashMap<>();
-    private final ConcurrentMap<String, String> sessionToUser = new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, SessionAuth> sessionToAuth = new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, String> sessionBoundUser = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, Set<String>> userToSessions = new ConcurrentHashMap<>();
 
     public DefaultWebSocketSubscriptionRegistry(
-            ObjectMapper objectMapper, GatewayWebSocketProperties properties) {
+            ObjectMapper objectMapper, GatewayWebSocketProperties properties, Clock clock) {
         this.objectMapper = objectMapper.copy();
         this.properties = properties != null ? properties : GatewayWebSocketProperties.DEFAULT;
+        this.clock = clock != null ? clock : Clock.systemUTC();
     }
 
     @Override
@@ -82,10 +93,11 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
                 subscribedStreams.clear();
             }
         }
-        String userId = sessionToUser.remove(sessionId);
-        if (userId != null) {
-            removeSessionFromUser(userId, sessionId);
+        SessionAuth auth = sessionToAuth.remove(sessionId);
+        if (auth != null) {
+            removeSessionFromUser(auth.userId(), sessionId);
         }
+        sessionBoundUser.remove(sessionId);
         sessionSinks.remove(sessionId);
         log.debug("Unregistered WebSocket session {}", sessionId);
     }
@@ -112,20 +124,27 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
             normalizedStreams.add(normalizeStream(stream));
         }
 
+        boolean hasPrivateStream =
+                normalizedStreams.stream()
+                        .anyMatch(DefaultWebSocketSubscriptionRegistry::isPrivateStream);
+        if (hasPrivateStream && !isSessionAuthenticated(sessionId)) {
+            log.warn(
+                    "Session {} attempted to subscribe to private stream without authentication",
+                    sessionId);
+            return SubscriptionResult.UNAUTHORIZED;
+        }
+
         synchronized (currentSubscriptions) {
             if (!sessionSinks.containsKey(sessionId)) {
                 log.warn("Session {} is no longer registered; aborting subscribe", sessionId);
                 return SubscriptionResult.SESSION_NOT_FOUND;
             }
 
-            for (String stream : normalizedStreams) {
-                if (isPrivateStream(stream) && !isSessionAuthenticated(sessionId)) {
-                    log.warn(
-                            "Session {} attempted to subscribe to private stream '{}' without authentication",
-                            sessionId,
-                            stream);
-                    return SubscriptionResult.UNAUTHORIZED;
-                }
+            if (hasPrivateStream && !hasNonExpiredAuth(sessionId)) {
+                log.warn(
+                        "Session {} authentication expired before private stream subscribe completed",
+                        sessionId);
+                return SubscriptionResult.UNAUTHORIZED;
             }
 
             long newStreamsCount =
@@ -274,6 +293,10 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
         }
 
         for (String sessionId : sessions) {
+            SessionAuth auth = resolveActiveAuth(sessionId);
+            if (auth == null || !auth.userId().equals(userId)) {
+                continue;
+            }
             Set<String> subscriptions = sessionToStreams.get(sessionId);
             if (subscriptions != null && subscriptions.contains(normalizedStream)) {
                 sendToSession(sessionId, payload);
@@ -321,28 +344,93 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
     }
 
     @Override
-    public void authenticateSession(String sessionId, String userId) {
+    public AuthSessionResult authenticateSession(
+            String sessionId, String userId, Instant expiresAt) {
         if (!sessionSinks.containsKey(sessionId)) {
             log.warn("Cannot authenticate unregistered session {}", sessionId);
-            return;
+            return AuthSessionResult.SESSION_NOT_FOUND;
         }
-        String previousUserId = sessionToUser.put(sessionId, userId);
-        if (previousUserId != null && !previousUserId.equals(userId)) {
-            removeSessionFromUser(previousUserId, sessionId);
-            purgePrivateStreams(sessionId);
+        if (userId == null
+                || userId.isBlank()
+                || expiresAt == null
+                || !expiresAt.isAfter(clock.instant())) {
+            log.warn(
+                    "Rejecting authentication for session {}: missing userId or expired deadline",
+                    sessionId);
+            deauthenticateSession(sessionId);
+            return AuthSessionResult.EXPIRED;
         }
+
+        String boundUser = sessionBoundUser.putIfAbsent(sessionId, userId);
+        if (boundUser != null && !boundUser.equals(userId)) {
+            log.warn(
+                    "Rejected cross-user AUTH attempt on session {} (bound to another user)",
+                    sessionId);
+            deauthenticateSession(sessionId);
+            return AuthSessionResult.USER_MISMATCH;
+        }
+
+        sessionToAuth.put(sessionId, new SessionAuth(userId, expiresAt));
         userToSessions.computeIfAbsent(userId, k -> ConcurrentHashMap.newKeySet()).add(sessionId);
-        log.debug("Authenticated session {} for user {}", sessionId, userId);
+        log.debug("Authenticated session {} for user {} until {}", sessionId, userId, expiresAt);
+        return AuthSessionResult.AUTHENTICATED;
     }
 
     @Override
     public void deauthenticateSession(String sessionId) {
-        String userId = sessionToUser.remove(sessionId);
-        if (userId != null) {
-            removeSessionFromUser(userId, sessionId);
+        SessionAuth auth = sessionToAuth.remove(sessionId);
+        if (auth != null) {
+            removeSessionFromUser(auth.userId(), sessionId);
             purgePrivateStreams(sessionId);
             log.debug("De-authenticated session {} and purged private streams", sessionId);
         }
+    }
+
+    @Override
+    public int expireStaleSessions() {
+        Instant now = clock.instant();
+        int expiredCount = 0;
+        for (Map.Entry<String, SessionAuth> entry : sessionToAuth.entrySet()) {
+            SessionAuth auth = entry.getValue();
+            if (!auth.expiresAt().isAfter(now) && expireSession(entry.getKey(), auth)) {
+                expiredCount++;
+            }
+        }
+        return expiredCount;
+    }
+
+    private boolean hasNonExpiredAuth(String sessionId) {
+        SessionAuth auth = sessionToAuth.get(sessionId);
+        return auth != null && auth.expiresAt().isAfter(clock.instant());
+    }
+
+    private SessionAuth resolveActiveAuth(String sessionId) {
+        SessionAuth auth = sessionToAuth.get(sessionId);
+        if (auth == null) {
+            return null;
+        }
+        if (!auth.expiresAt().isAfter(clock.instant())) {
+            expireSession(sessionId, auth);
+            return null;
+        }
+        return auth;
+    }
+
+    private boolean expireSession(String sessionId, SessionAuth expectedAuth) {
+        if (!sessionToAuth.remove(sessionId, expectedAuth)) {
+            return false;
+        }
+        removeSessionFromUser(expectedAuth.userId(), sessionId);
+        purgePrivateStreams(sessionId);
+        log.info(
+                "WebSocket session {} authentication expired for user {}; private streams purged",
+                sessionId,
+                expectedAuth.userId());
+        String payload = serializePayload(ACCOUNT_AUTH_STREAM, SESSION_EXPIRED_EVENT);
+        if (payload != null) {
+            sendToSession(sessionId, payload);
+        }
+        return true;
     }
 
     private void purgePrivateStreams(String sessionId) {
@@ -356,12 +444,13 @@ public class DefaultWebSocketSubscriptionRegistry implements WebSocketSubscripti
 
     @Override
     public boolean isSessionAuthenticated(String sessionId) {
-        return sessionToUser.containsKey(sessionId);
+        return resolveActiveAuth(sessionId) != null;
     }
 
     @Override
     public Optional<String> getSessionUserId(String sessionId) {
-        return Optional.ofNullable(sessionToUser.get(sessionId));
+        SessionAuth auth = resolveActiveAuth(sessionId);
+        return auth != null ? Optional.of(auth.userId()) : Optional.empty();
     }
 
     @Override

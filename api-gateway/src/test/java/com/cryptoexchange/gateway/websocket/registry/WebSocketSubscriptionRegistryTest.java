@@ -4,6 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.cryptoexchange.gateway.websocket.config.GatewayWebSocketProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -21,6 +25,8 @@ import reactor.core.publisher.Sinks;
 
 class WebSocketSubscriptionRegistryTest {
 
+    private static final Instant FUTURE_EXPIRY = Instant.now().plusSeconds(3600);
+
     private ObjectMapper objectMapper;
     private WebSocketSubscriptionRegistry registry;
 
@@ -29,7 +35,7 @@ class WebSocketSubscriptionRegistryTest {
         objectMapper = new ObjectMapper();
         registry =
                 new DefaultWebSocketSubscriptionRegistry(
-                        objectMapper, GatewayWebSocketProperties.DEFAULT);
+                        objectMapper, GatewayWebSocketProperties.DEFAULT, Clock.systemUTC());
     }
 
     @Test
@@ -224,31 +230,32 @@ class WebSocketSubscriptionRegistryTest {
     }
 
     @Test
-    @DisplayName("Should clean up previous user mapping on session re-authentication")
+    @DisplayName(
+            "Should reject cross-user re-authentication, de-authenticate, and purge private"
+                    + " streams")
     void shouldCleanUpPreviousUserMappingOnSessionReauthentication() {
         Sinks.Many<String> sink = Sinks.many().multicast().onBackpressureBuffer(512, false);
         List<String> received = new ArrayList<>();
         sink.asFlux().subscribe(received::add);
 
         registry.registerSession("session-1", sink);
-        registry.authenticateSession("session-1", "user-1");
+        assertThat(registry.authenticateSession("session-1", "user-1", FUTURE_EXPIRY))
+                .isEqualTo(AuthSessionResult.AUTHENTICATED);
         registry.subscribe("session-1", List.of("account@order"));
 
-        // Re-authenticate session-1 to user-2
-        registry.authenticateSession("session-1", "user-2");
-        assertThat(registry.getSessionUserId("session-1")).contains("user-2");
+        // Attempt to re-authenticate session-1 to user-2 -> forbidden
+        assertThat(registry.authenticateSession("session-1", "user-2", FUTURE_EXPIRY))
+                .isEqualTo(AuthSessionResult.USER_MISMATCH);
+        assertThat(registry.isSessionAuthenticated("session-1")).isFalse();
+        assertThat(registry.getSessionUserId("session-1")).isEmpty();
 
-        // Broadcast to old user-1 should not be delivered
+        // Broadcast to old user-1 or user-2 should not be delivered
         registry.broadcastUser("user-1", "account@order", Map.of("orderId", "1"));
+        registry.broadcastUser("user-2", "account@order", Map.of("orderId", "2"));
         assertThat(received).isEmpty();
 
-        // Private stream subscriptions of previous user are purged on re-auth for security
+        // Private stream subscriptions are purged
         assertThat(registry.getSubscriptions("session-1")).doesNotContain("account@order");
-
-        // When new user-2 subscribes, broadcast to user-2 is delivered
-        registry.subscribe("session-1", List.of("account@order"));
-        registry.broadcastUser("user-2", "account@order", Map.of("orderId", "2"));
-        assertThat(received).hasSize(1);
     }
 
     @Test
@@ -325,8 +332,8 @@ class WebSocketSubscriptionRegistryTest {
         registry.registerSession("session-1", sink1);
         registry.registerSession("session-2", sink2);
 
-        registry.authenticateSession("session-1", "user-100");
-        registry.authenticateSession("session-2", "user-200");
+        registry.authenticateSession("session-1", "user-100", FUTURE_EXPIRY);
+        registry.authenticateSession("session-2", "user-200", FUTURE_EXPIRY);
 
         assertThat(registry.isSessionAuthenticated("session-1")).isTrue();
         assertThat(registry.getSessionUserId("session-1")).contains("user-100");
@@ -409,7 +416,7 @@ class WebSocketSubscriptionRegistryTest {
     void shouldCleanUpStreamMappingsOnUnregister() {
         Sinks.Many<String> sink = Sinks.many().multicast().onBackpressureBuffer(512, false);
         registry.registerSession("session-1", sink);
-        registry.authenticateSession("session-1", "user-100");
+        registry.authenticateSession("session-1", "user-100", FUTURE_EXPIRY);
         registry.subscribe("session-1", List.of("btcusdt@trade", "account@order"));
 
         registry.unregisterSession("session-1");
@@ -434,8 +441,8 @@ class WebSocketSubscriptionRegistryTest {
 
         registry.registerSession("session-1", sink1);
         registry.registerSession("session-2", sink2);
-        registry.authenticateSession("session-1", "user-1");
-        registry.authenticateSession("session-2", "user-2");
+        registry.authenticateSession("session-1", "user-1", FUTURE_EXPIRY);
+        registry.authenticateSession("session-2", "user-2", FUTURE_EXPIRY);
 
         registry.subscribe("session-1", List.of("account@order"));
         registry.subscribe("session-2", List.of("account@order"));
@@ -515,13 +522,14 @@ class WebSocketSubscriptionRegistryTest {
 
     @Test
     @DisplayName(
-            "Should purge private stream subscriptions when re-authenticating under a different"
-                    + " user")
+            "Should reject switching to different user while preserving public streams and"
+                    + " purging private streams")
     void shouldPurgePrivateSubscriptionsOnReauthenticationWithDifferentUser() {
         Sinks.Many<String> sink = Sinks.many().multicast().onBackpressureBuffer(512, false);
         registry.registerSession("session-1", sink);
 
-        registry.authenticateSession("session-1", "user-1");
+        assertThat(registry.authenticateSession("session-1", "user-1", FUTURE_EXPIRY))
+                .isEqualTo(AuthSessionResult.AUTHENTICATED);
         SubscriptionResult result =
                 registry.subscribe(
                         "session-1", List.of("btcusdt@trade", "account@order", "account@balance"));
@@ -529,9 +537,10 @@ class WebSocketSubscriptionRegistryTest {
         assertThat(registry.getSubscriptions("session-1"))
                 .containsExactlyInAnyOrder("btcusdt@trade", "account@order", "account@balance");
 
-        // Re-authenticate as a different user
-        registry.authenticateSession("session-1", "user-2");
-        assertThat(registry.getSessionUserId("session-1")).contains("user-2");
+        // Re-authenticate as a different user -> rejected & de-authenticated
+        assertThat(registry.authenticateSession("session-1", "user-2", FUTURE_EXPIRY))
+                .isEqualTo(AuthSessionResult.USER_MISMATCH);
+        assertThat(registry.getSessionUserId("session-1")).isEmpty();
 
         // Public streams should remain, private streams must be purged
         assertThat(registry.getSubscriptions("session-1"))
@@ -548,7 +557,7 @@ class WebSocketSubscriptionRegistryTest {
         sink.asFlux().subscribe(received::add);
 
         registry.registerSession("session-1", sink);
-        registry.authenticateSession("session-1", "user-1");
+        registry.authenticateSession("session-1", "user-1", FUTURE_EXPIRY);
         registry.subscribe(
                 "session-1", List.of("btcusdt@trade", "account@order", "account@balance"));
 
@@ -655,5 +664,155 @@ class WebSocketSubscriptionRegistryTest {
 
         registry.unregisterSession("session-sub");
         assertThat(registry.hasSubscribers("ethusdt@ticker")).isFalse();
+    }
+
+    @Test
+    @DisplayName(
+            "Should lazily expire session on broadcastUser, push SESSION_EXPIRED once, and"
+                    + " preserve public streams")
+    void shouldLazilyExpireSessionOnBroadcastUserAndPushNotificationOnce() {
+        MutableClock clock = new MutableClock(Instant.parse("2026-01-01T00:00:00Z"));
+        DefaultWebSocketSubscriptionRegistry timedRegistry =
+                new DefaultWebSocketSubscriptionRegistry(
+                        objectMapper, GatewayWebSocketProperties.DEFAULT, clock);
+
+        Sinks.Many<String> sink = Sinks.many().multicast().onBackpressureBuffer(512, false);
+        List<String> received = new ArrayList<>();
+        sink.asFlux().subscribe(received::add);
+
+        timedRegistry.registerSession("session-ttl", sink);
+        Instant expiry = clock.instant().plusSeconds(900);
+        assertThat(timedRegistry.authenticateSession("session-ttl", "user-1", expiry))
+                .isEqualTo(AuthSessionResult.AUTHENTICATED);
+        timedRegistry.subscribe("session-ttl", List.of("btcusdt@trade", "account@order"));
+
+        // Advance clock past expiry
+        clock.advanceSeconds(901);
+
+        // Broadcast private data -> must NOT deliver order update, must push SESSION_EXPIRED once
+        timedRegistry.broadcastUser("user-1", "account@order", Map.of("orderId", "secret-99"));
+        assertThat(received).hasSize(1);
+        assertThat(received.getFirst())
+                .contains("\"stream\":\"account@auth\"")
+                .contains("\"event\":\"SESSION_EXPIRED\"")
+                .doesNotContain("secret-99");
+
+        // Subsequent checks / sweeps must NOT push duplicate SESSION_EXPIRED events
+        assertThat(timedRegistry.isSessionAuthenticated("session-ttl")).isFalse();
+        assertThat(timedRegistry.expireStaleSessions()).isZero();
+        assertThat(received).hasSize(1);
+
+        // Private stream purged, public stream still active
+        assertThat(timedRegistry.getSubscriptions("session-ttl")).containsExactly("btcusdt@trade");
+        assertThat(timedRegistry.subscribe("session-ttl", List.of("account@order")))
+                .isEqualTo(SubscriptionResult.UNAUTHORIZED);
+
+        timedRegistry.broadcast("btcusdt@trade", Map.of("price", "70000"));
+        assertThat(received).hasSize(2);
+    }
+
+    @Test
+    @DisplayName("Should sweep expired sessions proactively via expireStaleSessions")
+    void shouldSweepExpiredSessionsProactively() {
+        MutableClock clock = new MutableClock(Instant.parse("2026-01-01T00:00:00Z"));
+        DefaultWebSocketSubscriptionRegistry timedRegistry =
+                new DefaultWebSocketSubscriptionRegistry(
+                        objectMapper, GatewayWebSocketProperties.DEFAULT, clock);
+
+        Sinks.Many<String> shortSink = Sinks.many().multicast().onBackpressureBuffer(512, false);
+        Sinks.Many<String> longSink = Sinks.many().multicast().onBackpressureBuffer(512, false);
+        List<String> shortReceived = new ArrayList<>();
+        List<String> longReceived = new ArrayList<>();
+        shortSink.asFlux().subscribe(shortReceived::add);
+        longSink.asFlux().subscribe(longReceived::add);
+
+        timedRegistry.registerSession("short-session", shortSink);
+        timedRegistry.registerSession("long-session", longSink);
+
+        timedRegistry.authenticateSession(
+                "short-session", "user-short", clock.instant().plusSeconds(60));
+        timedRegistry.authenticateSession(
+                "long-session", "user-long", clock.instant().plusSeconds(900));
+        timedRegistry.subscribe("short-session", List.of("account@order"));
+        timedRegistry.subscribe("long-session", List.of("account@order"));
+
+        clock.advanceSeconds(61);
+
+        assertThat(timedRegistry.expireStaleSessions()).isEqualTo(1);
+        assertThat(timedRegistry.isSessionAuthenticated("short-session")).isFalse();
+        assertThat(timedRegistry.isSessionAuthenticated("long-session")).isTrue();
+        assertThat(shortReceived).hasSize(1);
+        assertThat(shortReceived.getFirst()).contains("SESSION_EXPIRED");
+        assertThat(longReceived).isEmpty();
+    }
+
+    @Test
+    @DisplayName(
+            "Should renew expiry on same-user re-auth and return EXPIRED/SESSION_NOT_FOUND for"
+                    + " invalid inputs")
+    void shouldRenewSameUserExpiryAndHandleInvalidAuthInputs() {
+        MutableClock clock = new MutableClock(Instant.parse("2026-01-01T00:00:00Z"));
+        DefaultWebSocketSubscriptionRegistry timedRegistry =
+                new DefaultWebSocketSubscriptionRegistry(
+                        objectMapper, GatewayWebSocketProperties.DEFAULT, clock);
+
+        assertThat(
+                        timedRegistry.authenticateSession(
+                                "missing-session", "user-1", clock.instant().plusSeconds(60)))
+                .isEqualTo(AuthSessionResult.SESSION_NOT_FOUND);
+
+        Sinks.Many<String> sink = Sinks.many().multicast().onBackpressureBuffer(512, false);
+        timedRegistry.registerSession("session-renew", sink);
+
+        assertThat(
+                        timedRegistry.authenticateSession(
+                                "session-renew", "user-1", clock.instant().minusSeconds(1)))
+                .isEqualTo(AuthSessionResult.EXPIRED);
+
+        assertThat(
+                        timedRegistry.authenticateSession(
+                                "session-renew", "user-1", clock.instant().plusSeconds(60)))
+                .isEqualTo(AuthSessionResult.AUTHENTICATED);
+        timedRegistry.subscribe("session-renew", List.of("account@order"));
+
+        // Renew same user before expiry
+        clock.advanceSeconds(30);
+        assertThat(
+                        timedRegistry.authenticateSession(
+                                "session-renew", "user-1", clock.instant().plusSeconds(900)))
+                .isEqualTo(AuthSessionResult.AUTHENTICATED);
+
+        // Advance past original expiry -> still authenticated and private stream preserved
+        clock.advanceSeconds(60);
+        assertThat(timedRegistry.isSessionAuthenticated("session-renew")).isTrue();
+        assertThat(timedRegistry.getSubscriptions("session-renew"))
+                .containsExactly("account@order");
+    }
+
+    private static final class MutableClock extends Clock {
+        private Instant current;
+
+        private MutableClock(Instant initial) {
+            this.current = initial;
+        }
+
+        void advanceSeconds(long seconds) {
+            this.current = this.current.plusSeconds(seconds);
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return current;
+        }
     }
 }

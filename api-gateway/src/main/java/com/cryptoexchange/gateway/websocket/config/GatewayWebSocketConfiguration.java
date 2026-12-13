@@ -1,6 +1,7 @@
 package com.cryptoexchange.gateway.websocket.config;
 
 import com.cryptoexchange.gateway.websocket.handler.GatewayWebSocketHandler;
+import java.time.Clock;
 import java.util.Map;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -18,14 +19,8 @@ import org.springframework.web.reactive.socket.server.support.WebSocketHandlerAd
 @EnableConfigurationProperties({GatewayWebSocketProperties.class, GatewayJwtProperties.class})
 public class GatewayWebSocketConfiguration {
 
-    private final GatewayWebSocketHandler handler;
-
-    public GatewayWebSocketConfiguration(GatewayWebSocketHandler handler) {
-        this.handler = handler;
-    }
-
     @Bean
-    public HandlerMapping webSocketHandlerMapping() {
+    public HandlerMapping webSocketHandlerMapping(GatewayWebSocketHandler handler) {
         SimpleUrlHandlerMapping mapping = new SimpleUrlHandlerMapping();
         mapping.setUrlMap(Map.of("/ws", handler));
         mapping.setOrder(-1);
@@ -35,5 +30,10 @@ public class GatewayWebSocketConfiguration {
     @Bean
     public WebSocketHandlerAdapter webSocketHandlerAdapter() {
         return new WebSocketHandlerAdapter();
+    }
+
+    @Bean
+    public static Clock gatewayClock() {
+        return Clock.systemUTC();
     }
 }

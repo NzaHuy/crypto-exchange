@@ -1,5 +1,6 @@
 package com.cryptoexchange.gateway.websocket.registry;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import reactor.core.publisher.Sinks;
@@ -29,9 +30,11 @@ public interface WebSocketSubscriptionRegistry {
 
     <T> void broadcastUser(String userId, String stream, T data);
 
-    void authenticateSession(String sessionId, String userId);
+    AuthSessionResult authenticateSession(String sessionId, String userId, Instant expiresAt);
 
     void deauthenticateSession(String sessionId);
+
+    int expireStaleSessions();
 
     boolean isSessionAuthenticated(String sessionId);
 

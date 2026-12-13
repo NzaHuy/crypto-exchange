@@ -571,7 +571,7 @@ class GatewaySecurityIT {
             String expiredResp = ws.receive(5);
             assertThat(expiredResp).isNotNull();
             JsonNode expiredNode = objectMapper.readTree(expiredResp);
-            assertThat(expiredNode.get("error").get("code").asInt()).isEqualTo(-32001);
+            assertThat(expiredNode.get("error").get("code").asInt()).isEqualTo(-32002);
 
             // 3. Non-ACCESS token type (e.g. REFRESH)
             String refreshToken =

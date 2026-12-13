@@ -10,9 +10,9 @@ import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.PublicKey;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Base64;
 import java.util.Date;
-import java.util.Optional;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -53,33 +53,36 @@ class DefaultWebSocketTokenValidatorTest {
     }
 
     @Test
-    @DisplayName("Should extract userId from valid RS256 JWT")
+    @DisplayName("Should return Valid result with userId and expiresAt from valid RS256 JWT")
     void shouldExtractUserIdFromValidToken() {
         GatewayJwtProperties properties =
                 new GatewayJwtProperties(validPemPublicKey, "crypto-exchange");
         DefaultWebSocketTokenValidator validator = createValidator(properties);
 
-        Instant now = Instant.now();
-        String token =
-                createToken("user-12345", "ACCESS", "crypto-exchange", now, now.plusSeconds(900));
+        Instant now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+        Instant expiresAt = now.plusSeconds(900);
+        String token = createToken("user-12345", "ACCESS", "crypto-exchange", now, expiresAt);
 
-        Optional<String> result = validator.validateAndExtractUserId(token);
-        assertThat(result).isPresent().contains("user-12345");
+        WebSocketAuthValidationResult result = validator.validate(token);
+        assertThat(result)
+                .isEqualTo(new WebSocketAuthValidationResult.Valid("user-12345", expiresAt));
     }
 
     @Test
-    @DisplayName("Should return empty for null or blank token")
+    @DisplayName("Should return Invalid for null or blank token")
     void shouldReturnEmptyForNullOrBlankToken() {
         GatewayJwtProperties properties =
                 new GatewayJwtProperties(validPemPublicKey, "crypto-exchange");
         DefaultWebSocketTokenValidator validator = createValidator(properties);
 
-        assertThat(validator.validateAndExtractUserId(null)).isEmpty();
-        assertThat(validator.validateAndExtractUserId("   ")).isEmpty();
+        assertThat(validator.validate(null))
+                .isInstanceOf(WebSocketAuthValidationResult.Invalid.class);
+        assertThat(validator.validate("   "))
+                .isInstanceOf(WebSocketAuthValidationResult.Invalid.class);
     }
 
     @Test
-    @DisplayName("Should return empty when token type claim is not ACCESS")
+    @DisplayName("Should return Invalid when token type claim is not ACCESS")
     void shouldRejectNonAccessTokenType() {
         GatewayJwtProperties properties =
                 new GatewayJwtProperties(validPemPublicKey, "crypto-exchange");
@@ -89,11 +92,12 @@ class DefaultWebSocketTokenValidatorTest {
         String token =
                 createToken("user-12345", "REFRESH", "crypto-exchange", now, now.plusSeconds(900));
 
-        assertThat(validator.validateAndExtractUserId(token)).isEmpty();
+        assertThat(validator.validate(token))
+                .isInstanceOf(WebSocketAuthValidationResult.Invalid.class);
     }
 
     @Test
-    @DisplayName("Should return empty when subject claim is missing or blank")
+    @DisplayName("Should return Invalid when subject claim is missing or blank")
     void shouldRejectMissingSubject() {
         GatewayJwtProperties properties =
                 new GatewayJwtProperties(validPemPublicKey, "crypto-exchange");
@@ -102,11 +106,12 @@ class DefaultWebSocketTokenValidatorTest {
         Instant now = Instant.now();
         String token = createToken(null, "ACCESS", "crypto-exchange", now, now.plusSeconds(900));
 
-        assertThat(validator.validateAndExtractUserId(token)).isEmpty();
+        assertThat(validator.validate(token))
+                .isInstanceOf(WebSocketAuthValidationResult.Invalid.class);
     }
 
     @Test
-    @DisplayName("Should return empty when issuer is unexpected")
+    @DisplayName("Should return Invalid when issuer is unexpected")
     void shouldRejectWrongIssuer() {
         GatewayJwtProperties properties =
                 new GatewayJwtProperties(validPemPublicKey, "crypto-exchange");
@@ -116,11 +121,12 @@ class DefaultWebSocketTokenValidatorTest {
         String token =
                 createToken("user-12345", "ACCESS", "wrong-issuer", now, now.plusSeconds(900));
 
-        assertThat(validator.validateAndExtractUserId(token)).isEmpty();
+        assertThat(validator.validate(token))
+                .isInstanceOf(WebSocketAuthValidationResult.Invalid.class);
     }
 
     @Test
-    @DisplayName("Should return empty when token is expired")
+    @DisplayName("Should return Expired when token is expired")
     void shouldRejectExpiredToken() {
         GatewayJwtProperties properties =
                 new GatewayJwtProperties(validPemPublicKey, "crypto-exchange");
@@ -135,11 +141,12 @@ class DefaultWebSocketTokenValidatorTest {
                         now.minusSeconds(1800),
                         now.minusSeconds(900));
 
-        assertThat(validator.validateAndExtractUserId(token)).isEmpty();
+        assertThat(validator.validate(token))
+                .isInstanceOf(WebSocketAuthValidationResult.Expired.class);
     }
 
     @Test
-    @DisplayName("Should return empty when signature is invalid or forged")
+    @DisplayName("Should return Invalid when signature is invalid or forged")
     void shouldRejectForgedSignature() throws Exception {
         GatewayJwtProperties properties =
                 new GatewayJwtProperties(validPemPublicKey, "crypto-exchange");
@@ -160,7 +167,29 @@ class DefaultWebSocketTokenValidatorTest {
                         .signWith(untrustedPair.getPrivate(), Jwts.SIG.RS256)
                         .compact();
 
-        assertThat(validator.validateAndExtractUserId(forgedToken)).isEmpty();
+        assertThat(validator.validate(forgedToken))
+                .isInstanceOf(WebSocketAuthValidationResult.Invalid.class);
+    }
+
+    @Test
+    @DisplayName("Should return Invalid when expiration claim is missing")
+    void shouldRejectMissingExpirationClaim() {
+        GatewayJwtProperties properties =
+                new GatewayJwtProperties(validPemPublicKey, "crypto-exchange");
+        DefaultWebSocketTokenValidator validator = createValidator(properties);
+
+        Instant now = Instant.now();
+        String tokenWithoutExp =
+                Jwts.builder()
+                        .issuer("crypto-exchange")
+                        .subject("user-12345")
+                        .claim("type", "ACCESS")
+                        .issuedAt(Date.from(now))
+                        .signWith(keyPair.getPrivate(), Jwts.SIG.RS256)
+                        .compact();
+
+        assertThat(validator.validate(tokenWithoutExp))
+                .isInstanceOf(WebSocketAuthValidationResult.Invalid.class);
     }
 
     @Test

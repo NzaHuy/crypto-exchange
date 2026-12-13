@@ -1,9 +1,11 @@
 package com.cryptoexchange.gateway.websocket.handler;
 
+import com.cryptoexchange.gateway.websocket.auth.WebSocketAuthValidationResult;
 import com.cryptoexchange.gateway.websocket.auth.WebSocketTokenValidator;
 import com.cryptoexchange.gateway.websocket.config.GatewayWebSocketProperties;
 import com.cryptoexchange.gateway.websocket.model.JsonRpcError;
 import com.cryptoexchange.gateway.websocket.model.JsonRpcResponse;
+import com.cryptoexchange.gateway.websocket.registry.AuthSessionResult;
 import com.cryptoexchange.gateway.websocket.registry.SubscriptionResult;
 import com.cryptoexchange.gateway.websocket.registry.UnsubscribeResult;
 import com.cryptoexchange.gateway.websocket.registry.WebSocketSubscriptionRegistry;
@@ -13,7 +15,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -218,28 +219,69 @@ public class JsonRpcProtocolHandler {
         JsonNode paramsArray = rootNode.get("params");
         if (paramsArray == null
                 || !paramsArray.isArray()
-                || paramsArray.isEmpty()
+                || paramsArray.size() != 1
                 || !paramsArray.get(0).isTextual()
                 || paramsArray.get(0).asText().isBlank()) {
             return JsonRpcResponse.error(
                     id,
-                    JsonRpcError.invalidParams("Params must be an array containing a JWT token"));
+                    JsonRpcError.invalidParams(
+                            "Params must be an array containing exactly one JWT token"));
         }
 
         String token = paramsArray.get(0).asText();
-        Optional<String> maybeUserId = tokenValidator.validateAndExtractUserId(token);
-        if (maybeUserId.isEmpty()) {
-            log.warn("WebSocket AUTH failed for session {}: invalid or expired token", sessionId);
-            subscriptionRegistry.deauthenticateSession(sessionId);
-            return JsonRpcResponse.error(
-                    id,
-                    JsonRpcError.unauthorized("Authentication failed: invalid or expired token"));
-        }
-
-        String userId = maybeUserId.get();
-        subscriptionRegistry.authenticateSession(sessionId, userId);
-        log.info("WebSocket session {} authenticated as user {}", sessionId, userId);
-        return JsonRpcResponse.success(id, Map.of("authenticated", true, "userId", userId));
+        WebSocketAuthValidationResult validationResult = tokenValidator.validate(token);
+        return switch (validationResult) {
+            case WebSocketAuthValidationResult.Expired expired -> {
+                log.warn("WebSocket AUTH failed for session {}: token has expired", sessionId);
+                subscriptionRegistry.deauthenticateSession(sessionId);
+                yield JsonRpcResponse.error(
+                        id, JsonRpcError.tokenExpired("Authentication failed: token has expired"));
+            }
+            case WebSocketAuthValidationResult.Invalid invalid -> {
+                log.warn("WebSocket AUTH failed for session {}: invalid token", sessionId);
+                subscriptionRegistry.deauthenticateSession(sessionId);
+                yield JsonRpcResponse.error(
+                        id, JsonRpcError.unauthorized("Authentication failed: invalid token"));
+            }
+            case WebSocketAuthValidationResult.Valid valid -> {
+                AuthSessionResult authResult =
+                        subscriptionRegistry.authenticateSession(
+                                sessionId, valid.userId(), valid.expiresAt());
+                yield switch (authResult) {
+                    case AUTHENTICATED -> {
+                        log.info(
+                                "WebSocket session {} authenticated as user {}",
+                                sessionId,
+                                valid.userId());
+                        yield JsonRpcResponse.success(
+                                id,
+                                Map.of(
+                                        "authenticated",
+                                        true,
+                                        "userId",
+                                        valid.userId(),
+                                        "expiresAt",
+                                        valid.expiresAt().toEpochMilli()));
+                    }
+                    case USER_MISMATCH ->
+                            JsonRpcResponse.error(
+                                    id,
+                                    JsonRpcError.unauthorized(
+                                            "Authentication failed: cannot switch user on an"
+                                                    + " active session"));
+                    case EXPIRED ->
+                            JsonRpcResponse.error(
+                                    id,
+                                    JsonRpcError.tokenExpired(
+                                            "Authentication failed: token has expired"));
+                    case SESSION_NOT_FOUND ->
+                            JsonRpcResponse.error(
+                                    id,
+                                    JsonRpcError.internalError(
+                                            "Failed to authenticate: session not registered"));
+                };
+            }
+        };
     }
 
     private String rateLimitError(Object id) {
