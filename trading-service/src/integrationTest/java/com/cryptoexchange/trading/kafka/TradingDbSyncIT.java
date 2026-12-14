@@ -363,9 +363,8 @@ class TradingDbSyncIT {
     }
 
     private String column(UUID orderId, String column) {
-        return jdbc.queryForMap("SELECT * FROM orders WHERE id = ?", orderId)
-                .get(column)
-                .toString();
+        Object value = jdbc.queryForMap("SELECT * FROM orders WHERE id = ?", orderId).get(column);
+        return value instanceof BigDecimal decimal ? decimal.toPlainString() : value.toString();
     }
 
     private void send(String topic, String symbol, DomainEvent event) throws Exception {
