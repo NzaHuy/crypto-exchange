@@ -43,9 +43,11 @@ spring:
     producer:
       acks: all
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
-      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+      value-serializer: org.springframework.kafka.support.serializer.DelegatingByTopicSerializer
       properties:
         enable.idempotence: true
+        spring.kafka.value.serialization.bytopic.default: org.springframework.kafka.support.serializer.JsonSerializer
+        spring.kafka.value.serialization.bytopic.config: 'trading[.](order-events|trades)[.]DLT:org.apache.kafka.common.serialization.ByteArraySerializer'
 
 trading:
   kafka:
@@ -55,6 +57,8 @@ trading:
       retry-initial-interval: ${MATCHING_ENGINE_RETRY_INITIAL_INTERVAL:100ms}
       retry-max-interval: ${MATCHING_ENGINE_RETRY_MAX_INTERVAL:5s}
       dedup-cache-size: ${MATCHING_ENGINE_DEDUP_CACHE_SIZE:10000}
+    db-sync:
+      concurrency: ${TRADING_DB_SYNC_CONCURRENCY:6}
   wallet-service:
     base-url: ${WALLET_SERVICE_URL:http://localhost:8083}
     connect-timeout: ${WALLET_CONNECT_TIMEOUT:1s}
