@@ -23,7 +23,8 @@ import java.util.UUID;
     @JsonSubTypes.Type(value = OrderTriggeredEvent.class, name = "ORDER_TRIGGERED"),
     @JsonSubTypes.Type(value = TradeExecutedEvent.class, name = "TRADE_EXECUTED"),
     @JsonSubTypes.Type(value = TickerUpdateEvent.class, name = "TICKER_UPDATE"),
-    @JsonSubTypes.Type(value = CandleUpdateEvent.class, name = "CANDLE_UPDATE")
+    @JsonSubTypes.Type(value = CandleUpdateEvent.class, name = "CANDLE_UPDATE"),
+    @JsonSubTypes.Type(value = DepthUpdateEvent.class, name = "DEPTH_UPDATE")
 })
 public sealed interface DomainEvent
         permits OrderAcceptedEvent,
@@ -33,7 +34,8 @@ public sealed interface DomainEvent
                 OrderTriggeredEvent,
                 TradeExecutedEvent,
                 TickerUpdateEvent,
-                CandleUpdateEvent {
+                CandleUpdateEvent,
+                DepthUpdateEvent {
 
     /**
      * Unique identifier for this event, used for consumer deduplication (idempotency).

@@ -16,6 +16,7 @@ import com.cryptoexchange.common.enums.OrderStatus;
 import com.cryptoexchange.common.enums.OrderType;
 import com.cryptoexchange.common.enums.TimeInForce;
 import com.cryptoexchange.common.event.CandleUpdateEvent;
+import com.cryptoexchange.common.event.DepthUpdateEvent;
 import com.cryptoexchange.common.event.DomainEvent;
 import com.cryptoexchange.common.event.OrderAcceptedEvent;
 import com.cryptoexchange.common.event.OrderCancelledEvent;
@@ -25,6 +26,7 @@ import com.cryptoexchange.common.event.OrderTriggeredEvent;
 import com.cryptoexchange.common.event.TickerUpdateEvent;
 import com.cryptoexchange.common.event.TradeExecutedEvent;
 import com.cryptoexchange.common.event.TradeParticipant;
+import com.cryptoexchange.common.model.Symbol;
 import com.cryptoexchange.gateway.websocket.model.BinanceTickerPayload;
 import com.cryptoexchange.gateway.websocket.model.BinanceTradePayload;
 import com.cryptoexchange.gateway.websocket.registry.WebSocketSubscriptionRegistry;
@@ -32,6 +34,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
@@ -136,15 +139,17 @@ class WebSocketBroadcastConsumerTest {
     }
 
     @Test
-    @DisplayName("consumeMarketDataTick should safely ignore candle events on marketdata.ticks")
-    void consumeMarketDataTick_candleEvent_shouldSafelyIgnore() throws Exception {
+    @DisplayName("consumeMarketDataTick should skip broadcast when kline has no subscribers")
+    void consumeMarketDataTick_klineWithoutSubscribers_shouldSkipBroadcast() throws Exception {
         consumer.consumeMarketDataTick(serializeDomainEvent(createCandleEvent()));
 
+        verify(subscriptionRegistry).hasSubscribers("btcusdt@kline_1m");
+        verify(subscriptionRegistry).hasSubscribers("btc_usdt@kline_1m");
         verify(subscriptionRegistry, never()).broadcast(any(), any());
     }
 
     @ParameterizedTest
-    @MethodSource("nonTickerMarketDataDomainEvents")
+    @MethodSource("unexpectedMarketDataDomainEvents")
     @DisplayName(
             "consumeMarketDataTick should safely ignore unexpected DomainEvent types on"
                     + " marketdata.ticks")
@@ -197,11 +202,21 @@ class WebSocketBroadcastConsumerTest {
 
     static Stream<DomainEvent> nonTradeDomainEvents() {
         return Stream.concat(
-                Stream.of(createTickerEvent("BTC_USDT"), createCandleEvent()),
+                Stream.of(
+                        createTickerEvent("BTC_USDT"),
+                        createCandleEvent(),
+                        new DepthUpdateEvent(
+                                UUID.randomUUID(),
+                                Instant.now(),
+                                null,
+                                Symbol.of("BTC_USDT"),
+                                1L,
+                                List.of(),
+                                List.of())),
                 orderLifecycleEvents());
     }
 
-    static Stream<DomainEvent> nonTickerMarketDataDomainEvents() {
+    static Stream<DomainEvent> unexpectedMarketDataDomainEvents() {
         return Stream.concat(Stream.of(createTradeEvent("BTC_USDT", 1L)), orderLifecycleEvents());
     }
 

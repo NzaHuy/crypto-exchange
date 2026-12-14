@@ -1,8 +1,13 @@
 package com.cryptoexchange.gateway.websocket.broadcast;
 
+import com.cryptoexchange.common.enums.CandleInterval;
+import com.cryptoexchange.common.event.CandleUpdateEvent;
+import com.cryptoexchange.common.event.DepthUpdateEvent;
 import com.cryptoexchange.common.event.TickerUpdateEvent;
 import com.cryptoexchange.common.event.TradeExecutedEvent;
 import com.cryptoexchange.common.model.Symbol;
+import com.cryptoexchange.gateway.websocket.model.BinanceDepthPayload;
+import com.cryptoexchange.gateway.websocket.model.BinanceKlinePayload;
 import com.cryptoexchange.gateway.websocket.model.BinanceTickerPayload;
 import com.cryptoexchange.gateway.websocket.model.BinanceTradePayload;
 import java.util.List;
@@ -19,6 +24,8 @@ public final class BinancePayloadMapper {
     private static final String TICKER_EVENT_TYPE = "24hrTicker";
     private static final String TRADE_STREAM_SUFFIX = "@trade";
     private static final String TICKER_STREAM_SUFFIX = "@ticker";
+
+    private static final int DEPTH_LEVELS = 20;
 
     private BinancePayloadMapper() {}
 
@@ -97,6 +104,49 @@ public final class BinancePayloadMapper {
                 event.lowPrice().toPlainString(),
                 event.volume().toPlainString(),
                 event.quoteVolume().toPlainString());
+    }
+
+    public static List<String> toKlineStreams(Symbol symbol, CandleInterval interval) {
+        return toCandidateStreams(symbol, "@kline_" + interval.getCode());
+    }
+
+    public static BinanceKlinePayload toKlinePayload(CandleUpdateEvent event) {
+        String symbol = toBinanceSymbol(event.symbol());
+        return new BinanceKlinePayload(
+                "kline",
+                event.timestamp().toEpochMilli(),
+                symbol,
+                new BinanceKlinePayload.Candle(
+                        event.openTime().toEpochMilli(),
+                        event.closeTime().toEpochMilli(),
+                        symbol,
+                        event.interval().getCode(),
+                        event.open().toPlainString(),
+                        event.high().toPlainString(),
+                        event.low().toPlainString(),
+                        event.close().toPlainString(),
+                        event.volume().toPlainString(),
+                        event.isClosed()));
+    }
+
+    public static List<String> toDepthStreams(Symbol symbol) {
+        return toCandidateStreams(symbol, "@depth" + DEPTH_LEVELS);
+    }
+
+    public static BinanceDepthPayload toDepthPayload(DepthUpdateEvent event) {
+        return new BinanceDepthPayload(
+                event.lastUpdateId(), toWireLevels(event.bids()), toWireLevels(event.asks()));
+    }
+
+    private static List<List<String>> toWireLevels(List<DepthUpdateEvent.Level> levels) {
+        return levels.stream()
+                .limit(DEPTH_LEVELS)
+                .map(
+                        level ->
+                                List.of(
+                                        level.price().toPlainString(),
+                                        level.quantity().toPlainString()))
+                .toList();
     }
 
     private static List<String> toCandidateStreams(Symbol symbol, String suffix) {

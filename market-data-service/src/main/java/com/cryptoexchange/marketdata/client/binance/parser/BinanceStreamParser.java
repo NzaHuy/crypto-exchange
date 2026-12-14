@@ -133,7 +133,7 @@ public class BinanceStreamParser {
             } else if (streamType.equals("ticker")) {
                 return parseTicker(dataNode, symbol, listener);
             } else if (streamType.startsWith("depth")) {
-                return parseDepth(dataNode, symbol, listener);
+                return parseDepth(dataNode, symbol, streamType, listener);
             } else {
                 log.debug("Unhandled stream type '{}' for symbol '{}'", streamType, symbol);
                 return false;
@@ -282,7 +282,8 @@ public class BinanceStreamParser {
         return true;
     }
 
-    private boolean parseDepth(JsonNode dataNode, Symbol symbol, MarketDataStreamListener listener)
+    private boolean parseDepth(
+            JsonNode dataNode, Symbol symbol, String streamType, MarketDataStreamListener listener)
             throws Exception {
         BinanceRawDepth raw = objectMapper.treeToValue(dataNode, BinanceRawDepth.class);
         if (raw == null || raw.lastUpdateId() <= 0) {
@@ -293,8 +294,16 @@ public class BinanceStreamParser {
         List<PriceLevel> bids = mapPriceLevels(raw.bids());
         List<PriceLevel> asks = mapPriceLevels(raw.asks());
 
+        int depthLimit =
+                switch (streamType.split("@", 2)[0]) {
+                    case "depth5" -> 5;
+                    case "depth10" -> 10;
+                    case "depth20" -> 20;
+                    default -> 0;
+                };
         ReferenceOrderBook orderBook =
-                new ReferenceOrderBook(symbol, raw.lastUpdateId(), bids, asks, Instant.now());
+                new ReferenceOrderBook(
+                        symbol, raw.lastUpdateId(), bids, asks, Instant.now(), depthLimit);
         listener.onOrderBook(orderBook);
         return true;
     }
