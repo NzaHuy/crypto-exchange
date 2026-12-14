@@ -15,6 +15,7 @@ import com.cryptoexchange.wallet.domain.LedgerDirection;
 import com.cryptoexchange.wallet.domain.LedgerEntry;
 import com.cryptoexchange.wallet.domain.LedgerEntryType;
 import com.cryptoexchange.wallet.domain.LedgerSourceType;
+import com.cryptoexchange.wallet.domain.OrderSettlement;
 import com.cryptoexchange.wallet.domain.SupportedAsset;
 import com.cryptoexchange.wallet.domain.Transaction;
 import com.cryptoexchange.wallet.domain.TransactionStatus;
@@ -396,20 +397,20 @@ public class WalletService {
             return resolveIdempotentRelease(existingRelease.get(), userId, orderId, asset, amount);
         }
 
-        validateOriginatingHold(userId, orderId, asset, amount);
+        LedgerEntry originatingHold = validateOriginatingHold(userId, orderId, asset, amount);
 
         return executeHoldWithRetry(
                 "release",
                 userId,
                 orderId,
                 asset,
-                () -> attemptRelease(userId, orderId, asset, amount),
+                () -> attemptRelease(userId, orderId, asset, amount, originatingHold.amount()),
                 () -> walletRepository.findHoldReleaseByOrderId(orderId),
                 existing -> resolveIdempotentRelease(existing, userId, orderId, asset, amount),
                 true);
     }
 
-    private void validateOriginatingHold(
+    private LedgerEntry validateOriginatingHold(
             UUID userId, UUID orderId, String asset, BigDecimal amount) {
         LedgerEntry originatingHold =
                 walletRepository
@@ -431,10 +432,11 @@ public class WalletService {
                     ErrorCode.INVALID_AMOUNT,
                     "Release amount exceeds reserved amount for order: " + orderId);
         }
+        return originatingHold;
     }
 
     private ReleaseBalanceResponse attemptRelease(
-            UUID userId, UUID orderId, String asset, BigDecimal amount) {
+            UUID userId, UUID orderId, String asset, BigDecimal amount, BigDecimal reserved) {
         Balance current =
                 walletRepository
                         .findBalance(userId, asset)
@@ -446,6 +448,24 @@ public class WalletService {
         if (current.locked().compareTo(amount) < 0) {
             throw new InsufficientBalanceException(
                     "Insufficient locked balance for asset: " + asset);
+        }
+
+        OrderSettlement progress =
+                walletRepository.findOrderSettlement(orderId).orElse(OrderSettlement.EMPTY);
+        if (progress.hasPendingFills()) {
+            throw new BusinessException(
+                    ErrorCode.CONCURRENT_MODIFICATION,
+                    "Order has fills awaiting settlement: " + orderId);
+        }
+        BigDecimal settledRelease =
+                walletRepository
+                        .findSettlementReleaseByOrderId(orderId)
+                        .map(LedgerEntry::amount)
+                        .orElse(BigDecimal.ZERO);
+        if (amount.compareTo(progress.remainingHold(reserved, settledRelease)) > 0) {
+            throw new BusinessException(
+                    ErrorCode.INVALID_AMOUNT,
+                    "Release amount exceeds remaining reservation for order: " + orderId);
         }
 
         Optional<Balance> updatedOpt =

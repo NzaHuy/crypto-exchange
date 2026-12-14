@@ -9,6 +9,8 @@ import com.cryptoexchange.common.constant.KafkaTopicConstants;
 import com.cryptoexchange.common.enums.OrderSide;
 import com.cryptoexchange.common.enums.OrderType;
 import com.cryptoexchange.common.enums.TimeInForce;
+import com.cryptoexchange.common.event.OrderCancelledEvent;
+import com.cryptoexchange.common.event.OrderExpiredEvent;
 import com.cryptoexchange.common.model.Symbol;
 import com.cryptoexchange.trading.AbstractTradingIT;
 import com.cryptoexchange.trading.engine.EngineLifecycleState;
@@ -163,7 +165,7 @@ class MatchingEngineConsumerIT extends AbstractTradingIT {
                                     OrderSide.SELL,
                                     OrderType.LIMIT,
                                     new BigDecimal("50000.00000000"),
-                                    new BigDecimal("1.00000000"),
+                                    new BigDecimal("2.00000000"),
                                     TimeInForce.GTC,
                                     null))
                     .get(10, TimeUnit.SECONDS);
@@ -191,7 +193,7 @@ class MatchingEngineConsumerIT extends AbstractTradingIT {
                                     null))
                     .get(10, TimeUnit.SECONDS);
 
-            // 3. Place FOK with no liquidity -> ORDER_REJECTED
+            // 3. Place FOK with insufficient liquidity -> ORDER_REJECTED
             UUID fokOrderId = UUID.randomUUID();
             kafkaTemplate
                     .send(
@@ -208,12 +210,12 @@ class MatchingEngineConsumerIT extends AbstractTradingIT {
                                     OrderSide.BUY,
                                     OrderType.LIMIT,
                                     new BigDecimal("50000.00000000"),
-                                    new BigDecimal("1.00000000"),
+                                    new BigDecimal("2.00000000"),
                                     TimeInForce.FOK,
                                     null))
                     .get(10, TimeUnit.SECONDS);
 
-            // 4. Place IOC with no liquidity -> ORDER_EXPIRED
+            // 4. Place IOC that fills partially -> ORDER_EXPIRED
             UUID iocOrderId = UUID.randomUUID();
             kafkaTemplate
                     .send(
@@ -229,8 +231,8 @@ class MatchingEngineConsumerIT extends AbstractTradingIT {
                                     SYMBOL,
                                     OrderSide.BUY,
                                     OrderType.LIMIT,
-                                    new BigDecimal("49000.00000000"),
-                                    new BigDecimal("1.00000000"),
+                                    new BigDecimal("50000.00000000"),
+                                    new BigDecimal("2.00000000"),
                                     TimeInForce.IOC,
                                     null))
                     .get(10, TimeUnit.SECONDS);
@@ -471,6 +473,18 @@ class MatchingEngineConsumerIT extends AbstractTradingIT {
                                                                                         .toString()));
                             });
 
+            OrderExpiredEvent expiration =
+                    objectMapper.readValue(
+                            findEvent(orderEvents, "ORDER_EXPIRED", iocOrderId),
+                            OrderExpiredEvent.class);
+            assertThat(expiration.filledQuantity()).isEqualByComparingTo(BigDecimal.ONE);
+            assertThat(expiration.remainingQuantity()).isEqualByComparingTo(BigDecimal.ONE);
+            OrderCancelledEvent cancellation =
+                    objectMapper.readValue(
+                            findEvent(orderEvents, "ORDER_CANCELLED", cancelOrderId),
+                            OrderCancelledEvent.class);
+            assertThat(cancellation.filledQuantity()).isZero();
+
             // Verify duplicate commandId emitted only ONE OrderAcceptedEvent for cancelOrderId
             long acceptedCountForRestedBuy =
                     orderEvents.stream()
@@ -510,6 +524,17 @@ class MatchingEngineConsumerIT extends AbstractTradingIT {
                                                                                         .toString()));
                             });
         }
+    }
+
+    private static String findEvent(
+            List<ConsumerRecord<String, String>> events, String eventType, UUID orderId) {
+        return events.stream()
+                .map(ConsumerRecord::value)
+                .filter(
+                        payload ->
+                                payload.contains(eventType) && payload.contains(orderId.toString()))
+                .findFirst()
+                .orElseThrow();
     }
 
     private static KafkaProducer<String, String> createRawJsonProducer() {

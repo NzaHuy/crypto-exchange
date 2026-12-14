@@ -49,7 +49,8 @@ class WalletFlywayMigrationIT extends AbstractWalletIT {
                         "ledger_entries",
                         "transactions",
                         "processed_events",
-                        "outbox_events");
+                        "outbox_events",
+                        "order_settlements");
 
         // Verify ledger_entries has NO updated_at column (immutability design)
         List<String> ledgerColumns =

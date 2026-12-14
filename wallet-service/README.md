@@ -38,7 +38,7 @@ Wallet Service implements a clean, event-driven architecture adhering to the **D
 flowchart TD
     subgraph Clients ["Upstream Services"]
         Trading["Trading Service (:8082)\n(Order Placement / Cancellation)"]
-        Settlement["Kafka Settlement Consumer\n(trade.executed)"]
+        Settlement["Kafka Settlement Consumer\n(trading.trades, trading.order-events)"]
         Gateway["API Gateway (:8080)\n(User Deposit / Withdrawal)"]
     end
 
@@ -95,8 +95,8 @@ In traditional finance and high-assurance cryptocurrency exchanges, balances are
   When two counterparties trade, balancing legs share the same `source_id` (the Trade Execution UUID):
   - Buyer: Base currency credited (`TRADE_CREDIT`), Quote currency held funds consumed (`HOLD_CONSUME`).
   - Seller: Base currency held funds consumed (`HOLD_CONSUME`), Quote currency credited (`TRADE_CREDIT`).
-  - Fee deduction: Booked via `FEE_DEBIT`.
-  Across the trade, economic inputs equal economic outputs ($\sum \Delta \text{Assets}_{\text{Buyer}} = \sum \Delta \text{Assets}_{\text{Seller}}$).
+  - Fee deduction: Booked via `FEE_DEBIT` against the received asset and offset by `FEE_CREDIT` in the exchange treasury.
+  For each asset, the total value change across both participants and the exchange treasury is zero.
 
 - **Exchange Treasury & Clearing Reconciliation**:
   For macroeconomic balance sheet balancing ($\sum \text{Debits} = \sum \text{Credits}$) on external operations (`DEPOSIT`, `WITHDRAWAL`, exchange revenue `FEE_DEBIT`), the system ledger associates offsetting entries to designated platform omnibus balance accounts (e.g., `SYSTEM_OMNIBUS_USER_ID = 00000000-0000-0000-0000-000000000000`), ensuring all entries link to valid account partitions via `fk_ledger_entries_balance`.
@@ -126,18 +126,21 @@ The `ledger_entries` table represents the immutable double-entry journal. Every 
 
 ## Ledger Entry Lifecycle & Matrix
 
-### The 8 Canonical Ledger Entry Types
+### Ledger entry types
 
 | Entry Type | Triggering Operation | Impact on `available` | Impact on `locked` | `source_type` | `source_id` |
 | :--- | :--- | :---: | :---: | :--- | :--- |
 | `DEPOSIT` | Confirmed blockchain / fiat deposit | $+\text{amount}$ | $0$ | `BLOCKCHAIN_TX` / `FIAT_GATEWAY` | Tx Hash / Provider ID |
 | `WITHDRAWAL` | Confirmed user withdrawal request | $-\text{amount}$ | $0$ | `WITHDRAWAL_REQUEST` | Transaction UUID |
 | `HOLD_PLACE` | New order placed by user | $-\text{amount}$ | $+\text{amount}$ | `ORDER` | Order UUID |
-| `HOLD_RELEASE` | Order cancelled, expired, or rejected | $+\text{amount}$ | $-\text{amount}$ | `ORDER` | Order UUID |
+| `HOLD_RELEASE` | Synchronous release of an order hold | $+\text{amount}$ | $-\text{amount}$ | `ORDER` | Order UUID |
+| `HOLD_RELEASE` | Kafka settlement releases a terminal order's residual hold | $+\text{amount}$ | $-\text{amount}$ | `ORDER_SETTLEMENT` | Order UUID |
+| `HOLD_RELEASE` | Price improvement on a partial fill | $+\text{amount}$ | $-\text{amount}$ | `TRADE` | Trade UUID |
 | `HOLD_CONSUME` | Order filled during trade match | $0$ | $-\text{amount}$ | `TRADE` | Trade UUID / Match ID |
 | `TRADE_CREDIT` | User receives asset from executed trade | $+\text{amount}$ | $0$ | `TRADE` | Trade UUID / Match ID |
 | `TRADE_DEBIT` | User gives up asset from executed trade | $-\text{amount}$ | $0$ | `TRADE` | Trade UUID / Match ID |
 | `FEE_DEBIT` | Trading / withdrawal fee deducted | $-\text{amount}$ | $0$ | `TRADE` / `WITHDRAWAL` | Trade / Tx UUID |
+| `FEE_CREDIT` | Exchange treasury receives a trading fee | $+\text{amount}$ | $0$ | `TRADE` | Trade UUID |
 
 ### Balance Flow Diagrams
 
@@ -206,7 +209,7 @@ Immutable, append-only double-entry financial journal.
 | `id` | `UUID` | `PRIMARY KEY NOT NULL` | Unique entry UUID v7 |
 | `user_id` | `UUID` | `NOT NULL` | User identifier |
 | `asset` | `VARCHAR(10)` | `NOT NULL` | Asset currency code |
-| `entry_type` | `VARCHAR(50)` | `NOT NULL CHECK (entry_type IN (...))` | One of the 8 canonical entry types |
+| `entry_type` | `VARCHAR(50)` | `NOT NULL CHECK (entry_type IN (...))` | Ledger movement classification |
 | `amount` | `NUMERIC(32,8)` | `NOT NULL CHECK (amount > 0)` | Transaction quantity (strictly positive) |
 | `direction` | `VARCHAR(10)` | `NOT NULL CHECK (direction IN ('CREDIT', 'DEBIT'))` | Accounting flow direction |
 | `balance_after` | `NUMERIC(32,8)` | `NOT NULL` | Snapshot of `available` balance post-transaction |
@@ -214,7 +217,7 @@ Immutable, append-only double-entry financial journal.
 | `source_type` | `VARCHAR(50)` | `NOT NULL` | Originating subsystem (`ORDER`, `TRADE`, `BLOCKCHAIN_TX`, etc.) |
 | `source_id` | `VARCHAR(100)` | `NOT NULL` | Identifier of source entity (Order UUID, Trade UUID, Tx Hash) |
 | `description` | `TEXT` | `NULL` | Human-readable audit description |
-| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT CURRENT_TIMESTAMP` | Immutability creation instant |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT CURRENT_TIMESTAMP` | Time the ledger entry was posted (UTC) |
 
 - **Foreign Key**: `CONSTRAINT fk_ledger_entries_balance FOREIGN KEY (user_id, asset) REFERENCES balances(user_id, asset)` prevents orphan journal entries.
 - **Immutability Trigger**:
@@ -254,18 +257,24 @@ Transactional Outbox pattern ensuring reliable asynchronous event publishing to 
 
 - **Partial Index**: `CREATE INDEX idx_outbox_events_pending ON outbox_events(created_at ASC) WHERE status = 'PENDING';` guarantees sub-millisecond polling queries regardless of table size.
 
+### 6. `order_settlements` Table
+
+Tracks cumulative settled quantity, reservation debits from trades, and the terminal cumulative fill quantity when known. Wallet updates this row within the transaction that posts journal entries and claims the event.
+
 ---
 
 ## Concurrency & Anti-Deadlock Strategies
 
 High-frequency trade settlement and concurrent deposit/hold operations present significant concurrency risks:
 
-### 1. Deterministic Multi-Asset Lock Ordering
-When an operation must acquire locks on multiple balance rows (e.g., swapping BTC and USDT during trade execution):
-- **Deadlock Risk**: Transaction 1 locks BTC then USDT; Transaction 2 locks USDT then BTC $\rightarrow$ cyclic lock dependency (deadlock).
-- **Rule**: Whenever multiple `balances` records are locked within the same database transaction, they **must always be acquired in strictly alphabetical order of their `asset` name** (`asset ASC`).
-  - Example: Always lock `BTC` before `ETH`, and `ETH` before `USDT`.
-  - This eliminates circular wait conditions, mathematically guaranteeing zero deadlocks across all concurrent settlement workers.
+### 1. Deterministic account lock ordering
+Settlement locks all affected balance rows in ascending `balances.id` order before posting journal entries. Receiving accounts are provisioned in a consistent owner and asset order before any balance locks are taken.
+
+The `wallet-settlement` consumer group reads committed events from `trading.trades` and `trading.order-events`. Each event's idempotency record and balance changes commit together. Processing failures are retried without advancing the offset past the failed record. Set `WALLET_SETTLEMENT_CONCURRENCY` to match the topic partition count per deployment. It defaults to six, matching the local Kafka topology.
+
+The two topics can arrive in either order. Cancellation and expiration events carry the order's cumulative filled quantity. A rejection signals zero fills and releases the reservation immediately. Wallet records that quantity in `order_settlements` and waits to release the residual hold until all preceding fills are settled. A terminal trade releases any unused reservation, including market buy excess and rounding residuals.
+
+For older BUY termination events, Wallet uses the reservation and settled fills to recover the original limit quantity when uniquely determined. For ambiguous historical limit orders it can release the reported quote amount, which may leave a rounding residual for reconciliation. An older market BUY expiration without a filled quantity or quote amount requires reconciliation before the consumer can advance past it.
 
 ### 2. Defense-in-Depth Constraint Enforcement
 Even in the event of an application logic bug or race condition attempting simultaneous overdrafts, the PostgreSQL database engine acts as the ultimate guardrail:
@@ -290,7 +299,7 @@ All integration tests inherit from [`AbstractWalletIT`](src/integrationTest/java
 ### Test Suites
 - **[`WalletFlywayMigrationIT`](src/integrationTest/java/com/cryptoexchange/wallet/WalletFlywayMigrationIT.java)**:
   - Validates successful execution of Flyway `V1__init.sql`.
-  - Verifies presence of all 5 tables, composite indexes (`uq_balances_user_asset`, `idx_ledger_entries_user_asset`), foreign keys (`fk_ledger_entries_balance`), triggers (`trg_ledger_entries_immutable`, `trg_ledger_entries_immutable_truncate`), and partial indexes.
+  - Verifies presence of the wallet tables, composite indexes (`uq_balances_user_asset`, `idx_ledger_entries_user_asset`), foreign keys (`fk_ledger_entries_balance`), triggers (`trg_ledger_entries_immutable`, `trg_ledger_entries_immutable_truncate`), and partial indexes.
 - **[`WalletFinancialConstraintsIT`](src/integrationTest/java/com/cryptoexchange/wallet/WalletFinancialConstraintsIT.java)**:
   - `fc01`: Negative available balance rejection.
   - `fc02`: Negative locked balance rejection.

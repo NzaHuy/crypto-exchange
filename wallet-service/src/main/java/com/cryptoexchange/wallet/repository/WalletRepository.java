@@ -2,10 +2,12 @@ package com.cryptoexchange.wallet.repository;
 
 import com.cryptoexchange.common.util.CursorUtils.DecodedCursor;
 import com.cryptoexchange.wallet.domain.Balance;
+import com.cryptoexchange.wallet.domain.BalanceAccount;
 import com.cryptoexchange.wallet.domain.LedgerDirection;
 import com.cryptoexchange.wallet.domain.LedgerEntry;
 import com.cryptoexchange.wallet.domain.LedgerEntryType;
 import com.cryptoexchange.wallet.domain.LedgerSourceType;
+import com.cryptoexchange.wallet.domain.OrderSettlement;
 import com.cryptoexchange.wallet.domain.Transaction;
 import com.cryptoexchange.wallet.domain.TransactionStatus;
 import com.cryptoexchange.wallet.domain.TransactionType;
@@ -15,6 +17,7 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -80,7 +83,7 @@ public class WalletRepository {
             SELECT id, user_id, asset, entry_type, amount, direction,
                    balance_after, locked_after, source_type, source_id, description, created_at
             FROM ledger_entries
-            WHERE source_type = 'ORDER' AND source_id = ? AND entry_type = ?
+            WHERE source_type = ? AND source_id = ? AND entry_type = ?
             LIMIT 1
             """;
 
@@ -217,7 +220,7 @@ public class WalletRepository {
      * @return Optional containing the existing HOLD_PLACE ledger entry if already reserved
      */
     public Optional<LedgerEntry> findHoldPlaceByOrderId(UUID orderId) {
-        return findOrderHoldByType(orderId, LedgerEntryType.HOLD_PLACE);
+        return findOrderHoldByType(orderId, LedgerSourceType.ORDER, LedgerEntryType.HOLD_PLACE);
     }
 
     /**
@@ -253,15 +256,23 @@ public class WalletRepository {
      * @return Optional containing the existing HOLD_RELEASE ledger entry if already released
      */
     public Optional<LedgerEntry> findHoldReleaseByOrderId(UUID orderId) {
-        return findOrderHoldByType(orderId, LedgerEntryType.HOLD_RELEASE);
+        return findOrderHoldByType(orderId, LedgerSourceType.ORDER, LedgerEntryType.HOLD_RELEASE);
     }
 
-    private Optional<LedgerEntry> findOrderHoldByType(UUID orderId, LedgerEntryType entryType) {
+    /** Finds the terminal release recorded by the settlement consumer. */
+    public Optional<LedgerEntry> findSettlementReleaseByOrderId(UUID orderId) {
+        return findOrderHoldByType(
+                orderId, LedgerSourceType.ORDER_SETTLEMENT, LedgerEntryType.HOLD_RELEASE);
+    }
+
+    private Optional<LedgerEntry> findOrderHoldByType(
+            UUID orderId, LedgerSourceType sourceType, LedgerEntryType entryType) {
         Objects.requireNonNull(orderId, "orderId must not be null");
         List<LedgerEntry> entries =
                 jdbcTemplate.query(
                         FIND_ORDER_HOLD_BY_TYPE_SQL,
                         LEDGER_ENTRY_ROW_MAPPER,
+                        sourceType.name(),
                         orderId.toString(),
                         entryType.name());
         return entries.isEmpty() ? Optional.empty() : Optional.of(entries.getFirst());
@@ -294,6 +305,95 @@ public class WalletRepository {
      */
     public List<Balance> findNonZeroBalances(UUID userId) {
         return jdbcTemplate.query(FIND_NON_ZERO_BALANCES_SQL, BALANCE_ROW_MAPPER, userId);
+    }
+
+    /** Claims an event in the same transaction as the financial mutations. */
+    public boolean claimEvent(UUID eventId, String consumerGroup) {
+        return jdbcTemplate.update(
+                        """
+                        INSERT INTO processed_events (event_id, consumer_group) VALUES (?, ?)
+                        ON CONFLICT DO NOTHING
+                        """,
+                        eventId.toString(),
+                        consumerGroup)
+                == 1;
+    }
+
+    /** Creates a receiving account if necessary without changing an existing account. */
+    public void ensureBalance(UUID id, BalanceAccount account) {
+        jdbcTemplate.update(
+                """
+                INSERT INTO balances (id, user_id, asset) VALUES (?, ?, ?)
+                ON CONFLICT (user_id, asset) DO NOTHING
+                """,
+                id,
+                account.userId(),
+                account.asset());
+    }
+
+    /** Locks existing accounts in ascending balance ID order before posting any ledger entries. */
+    public List<Balance> lockBalances(List<BalanceAccount> accounts) {
+        String pairs = String.join(", ", Collections.nCopies(accounts.size(), "(?, ?)"));
+        List<Object> parameters = new ArrayList<>();
+        for (BalanceAccount account : accounts) {
+            parameters.add(account.userId());
+            parameters.add(account.asset());
+        }
+        String sql =
+                "SELECT id, user_id, asset, available, locked, version, created_at, updated_at "
+                        + "FROM balances WHERE (user_id, asset) IN ("
+                        + pairs
+                        + ") ORDER BY id FOR UPDATE";
+        return jdbcTemplate.query(sql, BALANCE_ROW_MAPPER, parameters.toArray());
+    }
+
+    /** Applies a journal movement to a balance already locked by the current transaction. */
+    public Balance adjustLockedAccount(UUID id, BigDecimal availableDelta, BigDecimal lockedDelta) {
+        return jdbcTemplate.queryForObject(
+                """
+                UPDATE balances SET available = available + ?, locked = locked + ?,
+                    version = version + 1, updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+                RETURNING id, user_id, asset, available, locked, version, created_at, updated_at
+                """,
+                BALANCE_ROW_MAPPER,
+                availableDelta,
+                lockedDelta,
+                id);
+    }
+
+    /** Reads settlement progress for an order. */
+    public Optional<OrderSettlement> findOrderSettlement(UUID orderId) {
+        return jdbcTemplate
+                .query(
+                        """
+                        SELECT filled_quantity, hold_debited, terminal_quantity
+                        FROM order_settlements WHERE order_id = ?
+                        """,
+                        (rs, row) ->
+                                new OrderSettlement(
+                                        rs.getBigDecimal("filled_quantity"),
+                                        rs.getBigDecimal("hold_debited"),
+                                        rs.getBigDecimal("terminal_quantity")),
+                        orderId)
+                .stream()
+                .findFirst();
+    }
+
+    /** Updates settlement progress while the order's funding account is locked. */
+    public void saveOrderSettlement(UUID orderId, OrderSettlement settlement) {
+        jdbcTemplate.update(
+                """
+                INSERT INTO order_settlements (order_id, filled_quantity, hold_debited, terminal_quantity)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT (order_id) DO UPDATE SET filled_quantity = EXCLUDED.filled_quantity,
+                    hold_debited = EXCLUDED.hold_debited,
+                    terminal_quantity = EXCLUDED.terminal_quantity
+                """,
+                orderId,
+                settlement.filledQuantity(),
+                settlement.holdDebited(),
+                settlement.terminalQuantity());
     }
 
     /**

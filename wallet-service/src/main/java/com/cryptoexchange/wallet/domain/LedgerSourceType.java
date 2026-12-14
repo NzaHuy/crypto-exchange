@@ -4,5 +4,6 @@ package com.cryptoexchange.wallet.domain;
 public enum LedgerSourceType {
     TRANSACTION,
     ORDER,
+    ORDER_SETTLEMENT,
     TRADE
 }
