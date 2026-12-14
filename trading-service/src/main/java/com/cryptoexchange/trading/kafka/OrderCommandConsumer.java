@@ -5,12 +5,15 @@ import com.cryptoexchange.common.command.OrderCommand;
 import com.cryptoexchange.common.command.PlaceOrderCommand;
 import com.cryptoexchange.common.constant.KafkaTopicConstants;
 import com.cryptoexchange.common.enums.CancellationReason;
+import com.cryptoexchange.common.enums.ErrorCode;
 import com.cryptoexchange.common.enums.OrderSide;
 import com.cryptoexchange.common.enums.OrderStatus;
 import com.cryptoexchange.common.enums.OrderType;
 import com.cryptoexchange.common.enums.TimeInForce;
 import com.cryptoexchange.common.event.OrderAcceptedEvent;
 import com.cryptoexchange.common.event.OrderCancelledEvent;
+import com.cryptoexchange.common.event.OrderExpiredEvent;
+import com.cryptoexchange.common.event.OrderRejectedEvent;
 import com.cryptoexchange.common.event.OrderTriggeredEvent;
 import com.cryptoexchange.common.event.TradeExecutedEvent;
 import com.cryptoexchange.common.model.Symbol;
@@ -30,10 +33,14 @@ import com.cryptoexchange.trading.snapshot.SnapshotService;
 import jakarta.annotation.PreDestroy;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -42,7 +49,9 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Collectors;
 import org.apache.kafka.clients.consumer.Consumer;
@@ -63,9 +72,11 @@ import org.springframework.stereotype.Component;
 /**
  * Kafka consumer coordinator for incoming trading commands.
  *
- * <p>Enforces strict Price-Time Priority by processing order commands per symbol. Manages recovery
- * lifecycle (RECOVERY vs ACTIVE), seeks Kafka consumer partitions to snapshotOffset + 1 on startup,
- * suppresses outgoing domain events during replay, and triggers periodic snapshots.
+ * <p>Enforces strict Price-Time Priority by processing order commands per symbol with one consumer
+ * thread per partition. Manages recovery lifecycle (RECOVERY vs ACTIVE), seeks Kafka consumer
+ * partitions to snapshotOffset + 1 on startup, suppresses outgoing domain events during replay,
+ * deduplicates at-least-once command deliveries, awaits broker acknowledgments before committing
+ * offsets, and triggers periodic snapshots.
  */
 @Component
 public class OrderCommandConsumer implements ConsumerSeekAware {
@@ -79,6 +90,8 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
     private final TradingPairRepository tradingPairRepository;
     private final ConsumerFactory<String, OrderCommand> consumerFactory;
     private final long snapshotInterval;
+    private final Duration sendTimeout;
+    private final int dedupCacheSize;
 
     private final ConcurrentHashMap<Symbol, MatchingEngine> engines = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Symbol, Long> engineSnapshotOffsets = new ConcurrentHashMap<>();
@@ -94,6 +107,10 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
             new ConcurrentHashMap<>();
     private final ConcurrentHashMap<TopicPartition, Boolean> partitionCaughtUp =
             new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Integer, PendingPublish> pendingPublishByPartition =
+            new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Integer, Set<UUID>> partitionProcessedCommandIds =
+            new ConcurrentHashMap<>();
     private final Set<CompletableFuture<Void>> inFlightSnapshots = ConcurrentHashMap.newKeySet();
 
     private volatile EngineLifecycleState state = EngineLifecycleState.RECOVERY;
@@ -107,7 +124,9 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
             KafkaTemplate<String, Object> kafkaTemplate,
             TradingPairRepository tradingPairRepository,
             ConsumerFactory<String, OrderCommand> consumerFactory,
-            @Value("${trading.snapshot.interval-commands:10000}") long snapshotInterval) {
+            @Value("${trading.snapshot.interval-commands:10000}") long snapshotInterval,
+            @Value("${trading.kafka.consumer.send-timeout:5s}") Duration sendTimeout,
+            @Value("${trading.kafka.consumer.dedup-cache-size:10000}") int dedupCacheSize) {
         this.snapshotService =
                 Objects.requireNonNull(snapshotService, "snapshotService must not be null");
         this.readinessIndicator =
@@ -116,6 +135,11 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
         this.tradingPairRepository = tradingPairRepository;
         this.consumerFactory = consumerFactory;
         this.snapshotInterval = Math.max(1L, snapshotInterval);
+        this.sendTimeout =
+                (sendTimeout != null && !sendTimeout.isNegative() && !sendTimeout.isZero())
+                        ? sendTimeout
+                        : Duration.ofSeconds(5);
+        this.dedupCacheSize = Math.max(1, dedupCacheSize);
     }
 
     public EngineLifecycleState getState() {
@@ -184,8 +208,10 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
         log.info("Partitions assigned: {}", assignments.keySet());
         this.state = EngineLifecycleState.RECOVERY;
         this.readinessIndicator.setReady(false, "RECOVERY: Engine is recovering state from Kafka");
-        this.partitionWatermarks.clear();
-        this.partitionCaughtUp.clear();
+        for (TopicPartition tp : assignments.keySet()) {
+            this.partitionWatermarks.remove(tp);
+            this.partitionCaughtUp.remove(tp);
+        }
         this.highWatermark.set(-1L);
 
         // Reset any existing in-memory engine state for the newly assigned partitions so a live
@@ -254,6 +280,22 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
         initializeWatermarksOnAssignment(assignments.keySet(), partitionResumeOffsets);
     }
 
+    @Override
+    public void onPartitionsRevoked(Collection<TopicPartition> partitions) {
+        if (partitions == null || partitions.isEmpty()) {
+            return;
+        }
+        log.info("Partitions revoked: {}", partitions);
+        awaitInFlightSnapshots();
+        for (TopicPartition tp : partitions) {
+            partitionWatermarks.remove(tp);
+            partitionCaughtUp.remove(tp);
+        }
+        Set<Integer> revokedPartitionIds =
+                partitions.stream().map(TopicPartition::partition).collect(Collectors.toSet());
+        resetStateForPartitions(revokedPartitionIds);
+    }
+
     private Set<Symbol> resetStateForPartitions(Set<Integer> partitionIds) {
         Set<Symbol> resetSymbols = new HashSet<>();
         if (partitionIds.isEmpty()) {
@@ -262,12 +304,13 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
         for (Integer partitionId : partitionIds) {
             partitionLatestOffsets.remove(partitionId);
             partitionCommandCounts.remove(partitionId);
+            pendingPublishByPartition.remove(partitionId);
+            partitionProcessedCommandIds.remove(partitionId);
         }
         for (Symbol symbol : List.copyOf(engines.keySet())) {
-            int ownerPartition =
-                    enginePartitions.getOrDefault(
-                            symbol, engineSnapshotPartitions.getOrDefault(symbol, 0));
-            if (partitionIds.contains(ownerPartition)) {
+            Integer ownerPartition =
+                    enginePartitions.getOrDefault(symbol, engineSnapshotPartitions.get(symbol));
+            if (ownerPartition != null && partitionIds.contains(ownerPartition)) {
                 engines.remove(symbol);
                 engineSnapshotOffsets.remove(symbol);
                 engineSnapshotPartitions.remove(symbol);
@@ -318,7 +361,7 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
 
     @KafkaListener(
             topics = KafkaTopicConstants.ORDER_COMMANDS,
-            groupId = "${spring.kafka.consumer.group-id:matching-engine-group}",
+            groupId = "${spring.kafka.consumer.group-id:matching-engine}",
             containerFactory = "orderCommandKafkaListenerContainerFactory")
     public void onMessage(
             ConsumerRecord<String, OrderCommand> record,
@@ -354,18 +397,46 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
             return;
         }
 
-        // If this record is strictly past the recovery watermark (e.g. a live order arriving after
-        // the trailing historical record went to .DLT), transition to ACTIVE before processing so
-        // its live domain events are not suppressed.
+        // If this record is strictly past the recovery watermark, transition to ACTIVE before
+        // processing so its live domain events are not suppressed.
         maybeTransitionToActiveOnLiveOffset(partition, offset);
 
         boolean publishEvents = isPartitionActive(partition);
 
-        // Process while still in RECOVERY if this partition is still replaying; transition to
-        // ACTIVE happens strictly AFTER processing so replayed commands never emit duplicate
-        // events.
-        processCommand(command, publishEvents);
+        PendingPublish pending = pendingPublishByPartition.get(record.partition());
+        if (pending != null && pending.offset == offset) {
+            // Retry of a previously executed command whose output publish failed: do NOT re-run
+            // MatchingEngine (in-memory book is already mutated), only finish publishing events.
+            publishPendingEvents(pending);
+            pendingPublishByPartition.remove(record.partition());
+        } else {
+            if (isDuplicateCommand(record.partition(), command)) {
+                log.info(
+                        "Skipping duplicate command {} (orderId={}) at partition {} offset {}",
+                        command.commandId(),
+                        command.orderId(),
+                        record.partition(),
+                        offset);
+                recordProcessedCommandId(record.partition(), command.commandId());
+                this.lastProcessedOffset.set(offset);
+                acknowledge(ack);
+                maybeTransitionToActive(partition, offset);
+                return;
+            }
 
+            // Process while still in RECOVERY if this partition is still replaying; transition to
+            // ACTIVE happens strictly AFTER processing so replayed commands never emit duplicate
+            // events.
+            List<OutboundEvent> outboundEvents = executeCommand(command, publishEvents);
+            if (publishEvents && kafkaTemplate != null && !outboundEvents.isEmpty()) {
+                PendingPublish newPending = new PendingPublish(offset, outboundEvents);
+                pendingPublishByPartition.put(record.partition(), newPending);
+                publishPendingEvents(newPending);
+                pendingPublishByPartition.remove(record.partition());
+            }
+        }
+
+        recordProcessedCommandId(record.partition(), command.commandId());
         this.enginePartitions.put(command.symbol(), record.partition());
         this.engineLatestOffsets.put(command.symbol(), offset);
         this.partitionLatestOffsets.put(record.partition(), offset);
@@ -396,18 +467,14 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
         }
         try {
             Map<TopicPartition, Long> endOffsets = consumer.endOffsets(partitions);
-            boolean caughtUp = true;
             for (TopicPartition tp : partitions) {
                 long endOffset = endOffsets.getOrDefault(tp, 0L);
                 long position = consumer.position(tp);
                 partitionWatermarks.putIfAbsent(tp, endOffset);
                 boolean partitionDone = position >= endOffset;
                 partitionCaughtUp.put(tp, partitionDone);
-                if (!partitionDone) {
-                    caughtUp = false;
-                }
             }
-            if (caughtUp) {
+            if (allAssignedPartitionsCaughtUp()) {
                 transitionToActive("ACTIVE: Engine caught up on idle container");
             }
         } catch (Exception e) {
@@ -506,27 +573,113 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
         }
     }
 
+    private boolean isDuplicateCommand(int partition, OrderCommand command) {
+        Set<UUID> seen = partitionProcessedCommandIds.get(partition);
+        if (seen != null && command.commandId() != null && seen.contains(command.commandId())) {
+            return true;
+        }
+        if (command instanceof PlaceOrderCommand placeCmd) {
+            MatchingEngine engine = engines.get(placeCmd.symbol());
+            return engine != null && engine.containsOrder(placeCmd.orderId());
+        }
+        return false;
+    }
+
+    private void recordProcessedCommandId(int partition, UUID commandId) {
+        if (commandId == null) {
+            return;
+        }
+        Set<UUID> seen =
+                partitionProcessedCommandIds.computeIfAbsent(
+                        partition, ignored -> createBoundedDedupSet(dedupCacheSize));
+        seen.add(commandId);
+    }
+
+    private static Set<UUID> createBoundedDedupSet(int maxSize) {
+        return Collections.newSetFromMap(
+                new LinkedHashMap<>(Math.min(maxSize, 1024), 0.75f, true) {
+                    @Override
+                    protected boolean removeEldestEntry(Map.Entry<UUID, Boolean> eldest) {
+                        return size() > maxSize;
+                    }
+                });
+    }
+
     public void processCommand(OrderCommand command) {
         processCommand(command, this.state == EngineLifecycleState.ACTIVE);
     }
 
     public void processCommand(OrderCommand command, boolean publishEvents) {
+        List<OutboundEvent> outboundEvents = executeCommand(command, publishEvents);
+        if (publishEvents && kafkaTemplate != null && !outboundEvents.isEmpty()) {
+            publishPendingEvents(new PendingPublish(-1L, outboundEvents));
+        }
+    }
+
+    private List<OutboundEvent> executeCommand(OrderCommand command, boolean buildEvents) {
         MatchingEngine engine = getOrCreateEngine(command.symbol());
 
         if (command instanceof PlaceOrderCommand placeCmd) {
             long internalOrderId = engine.nextOrderSequence();
             Order order = toOrder(placeCmd, internalOrderId);
-            MatchResult result = engine.processOrder(order);
+            MatchResult result;
+            try {
+                result = engine.processOrder(order, placeCmd.traceId());
+            } catch (IllegalArgumentException ex) {
+                if (placeCmd.type() == OrderType.STOP_LIMIT) {
+                    log.info(
+                            "Rejecting STOP_LIMIT order {} on {}: {}",
+                            placeCmd.orderId(),
+                            placeCmd.symbol(),
+                            ex.getMessage());
+                    if (!buildEvents) {
+                        return List.of();
+                    }
+                    return List.of(
+                            buildOrderRejectedEvent(
+                                    placeCmd, placeCmd.quantity(), ex.getMessage()));
+                }
+                throw ex;
+            }
 
-            if (publishEvents) {
-                publishEvents(placeCmd, result);
+            if (!buildEvents) {
+                return List.of();
             }
-        } else if (command instanceof CancelOrderCommand cancelCmd) {
-            Order cancelled = engine.cancelOrder(cancelCmd.orderId());
-            if (publishEvents && cancelled != null) {
-                publishCancelEvent(cancelCmd, cancelled);
-            }
+            return buildPlaceOrderEvents(placeCmd, result);
         }
+
+        if (command instanceof CancelOrderCommand cancelCmd) {
+            Order existing = engine.findOrder(cancelCmd.orderId());
+            if (existing == null) {
+                log.info(
+                        "Ignoring cancel for order {} on {}: order not found in active or stop book",
+                        cancelCmd.orderId(),
+                        cancelCmd.symbol());
+                return List.of();
+            }
+            if (!existing.getUserId().equals(cancelCmd.userId())) {
+                log.warn(
+                        "Ignoring cancel for order {} on {}: user {} does not own order",
+                        cancelCmd.orderId(),
+                        cancelCmd.symbol(),
+                        cancelCmd.userId());
+                return List.of();
+            }
+            Order cancelled = engine.cancelOrder(cancelCmd.orderId());
+            if (!buildEvents || cancelled == null) {
+                return List.of();
+            }
+            return List.of(
+                    buildOrderCancelledEvent(
+                            cancelCmd.symbol(),
+                            cancelCmd.timestamp(),
+                            cancelCmd.traceId(),
+                            cancelled,
+                            "cancelled",
+                            CancellationReason.USER_REQUESTED));
+        }
+
+        return List.of();
     }
 
     private static Order toOrder(PlaceOrderCommand placeCmd, long internalOrderId) {
@@ -575,13 +728,15 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
                 timestamp);
     }
 
-    private void publishEvents(PlaceOrderCommand command, MatchResult result) {
-        if (kafkaTemplate == null) {
-            return;
-        }
+    private List<OutboundEvent> buildPlaceOrderEvents(
+            PlaceOrderCommand command, MatchResult result) {
+        List<OutboundEvent> events = new ArrayList<>();
+        String key = command.symbol().value();
+        Order taker = result.takerOrder();
 
-        // 1. OrderAcceptedEvent for resting orders
-        if (result.restedOnBook() || result.takerOrder().isStopLimit()) {
+        // 1. OrderAcceptedEvent only for resting limit orders or untriggered stop-limit orders
+        if (result.restedOnBook()
+                || (taker.isStopLimit() && taker.getStatus() == OrderStatus.UNTRIGGERED)) {
             UUID eventId =
                     deterministicEventId(
                             command.symbol(), "accepted", command.orderId().toString());
@@ -600,48 +755,94 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
                             command.quantity(),
                             command.timeInForce() != null ? command.timeInForce() : TimeInForce.GTC,
                             command.stopPrice(),
-                            result.takerOrder().getStatus());
-            kafkaTemplate.send(
-                    KafkaTopicConstants.ORDER_EVENTS, command.symbol().value(), acceptedEvent);
+                            taker.getStatus());
+            events.add(new OutboundEvent(KafkaTopicConstants.ORDER_EVENTS, key, acceptedEvent));
         }
 
         // 2. TradeExecutedEvents
         for (TradeExecutedEvent trade : result.trades()) {
-            kafkaTemplate.send(KafkaTopicConstants.TRADES, command.symbol().value(), trade);
+            events.add(new OutboundEvent(KafkaTopicConstants.TRADES, key, trade));
         }
 
         // 3. OrderTriggeredEvents
         for (OrderTriggeredEvent triggered : result.triggeredEvents()) {
-            kafkaTemplate.send(
-                    KafkaTopicConstants.ORDER_EVENTS, command.symbol().value(), triggered);
+            events.add(new OutboundEvent(KafkaTopicConstants.ORDER_EVENTS, key, triggered));
         }
 
         // 4. Cancelled makers from Self-Trade Prevention
         for (Order cancelledMaker : result.cancelledMakers()) {
-            publishOrderCancelled(
-                    command.symbol(),
-                    command.timestamp(),
-                    command.traceId(),
-                    cancelledMaker,
-                    "stp-cancel",
-                    CancellationReason.SELF_TRADE_PREVENTION);
+            events.add(
+                    buildOrderCancelledEvent(
+                            command.symbol(),
+                            command.timestamp(),
+                            command.traceId(),
+                            cancelledMaker,
+                            "stp-cancel",
+                            CancellationReason.SELF_TRADE_PREVENTION));
         }
+
+        // 5. Terminal taker outcomes: EXPIRED (IOC / partial MARKET) or REJECTED (FOK / MARKET)
+        if (taker.getStatus() == OrderStatus.EXPIRED) {
+            events.add(buildOrderExpiredEvent(command, taker));
+        } else if (taker.getStatus() == OrderStatus.REJECTED) {
+            BigDecimal remainingQty = FixedPoint.toBigDecimal(taker.getRemainingQuantity());
+            String reason =
+                    (command.type() == OrderType.MARKET)
+                            ? "Market order rejected: no opposing liquidity within slippage collar"
+                            : "FOK order rejected: insufficient opposing liquidity";
+            events.add(buildOrderRejectedEvent(command, remainingQty, reason));
+        }
+
+        return events;
     }
 
-    private void publishCancelEvent(CancelOrderCommand command, Order cancelled) {
-        if (kafkaTemplate == null) {
-            return;
-        }
-        publishOrderCancelled(
-                command.symbol(),
-                command.timestamp(),
-                command.traceId(),
-                cancelled,
-                "cancelled",
-                CancellationReason.USER_REQUESTED);
+    private OutboundEvent buildOrderExpiredEvent(PlaceOrderCommand command, Order taker) {
+        UUID eventId =
+                deterministicEventId(command.symbol(), "expired", command.orderId().toString());
+        BigDecimal remainingQty = FixedPoint.toBigDecimal(taker.getRemainingQuantity());
+        BigDecimal quoteAmount =
+                computeBuyQuoteAmount(command.side(), command.price(), remainingQty);
+        OrderExpiredEvent expiredEvent =
+                new OrderExpiredEvent(
+                        eventId,
+                        command.timestamp(),
+                        command.traceId(),
+                        command.orderId(),
+                        command.userId(),
+                        command.symbol(),
+                        command.side(),
+                        command.price(),
+                        remainingQty,
+                        quoteAmount);
+        return new OutboundEvent(
+                KafkaTopicConstants.ORDER_EVENTS, command.symbol().value(), expiredEvent);
     }
 
-    private void publishOrderCancelled(
+    private OutboundEvent buildOrderRejectedEvent(
+            PlaceOrderCommand command, BigDecimal remainingQty, String reasonMessage) {
+        UUID eventId =
+                deterministicEventId(command.symbol(), "rejected", command.orderId().toString());
+        BigDecimal quoteAmount =
+                computeBuyQuoteAmount(command.side(), command.price(), remainingQty);
+        OrderRejectedEvent rejectedEvent =
+                new OrderRejectedEvent(
+                        eventId,
+                        command.timestamp(),
+                        command.traceId(),
+                        command.orderId(),
+                        command.userId(),
+                        command.symbol(),
+                        command.side(),
+                        command.price(),
+                        remainingQty,
+                        quoteAmount,
+                        ErrorCode.INVALID_INPUT,
+                        reasonMessage);
+        return new OutboundEvent(
+                KafkaTopicConstants.ORDER_EVENTS, command.symbol().value(), rejectedEvent);
+    }
+
+    private OutboundEvent buildOrderCancelledEvent(
             Symbol symbol,
             Instant timestamp,
             String traceId,
@@ -653,11 +854,7 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
         BigDecimal priceBd = FixedPoint.toBigDecimal(cancelled.getPrice());
         BigDecimal remainingQtyBd = FixedPoint.toBigDecimal(cancelled.getRemainingQuantity());
         BigDecimal quoteAmountBd =
-                (cancelled.getSide() == OrderSide.BUY)
-                        ? FixedPoint.toBigDecimal(
-                                FixedPoint.multiply(
-                                        cancelled.getPrice(), cancelled.getRemainingQuantity()))
-                        : null;
+                computeBuyQuoteAmount(cancelled.getSide(), priceBd, remainingQtyBd);
         OrderCancelledEvent cancelledEvent =
                 new OrderCancelledEvent(
                         eventId,
@@ -671,7 +868,46 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
                         remainingQtyBd,
                         quoteAmountBd,
                         reason);
-        kafkaTemplate.send(KafkaTopicConstants.ORDER_EVENTS, symbol.value(), cancelledEvent);
+        return new OutboundEvent(KafkaTopicConstants.ORDER_EVENTS, symbol.value(), cancelledEvent);
+    }
+
+    private static BigDecimal computeBuyQuoteAmount(
+            OrderSide side, BigDecimal price, BigDecimal remainingQty) {
+        if (side != OrderSide.BUY || price == null || remainingQty == null) {
+            return null;
+        }
+        return FixedPoint.toBigDecimal(
+                FixedPoint.multiply(
+                        FixedPoint.fromBigDecimal(price), FixedPoint.fromBigDecimal(remainingQty)));
+    }
+
+    private void publishPendingEvents(PendingPublish pending) {
+        while (pending.nextIndex < pending.events.size()) {
+            OutboundEvent event = pending.events.get(pending.nextIndex);
+            try {
+                CompletableFuture<?> future =
+                        kafkaTemplate.send(event.topic(), event.key(), event.payload());
+                if (future != null) {
+                    future.get(sendTimeout.toMillis(), TimeUnit.MILLISECONDS);
+                }
+                pending.nextIndex++;
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(
+                        "Interrupted while publishing output event to "
+                                + event.topic()
+                                + " at offset "
+                                + pending.offset,
+                        ex);
+            } catch (ExecutionException | TimeoutException ex) {
+                throw new IllegalStateException(
+                        "Failed to publish output event to "
+                                + event.topic()
+                                + " at offset "
+                                + pending.offset,
+                        ex);
+            }
+        }
     }
 
     private static UUID deterministicEventId(Symbol symbol, String eventType, String entityId) {
@@ -744,6 +980,20 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
             CompletableFuture.allOf(pending).get(SHUTDOWN_ASYNC_WAIT_SECONDS, TimeUnit.SECONDS);
         } catch (Exception e) {
             log.warn("Timed out or interrupted awaiting async snapshots: {}", e.getMessage());
+        }
+    }
+
+    private record OutboundEvent(String topic, String key, Object payload) {}
+
+    private static final class PendingPublish {
+        private final long offset;
+        private final List<OutboundEvent> events;
+        private int nextIndex;
+
+        private PendingPublish(long offset, List<OutboundEvent> events) {
+            this.offset = offset;
+            this.events = events;
+            this.nextIndex = 0;
         }
     }
 }

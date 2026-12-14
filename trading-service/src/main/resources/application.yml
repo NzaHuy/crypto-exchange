@@ -30,7 +30,7 @@ spring:
       observation-enabled: true
       ack-mode: manual_immediate
     consumer:
-      group-id: ${KAFKA_CONSUMER_GROUP_ID:matching-engine-group}
+      group-id: ${KAFKA_CONSUMER_GROUP_ID:matching-engine}
       auto-offset-reset: earliest
       enable-auto-commit: false
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
@@ -41,10 +41,20 @@ spring:
         spring.json.use.type.headers: false
         spring.json.value.default.type: com.cryptoexchange.common.command.OrderCommand
     producer:
+      acks: all
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
       value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+      properties:
+        enable.idempotence: true
 
 trading:
+  kafka:
+    consumer:
+      concurrency: ${MATCHING_ENGINE_CONCURRENCY:6}
+      send-timeout: ${MATCHING_ENGINE_SEND_TIMEOUT:5s}
+      retry-initial-interval: ${MATCHING_ENGINE_RETRY_INITIAL_INTERVAL:100ms}
+      retry-max-interval: ${MATCHING_ENGINE_RETRY_MAX_INTERVAL:5s}
+      dedup-cache-size: ${MATCHING_ENGINE_DEDUP_CACHE_SIZE:10000}
   wallet-service:
     base-url: ${WALLET_SERVICE_URL:http://localhost:8083}
     connect-timeout: ${WALLET_CONNECT_TIMEOUT:1s}

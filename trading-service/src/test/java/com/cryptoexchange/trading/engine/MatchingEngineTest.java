@@ -2104,4 +2104,66 @@ class MatchingEngineTest {
             assertThat(result.triggeredEvents().get(1).side()).isEqualTo(OrderSide.SELL);
         }
     }
+
+    @Nested
+    @DisplayName("traceId propagation and external order lookup")
+    class TraceAndLookupTests {
+
+        @Test
+        @DisplayName("propagates traceId into TradeExecutedEvent and OrderTriggeredEvent")
+        void propagatesTraceIdIntoTradeAndTriggeredEvents() {
+            UUID stopUser = UUID.randomUUID();
+            UUID stopExtId = UUID.randomUUID();
+            Order stopBuy =
+                    Order.stopLimit(
+                            10L,
+                            stopExtId,
+                            stopUser,
+                            SYMBOL,
+                            OrderSide.BUY,
+                            51_000 * FixedPoint.SCALE,
+                            50_000 * FixedPoint.SCALE,
+                            FixedPoint.SCALE,
+                            100L);
+            engine.processOrder(stopBuy, "trace-stop");
+
+            assertThat(engine.containsOrder(stopExtId)).isTrue();
+            assertThat(engine.findOrder(stopExtId)).isSameAs(stopBuy);
+
+            Order makerAsk =
+                    createOrder(
+                            1L,
+                            UUID.randomUUID(),
+                            OrderSide.SELL,
+                            50_000 * FixedPoint.SCALE,
+                            FixedPoint.SCALE,
+                            TimeInForce.GTC,
+                            OrderStatus.NEW,
+                            200L);
+            engine.processOrder(makerAsk, "trace-maker");
+            assertThat(engine.containsOrder(makerAsk.getExternalOrderId())).isTrue();
+            assertThat(engine.findOrder(makerAsk.getExternalOrderId())).isSameAs(makerAsk);
+
+            Order takerBuy =
+                    createOrder(
+                            2L,
+                            UUID.randomUUID(),
+                            OrderSide.BUY,
+                            50_000 * FixedPoint.SCALE,
+                            FixedPoint.SCALE,
+                            TimeInForce.GTC,
+                            OrderStatus.NEW,
+                            300L);
+            MatchResult result = engine.processOrder(takerBuy, "trace-taker-42");
+
+            assertThat(result.trades()).hasSize(1);
+            assertThat(result.trades().get(0).traceId()).isEqualTo("trace-taker-42");
+            assertThat(result.triggeredEvents()).hasSize(1);
+            assertThat(result.triggeredEvents().get(0).traceId()).isEqualTo("trace-taker-42");
+            assertThat(engine.containsOrder(makerAsk.getExternalOrderId())).isFalse();
+            assertThat(engine.findOrder(makerAsk.getExternalOrderId())).isNull();
+            assertThat(engine.containsOrder(null)).isFalse();
+            assertThat(engine.findOrder(null)).isNull();
+        }
+    }
 }
