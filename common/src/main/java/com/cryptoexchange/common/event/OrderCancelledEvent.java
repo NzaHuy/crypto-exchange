@@ -29,6 +29,7 @@ import java.util.UUID;
  * @param price order price (null for pure MARKET orders)
  * @param remainingQuantity remaining unfilled quantity to be released in wallet
  * @param quoteAmount held quote currency amount to release (for BUY orders); null if not applicable
+ * @param filledQuantity total base quantity filled before termination; null in legacy events
  * @param reason typed reason for cancellation
  */
 public record OrderCancelledEvent(
@@ -43,7 +44,8 @@ public record OrderCancelledEvent(
         @NotNull @PositiveOrZero @JsonFormat(shape = JsonFormat.Shape.STRING)
                 BigDecimal remainingQuantity,
         @PositiveOrZero @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal quoteAmount,
-        @NotNull CancellationReason reason)
+        @NotNull CancellationReason reason,
+        @PositiveOrZero @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal filledQuantity)
         implements DomainEvent, OrderTerminationEvent {
 
     /** Compact constructor enforcing cancellation invariants. */
@@ -57,6 +59,9 @@ public record OrderCancelledEvent(
         Objects.requireNonNull(remainingQuantity, "remainingQuantity must not be null");
         Objects.requireNonNull(reason, "reason must not be null");
 
+        if (filledQuantity != null && filledQuantity.signum() < 0) {
+            throw new IllegalArgumentException("filledQuantity must not be negative");
+        }
         if (remainingQuantity.signum() < 0) {
             throw new IllegalArgumentException("remainingQuantity must not be negative");
         }
@@ -66,6 +71,34 @@ public record OrderCancelledEvent(
         if (quoteAmount != null && quoteAmount.signum() < 0) {
             throw new IllegalArgumentException("quoteAmount must not be negative when specified");
         }
+    }
+
+    /** Creates a termination event without a cumulative fill, as in the original event format. */
+    public OrderCancelledEvent(
+            UUID eventId,
+            Instant timestamp,
+            String traceId,
+            UUID orderId,
+            UUID userId,
+            Symbol symbol,
+            OrderSide side,
+            BigDecimal price,
+            BigDecimal remainingQuantity,
+            BigDecimal quoteAmount,
+            CancellationReason reason) {
+        this(
+                eventId,
+                timestamp,
+                traceId,
+                orderId,
+                userId,
+                symbol,
+                side,
+                price,
+                remainingQuantity,
+                quoteAmount,
+                reason,
+                null);
     }
 
     /** Convenience constructor accepting symbol as String. */

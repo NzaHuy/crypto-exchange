@@ -9,5 +9,6 @@ public enum LedgerEntryType {
     HOLD_CONSUME,
     TRADE_DEBIT,
     TRADE_CREDIT,
-    FEE_DEBIT
+    FEE_DEBIT,
+    FEE_CREDIT
 }

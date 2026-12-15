@@ -24,6 +24,7 @@ import com.cryptoexchange.wallet.domain.LedgerDirection;
 import com.cryptoexchange.wallet.domain.LedgerEntry;
 import com.cryptoexchange.wallet.domain.LedgerEntryType;
 import com.cryptoexchange.wallet.domain.LedgerSourceType;
+import com.cryptoexchange.wallet.domain.OrderSettlement;
 import com.cryptoexchange.wallet.domain.Transaction;
 import com.cryptoexchange.wallet.domain.TransactionStatus;
 import com.cryptoexchange.wallet.domain.TransactionType;
@@ -1050,6 +1051,46 @@ class WalletServiceTest {
         assertThatThrownBy(() -> walletService.reserve(request))
                 .isInstanceOf(InsufficientBalanceException.class);
 
+        verify(walletRepository, never()).insertLedgerEntry(any());
+    }
+
+    @Test
+    void release_afterAmbiguousLegacySettlementRejectsAdditionalRelease() {
+        UUID userId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        BigDecimal reserved = BigDecimal.TEN;
+        BigDecimal released = new BigDecimal("2");
+        Instant now = Instant.now();
+        Balance balance =
+                new Balance(
+                        UUID.randomUUID(),
+                        userId,
+                        "USDT",
+                        released,
+                        reserved.subtract(released),
+                        2L,
+                        now,
+                        now);
+        when(walletRepository.findHoldPlaceByOrderId(orderId))
+                .thenReturn(Optional.of(buildHoldPlace(userId, orderId, "USDT", reserved)));
+        when(walletRepository.findBalance(userId, "USDT")).thenReturn(Optional.of(balance));
+        when(walletRepository.findOrderSettlement(orderId))
+                .thenReturn(
+                        Optional.of(
+                                new OrderSettlement(BigDecimal.ZERO, BigDecimal.ZERO, null, true)));
+
+        assertThatThrownBy(
+                        () ->
+                                walletService.release(
+                                        new ReleaseBalanceRequest(
+                                                userId, orderId, "USDT", released)))
+                .isInstanceOfSatisfying(
+                        BusinessException.class,
+                        ex ->
+                                assertThat(ex.getErrorCode())
+                                        .isEqualTo(ErrorCode.CONCURRENT_MODIFICATION));
+
+        verify(walletRepository, never()).releaseBalanceOptimistic(any(), any(), any(), eq(2L));
         verify(walletRepository, never()).insertLedgerEntry(any());
     }
 

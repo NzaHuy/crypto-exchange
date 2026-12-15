@@ -3,6 +3,7 @@ package com.cryptoexchange.wallet.repository;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.verify;
@@ -10,10 +11,12 @@ import static org.mockito.Mockito.when;
 
 import com.cryptoexchange.common.util.CursorUtils.DecodedCursor;
 import com.cryptoexchange.wallet.domain.Balance;
+import com.cryptoexchange.wallet.domain.BalanceAccount;
 import com.cryptoexchange.wallet.domain.LedgerDirection;
 import com.cryptoexchange.wallet.domain.LedgerEntry;
 import com.cryptoexchange.wallet.domain.LedgerEntryType;
 import com.cryptoexchange.wallet.domain.LedgerSourceType;
+import com.cryptoexchange.wallet.domain.OrderSettlement;
 import com.cryptoexchange.wallet.domain.Transaction;
 import com.cryptoexchange.wallet.domain.TransactionStatus;
 import com.cryptoexchange.wallet.domain.TransactionType;
@@ -604,6 +607,7 @@ class WalletRepositoryTest {
         when(jdbcTemplate.query(
                         anyString(),
                         any(RowMapper.class),
+                        eq("ORDER"),
                         eq(orderId.toString()),
                         eq("HOLD_PLACE")))
                 .thenReturn(List.of(entry));
@@ -621,6 +625,7 @@ class WalletRepositoryTest {
         when(jdbcTemplate.query(
                         anyString(),
                         any(RowMapper.class),
+                        eq("ORDER"),
                         eq(orderId.toString()),
                         eq("HOLD_PLACE")))
                 .thenReturn(List.of());
@@ -710,6 +715,7 @@ class WalletRepositoryTest {
         when(jdbcTemplate.query(
                         anyString(),
                         any(RowMapper.class),
+                        eq("ORDER"),
                         eq(orderId.toString()),
                         eq("HOLD_RELEASE")))
                 .thenReturn(List.of(entry));
@@ -727,6 +733,7 @@ class WalletRepositoryTest {
         when(jdbcTemplate.query(
                         anyString(),
                         any(RowMapper.class),
+                        eq("ORDER"),
                         eq(orderId.toString()),
                         eq("HOLD_RELEASE")))
                 .thenReturn(List.of());
@@ -734,5 +741,102 @@ class WalletRepositoryTest {
         Optional<LedgerEntry> result = repository.findHoldReleaseByOrderId(orderId);
 
         assertThat(result).isEmpty();
+    }
+
+    @Test
+    void claimsEachSettlementEventOnce() {
+        UUID eventId = UUID.randomUUID();
+        when(jdbcTemplate.update(
+                        contains("ON CONFLICT DO NOTHING"),
+                        eq(eventId.toString()),
+                        eq("wallet-settlement")))
+                .thenReturn(1, 0);
+
+        assertThat(repository.claimEvent(eventId, "wallet-settlement")).isTrue();
+        assertThat(repository.claimEvent(eventId, "wallet-settlement")).isFalse();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void locksAccountsInAscendingBalanceIdOrder() {
+        BalanceAccount buyer = new BalanceAccount(UUID.randomUUID(), "USDT");
+        BalanceAccount seller = new BalanceAccount(UUID.randomUUID(), "BTC");
+        when(jdbcTemplate.query(
+                        contains("ORDER BY id FOR UPDATE"),
+                        any(RowMapper.class),
+                        eq(buyer.userId()),
+                        eq(buyer.asset()),
+                        eq(seller.userId()),
+                        eq(seller.asset())))
+                .thenReturn(List.of());
+
+        assertThat(repository.lockBalances(List.of(buyer, seller))).isEmpty();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void roundTripsSettlementProgressIncludingPendingQuantity() throws SQLException {
+        UUID orderId = UUID.randomUUID();
+        BigDecimal target = new BigDecimal("2.00000000");
+        OrderSettlement expected = new OrderSettlement(BigDecimal.ONE, BigDecimal.TEN, target);
+        when(resultSet.getBigDecimal("filled_quantity")).thenReturn(expected.filledQuantity());
+        when(resultSet.getBigDecimal("hold_debited")).thenReturn(expected.holdDebited());
+        when(resultSet.getBigDecimal("terminal_quantity")).thenReturn(target);
+        when(jdbcTemplate.query(
+                        contains("FROM order_settlements WHERE order_id = ?"),
+                        any(RowMapper.class),
+                        eq(orderId)))
+                .thenAnswer(
+                        invocation -> {
+                            RowMapper<OrderSettlement> mapper = invocation.getArgument(1);
+                            return List.of(mapper.mapRow(resultSet, 0));
+                        });
+
+        repository.saveOrderSettlement(orderId, expected);
+
+        verify(jdbcTemplate)
+                .update(
+                        contains("ON CONFLICT (order_id) DO UPDATE"),
+                        eq(orderId),
+                        eq(BigDecimal.ONE),
+                        eq(BigDecimal.TEN),
+                        eq(target),
+                        eq(false));
+        assertThat(repository.findOrderSettlement(orderId)).contains(expected);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void postsAvailableAndLockedChangesAndReturnsNewSnapshot() {
+        UUID id = UUID.randomUUID();
+        BalanceAccount account = new BalanceAccount(UUID.randomUUID(), "USDT");
+        Instant now = Instant.now();
+        BigDecimal debit = BigDecimal.TEN.negate();
+        Balance updated =
+                new Balance(
+                        id,
+                        account.userId(),
+                        account.asset(),
+                        BigDecimal.ZERO,
+                        BigDecimal.ZERO,
+                        1,
+                        now,
+                        now);
+        when(jdbcTemplate.queryForObject(
+                        contains("version = version + 1"),
+                        any(RowMapper.class),
+                        eq(BigDecimal.ZERO),
+                        eq(debit),
+                        eq(id)))
+                .thenReturn(updated);
+
+        repository.ensureBalance(id, account);
+        assertThat(repository.adjustLockedAccount(id, BigDecimal.ZERO, debit)).isEqualTo(updated);
+        verify(jdbcTemplate)
+                .update(
+                        contains("ON CONFLICT (user_id, asset) DO NOTHING"),
+                        eq(id),
+                        eq(account.userId()),
+                        eq(account.asset()));
     }
 }

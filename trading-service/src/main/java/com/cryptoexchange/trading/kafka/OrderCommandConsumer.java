@@ -814,7 +814,8 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
                         command.side(),
                         command.price(),
                         remainingQty,
-                        quoteAmount);
+                        quoteAmount,
+                        FixedPoint.toBigDecimal(taker.getFilledQuantity()));
         return new OutboundEvent(
                 KafkaTopicConstants.ORDER_EVENTS, command.symbol().value(), expiredEvent);
     }
@@ -868,7 +869,8 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
                         priceBd,
                         remainingQtyBd,
                         quoteAmountBd,
-                        reason);
+                        reason,
+                        FixedPoint.toBigDecimal(cancelled.getFilledQuantity()));
         return new OutboundEvent(KafkaTopicConstants.ORDER_EVENTS, symbol.value(), cancelledEvent);
     }
 

@@ -5,4 +5,9 @@
         <Class name="~com\.cryptoexchange\.wallet\.(service|repository|controller|security)\..*"/>
         <Bug pattern="EI_EXPOSE_REP2"/>
     </Match>
+    <!-- Spring-injected settlement transaction service -->
+    <Match>
+        <Class name="com.cryptoexchange.wallet.kafka.SettlementConsumer"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
 </FindBugsFilter>

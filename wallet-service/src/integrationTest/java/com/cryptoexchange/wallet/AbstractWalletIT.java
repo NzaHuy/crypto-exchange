@@ -22,7 +22,7 @@ import org.testcontainers.utility.DockerImageName;
  * <p>Manages database connectivity for integration testing, prioritizing local development
  * PostgreSQL on port 5432 and falling back to an on-demand PostgreSQL Testcontainer.
  */
-@SpringBootTest
+@SpringBootTest(properties = "spring.kafka.listener.auto-startup=false")
 public abstract class AbstractWalletIT {
 
     private static final Logger log = LoggerFactory.getLogger(AbstractWalletIT.class);
@@ -80,7 +80,7 @@ public abstract class AbstractWalletIT {
         jdbcTemplate.execute("ALTER TABLE ledger_entries DISABLE TRIGGER ALL");
         try {
             jdbcTemplate.execute(
-                    "TRUNCATE TABLE ledger_entries, transactions, processed_events, outbox_events,"
+                    "TRUNCATE TABLE ledger_entries, transactions, processed_events, outbox_events, order_settlements,"
                             + " balances CASCADE");
         } finally {
             jdbcTemplate.execute("ALTER TABLE ledger_entries ENABLE TRIGGER ALL");

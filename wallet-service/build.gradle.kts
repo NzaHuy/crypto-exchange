@@ -16,6 +16,9 @@ dependencies {
     implementation(libs.findLibrary("spring-kafka").get())
     runtimeOnly(libs.findLibrary("postgresql").get())
     testImplementation(libs.findLibrary("spring-security-test").get())
+    // Exercise the real matching engine without bringing its service config or migrations.
+    "integrationTestImplementation"(files(rootProject.project(":trading-service").sourceSets["main"].output.classesDirs))
+    "integrationTestImplementation"(libs.findLibrary("fastutil").get())
 }
 
 spotbugs {

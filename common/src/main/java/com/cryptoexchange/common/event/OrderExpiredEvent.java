@@ -29,6 +29,7 @@ import java.util.UUID;
  * @param price order price (null for pure MARKET orders)
  * @param remainingQuantity remaining unfilled quantity to be released in wallet
  * @param quoteAmount held quote currency amount to release (for BUY orders); null if not applicable
+ * @param filledQuantity total base quantity filled before termination; null in legacy events
  */
 public record OrderExpiredEvent(
         @NotNull UUID eventId,
@@ -41,7 +42,8 @@ public record OrderExpiredEvent(
         @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal price,
         @NotNull @PositiveOrZero @JsonFormat(shape = JsonFormat.Shape.STRING)
                 BigDecimal remainingQuantity,
-        @PositiveOrZero @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal quoteAmount)
+        @PositiveOrZero @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal quoteAmount,
+        @PositiveOrZero @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal filledQuantity)
         implements DomainEvent, OrderTerminationEvent {
 
     /** Compact constructor enforcing expiration invariants. */
@@ -54,6 +56,9 @@ public record OrderExpiredEvent(
         Objects.requireNonNull(side, "side must not be null");
         Objects.requireNonNull(remainingQuantity, "remainingQuantity must not be null");
 
+        if (filledQuantity != null && filledQuantity.signum() < 0) {
+            throw new IllegalArgumentException("filledQuantity must not be negative");
+        }
         if (remainingQuantity.signum() < 0) {
             throw new IllegalArgumentException("remainingQuantity must not be negative");
         }
@@ -63,6 +68,32 @@ public record OrderExpiredEvent(
         if (quoteAmount != null && quoteAmount.signum() < 0) {
             throw new IllegalArgumentException("quoteAmount must not be negative when specified");
         }
+    }
+
+    /** Creates a termination event without a cumulative fill, as in the original event format. */
+    public OrderExpiredEvent(
+            UUID eventId,
+            Instant timestamp,
+            String traceId,
+            UUID orderId,
+            UUID userId,
+            Symbol symbol,
+            OrderSide side,
+            BigDecimal price,
+            BigDecimal remainingQuantity,
+            BigDecimal quoteAmount) {
+        this(
+                eventId,
+                timestamp,
+                traceId,
+                orderId,
+                userId,
+                symbol,
+                side,
+                price,
+                remainingQuantity,
+                quoteAmount,
+                null);
     }
 
     /** Convenience constructor accepting symbol as String. */
