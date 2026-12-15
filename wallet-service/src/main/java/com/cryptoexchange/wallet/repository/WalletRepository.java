@@ -367,14 +367,15 @@ public class WalletRepository {
         return jdbcTemplate
                 .query(
                         """
-                        SELECT filled_quantity, hold_debited, terminal_quantity
+                        SELECT filled_quantity, hold_debited, terminal_quantity, legacy_termination_pending
                         FROM order_settlements WHERE order_id = ?
                         """,
                         (rs, row) ->
                                 new OrderSettlement(
                                         rs.getBigDecimal("filled_quantity"),
                                         rs.getBigDecimal("hold_debited"),
-                                        rs.getBigDecimal("terminal_quantity")),
+                                        rs.getBigDecimal("terminal_quantity"),
+                                        rs.getBoolean("legacy_termination_pending")),
                         orderId)
                 .stream()
                 .findFirst();
@@ -384,16 +385,19 @@ public class WalletRepository {
     public void saveOrderSettlement(UUID orderId, OrderSettlement settlement) {
         jdbcTemplate.update(
                 """
-                INSERT INTO order_settlements (order_id, filled_quantity, hold_debited, terminal_quantity)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO order_settlements
+                    (order_id, filled_quantity, hold_debited, terminal_quantity, legacy_termination_pending)
+                VALUES (?, ?, ?, ?, ?)
                 ON CONFLICT (order_id) DO UPDATE SET filled_quantity = EXCLUDED.filled_quantity,
                     hold_debited = EXCLUDED.hold_debited,
-                    terminal_quantity = EXCLUDED.terminal_quantity
+                    terminal_quantity = EXCLUDED.terminal_quantity,
+                    legacy_termination_pending = EXCLUDED.legacy_termination_pending
                 """,
                 orderId,
                 settlement.filledQuantity(),
                 settlement.holdDebited(),
-                settlement.terminalQuantity());
+                settlement.terminalQuantity(),
+                settlement.legacyTerminationPending());
     }
 
     /**

@@ -4,7 +4,15 @@ import java.math.BigDecimal;
 
 /** Tracks settled fills, reservation debits from trades, and the final quantity if known. */
 public record OrderSettlement(
-        BigDecimal filledQuantity, BigDecimal holdDebited, BigDecimal terminalQuantity) {
+        BigDecimal filledQuantity,
+        BigDecimal holdDebited,
+        BigDecimal terminalQuantity,
+        boolean legacyTerminationPending) {
+
+    public OrderSettlement(
+            BigDecimal filledQuantity, BigDecimal holdDebited, BigDecimal terminalQuantity) {
+        this(filledQuantity, holdDebited, terminalQuantity, false);
+    }
 
     public static final OrderSettlement EMPTY =
             new OrderSettlement(BigDecimal.ZERO, BigDecimal.ZERO, null);

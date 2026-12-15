@@ -4,7 +4,8 @@ CREATE TABLE order_settlements (
     order_id UUID PRIMARY KEY,
     filled_quantity NUMERIC(32,8) NOT NULL CHECK (filled_quantity >= 0),
     hold_debited NUMERIC(32,8) NOT NULL CHECK (hold_debited >= 0),
-    terminal_quantity NUMERIC(32,8) CHECK (terminal_quantity >= filled_quantity)
+    terminal_quantity NUMERIC(32,8) CHECK (terminal_quantity >= filled_quantity),
+    legacy_termination_pending BOOLEAN NOT NULL DEFAULT FALSE
 );
 
 ALTER TABLE ledger_entries DROP CONSTRAINT chk_ledger_entries_type;

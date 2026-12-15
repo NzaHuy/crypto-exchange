@@ -457,6 +457,11 @@ public class WalletService {
                     ErrorCode.CONCURRENT_MODIFICATION,
                     "Order has fills awaiting settlement: " + orderId);
         }
+        if (progress.legacyTerminationPending()) {
+            throw new BusinessException(
+                    ErrorCode.CONCURRENT_MODIFICATION,
+                    "Order has a legacy termination awaiting reconciliation: " + orderId);
+        }
         BigDecimal settledRelease =
                 walletRepository
                         .findSettlementReleaseByOrderId(orderId)

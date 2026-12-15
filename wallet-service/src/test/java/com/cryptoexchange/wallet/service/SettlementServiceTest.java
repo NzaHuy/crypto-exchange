@@ -204,6 +204,65 @@ class SettlementServiceTest {
                 entry.getValue(), LedgerEntryType.HOLD_RELEASE, ambiguous ? "2" : "10.00000001");
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"1", "2", "3"})
+    void doesNotReleaseLegacyBuyQuoteTwiceAfterInternalRelease(String alreadyReleased) {
+        UUID order = UUID.randomUUID();
+        UUID buyer = UUID.randomUUID();
+        OrderCancelledEvent event =
+                new OrderCancelledEvent(
+                        UUID.randomUUID(),
+                        NOW,
+                        null,
+                        order,
+                        buyer,
+                        SYMBOL,
+                        OrderSide.BUY,
+                        new BigDecimal("0.20"),
+                        BigDecimal.TEN,
+                        TWO,
+                        CancellationReason.USER_REQUESTED);
+        BigDecimal priorRelease = new BigDecimal(alreadyReleased);
+        when(repository.claimEvent(event.eventId(), GROUP)).thenReturn(true);
+        reserve(order, buyer, "USDT", BigDecimal.TEN);
+        when(repository.lockBalances(List.of(new BalanceAccount(buyer, "USDT"))))
+                .thenReturn(List.of(balance(buyer, "USDT")));
+        when(repository.findHoldReleaseByOrderId(order))
+                .thenReturn(
+                        Optional.of(
+                                new LedgerEntry(
+                                        UUID.randomUUID(),
+                                        buyer,
+                                        "USDT",
+                                        LedgerEntryType.HOLD_RELEASE,
+                                        priorRelease,
+                                        LedgerDirection.CREDIT,
+                                        priorRelease,
+                                        BigDecimal.TEN.subtract(priorRelease),
+                                        LedgerSourceType.ORDER,
+                                        order.toString(),
+                                        null,
+                                        NOW)));
+        if (priorRelease.compareTo(TWO) < 0) {
+            when(repository.adjustLockedAccount(any(), any(), any()))
+                    .thenReturn(balance(buyer, "USDT"));
+        }
+
+        new SettlementService(repository).terminate(event);
+
+        if (priorRelease.compareTo(TWO) < 0) {
+            ArgumentCaptor<LedgerEntry> entry = ArgumentCaptor.forClass(LedgerEntry.class);
+            verify(repository).insertLedgerEntry(entry.capture());
+            assertEntry(entry.getValue(), LedgerEntryType.HOLD_RELEASE, "1");
+        } else {
+            verify(repository, never()).insertLedgerEntry(any());
+            verify(repository).adjustLockedAccount(any(), eq(BigDecimal.ZERO), eq(BigDecimal.ZERO));
+        }
+        verify(repository)
+                .saveOrderSettlement(
+                        order, new OrderSettlement(BigDecimal.ZERO, BigDecimal.ZERO, null, true));
+    }
+
     @Test
     void rejectsAFillThatSkippedAnEarlierTrade() {
         TradeExecutedEvent trade = trade(OrderStatus.FILLED, TWO);

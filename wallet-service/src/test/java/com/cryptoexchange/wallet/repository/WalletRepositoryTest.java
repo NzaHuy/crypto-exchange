@@ -800,7 +800,8 @@ class WalletRepositoryTest {
                         eq(orderId),
                         eq(BigDecimal.ONE),
                         eq(BigDecimal.TEN),
-                        eq(target));
+                        eq(target),
+                        eq(false));
         assertThat(repository.findOrderSettlement(orderId)).contains(expected);
     }
 

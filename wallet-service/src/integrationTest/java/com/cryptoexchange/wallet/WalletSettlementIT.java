@@ -44,6 +44,8 @@ import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -209,6 +211,74 @@ class WalletSettlementIT extends AbstractWalletIT {
         assertBalance(buyer, "BTC", "0.999", "0");
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void settlesTwoPartialFillsAndCancellationInEitherTopicOrder(boolean cancelFirst)
+            throws Exception {
+        UUID buyer = UUID.randomUUID();
+        UUID seller = UUID.randomUUID();
+        UUID buyOrder = UUID.randomUUID();
+        UUID firstSell = UUID.randomUUID();
+        UUID secondSell = UUID.randomUUID();
+
+        fundOrder(buyer, buyOrder, "USDT", "360");
+        fundOrder(buyer, UUID.randomUUID(), "USDT", "200");
+        fundOrder(seller, firstSell, "BTC", "1");
+        fundOrder(seller, secondSell, "BTC", "1");
+
+        MatchingEngine engine = new MatchingEngine(SYMBOL, new OrderBook(SYMBOL));
+        engine.processOrder(limit(1, firstSell, seller, OrderSide.SELL, "100"));
+        engine.processOrder(limit(2, secondSell, seller, OrderSide.SELL, "110"));
+        Order buy =
+                new Order(
+                        3,
+                        buyOrder,
+                        buyer,
+                        SYMBOL,
+                        OrderSide.BUY,
+                        120 * FixedPoint.SCALE,
+                        3 * FixedPoint.SCALE,
+                        System.currentTimeMillis());
+        List<TradeExecutedEvent> trades = engine.processOrder(buy).trades();
+        assertThat(trades).hasSize(2);
+
+        OrderCancelledEvent cancellation =
+                new OrderCancelledEvent(
+                        UUID.randomUUID(),
+                        Instant.now(),
+                        null,
+                        buyOrder,
+                        buyer,
+                        SYMBOL,
+                        OrderSide.BUY,
+                        new BigDecimal("120"),
+                        BigDecimal.ONE,
+                        new BigDecimal("120"),
+                        CancellationReason.USER_REQUESTED,
+                        new BigDecimal("2"));
+
+        try (KafkaProducer<String, String> producer = producer()) {
+            if (cancelFirst) {
+                awaitHandled(send(producer, KafkaTopicConstants.ORDER_EVENTS, cancellation));
+                assertBalance(buyer, "USDT", "0", "560");
+            }
+            awaitHandled(send(producer, KafkaTopicConstants.TRADES, trades.getFirst()));
+            assertBalance(buyer, "USDT", "20", "440");
+            awaitHandled(send(producer, KafkaTopicConstants.TRADES, trades.getLast()));
+            if (!cancelFirst) {
+                assertBalance(buyer, "USDT", "30", "320");
+                awaitHandled(send(producer, KafkaTopicConstants.ORDER_EVENTS, cancellation));
+            }
+            awaitHandled(send(producer, KafkaTopicConstants.ORDER_EVENTS, cancellation));
+        }
+        assertBalance(buyer, "USDT", "150", "200");
+        assertBalance(buyer, "BTC", "1.998", "0");
+        assertBalance(seller, "BTC", "0", "0");
+        assertBalance(seller, "USDT", "209.79", "0");
+        assertBalance(new UUID(0, 0), "BTC", "0.002", "0");
+        assertBalance(new UUID(0, 0), "USDT", "0.21", "0");
+    }
+
     @Test
     void releasesCancelledSellHoldWithoutTouchingAnotherOrdersReservation() throws Exception {
         UUID seller = UUID.randomUUID();
@@ -268,6 +338,44 @@ class WalletSettlementIT extends AbstractWalletIT {
                                 String.class,
                                 order.toString()))
                 .containsExactly("HOLD_PLACE", "HOLD_RELEASE");
+    }
+
+    @Test
+    void blocksInternalReleaseWhenLegacyQuoteRoundsToZero() throws Exception {
+        UUID buyer = UUID.randomUUID();
+        UUID order = UUID.randomUUID();
+        fundOrder(buyer, order, "USDT", "0.00000002");
+        OrderCancelledEvent cancelled =
+                new OrderCancelledEvent(
+                        UUID.randomUUID(),
+                        Instant.now(),
+                        null,
+                        order,
+                        buyer,
+                        SYMBOL,
+                        OrderSide.BUY,
+                        new BigDecimal("0.4"),
+                        new BigDecimal("0.00000001"),
+                        BigDecimal.ZERO,
+                        CancellationReason.USER_REQUESTED);
+        try (KafkaProducer<String, String> producer = producer()) {
+            awaitHandled(send(producer, KafkaTopicConstants.ORDER_EVENTS, cancelled));
+        }
+
+        assertThatThrownBy(
+                        () ->
+                                wallet.release(
+                                        new ReleaseBalanceRequest(
+                                                buyer,
+                                                order,
+                                                "USDT",
+                                                new BigDecimal("0.00000002"))))
+                .isInstanceOfSatisfying(
+                        BusinessException.class,
+                        ex ->
+                                assertThat(ex.getErrorCode())
+                                        .isEqualTo(ErrorCode.CONCURRENT_MODIFICATION));
+        assertBalance(buyer, "USDT", "0", "0.00000002");
     }
 
     @Test

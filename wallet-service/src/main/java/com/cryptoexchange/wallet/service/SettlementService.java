@@ -131,14 +131,22 @@ public class SettlementService {
         if (filledAtTermination == null) {
             // Older events carry the amount that is safe to release even if fills are still in
             // flight.
-            if (remaining.signum() > 0
-                    && repository.findSettlementReleaseByOrderId(order.id()).isEmpty()) {
-                BigDecimal release = legacyReleaseAmount(event);
+            if (remaining.signum() > 0 && !progress.legacyTerminationPending()) {
+                BigDecimal release =
+                        legacyReleaseAmount(event).subtract(internalRelease(order)).max(ZERO);
                 if (release.compareTo(remaining) > 0) {
                     throw new IllegalStateException(
                             "Release exceeds reservation for order " + order.id());
                 }
+                if (release.signum() == 0) {
+                    // Invalidate releases that read the old account version even without a posting.
+                    repository.adjustLockedAccount(balance.id(), ZERO, ZERO);
+                }
                 journal.release(order, release);
+                repository.saveOrderSettlement(
+                        order.id(),
+                        new OrderSettlement(
+                                progress.filledQuantity(), progress.holdDebited(), null, true));
             }
             return;
         }
@@ -215,7 +223,12 @@ public class SettlementService {
             holdDebited = holdDebited.add(improvement);
         }
         repository.saveOrderSettlement(
-                order.id(), new OrderSettlement(filled, holdDebited, target));
+                order.id(),
+                new OrderSettlement(
+                        filled,
+                        holdDebited,
+                        target,
+                        target == null && progress.legacyTerminationPending()));
     }
 
     private FundedOrder fundedOrder(UUID orderId, UUID user, OrderSide side, Symbol symbol) {
@@ -234,17 +247,20 @@ public class SettlementService {
     }
 
     private BigDecimal remainingHold(FundedOrder order, OrderSettlement progress) {
-        BigDecimal released =
-                repository
-                        .findHoldReleaseByOrderId(order.id())
-                        .map(LedgerEntry::amount)
-                        .orElse(ZERO);
         BigDecimal settlementRelease =
                 repository
                         .findSettlementReleaseByOrderId(order.id())
                         .map(LedgerEntry::amount)
                         .orElse(ZERO);
-        return progress.remainingHold(order.reserved(), released.add(settlementRelease));
+        return progress.remainingHold(
+                order.reserved(), internalRelease(order).add(settlementRelease));
+    }
+
+    private BigDecimal internalRelease(FundedOrder order) {
+        return repository
+                .findHoldReleaseByOrderId(order.id())
+                .map(LedgerEntry::amount)
+                .orElse(ZERO);
     }
 
     private static void validateTerminalQuantity(
