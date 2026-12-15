@@ -87,47 +87,63 @@ public class TradingDbProjection {
 
     private void updateLifecycle(
             OrderSpecification order, OrderStatus status, Instant timestamp, boolean triggered) {
-        int updated =
-                jdbc.update(
-                        """
-                UPDATE orders
-                SET status = CASE
-                        WHEN status = 'PENDING_NEW' OR (? AND status IN ('UNTRIGGERED', 'TRIGGERED'))
-                            THEN ?
-                        ELSE status
-                    END,
-                    updated_at = GREATEST(updated_at, ?)
-                WHERE id = ? AND user_id = ? AND symbol = ? AND side = ?
+        updateOrderStatus(
+                """
+                CASE
+                    WHEN status = 'PENDING_NEW' OR (? AND status IN ('UNTRIGGERED', 'TRIGGERED'))
+                        THEN ?
+                    ELSE status
+                END
                 """,
-                        triggered,
-                        status.name(),
-                        timestamp.atOffset(ZoneOffset.UTC),
-                        order.orderId(),
-                        order.userId(),
-                        order.symbol().value(),
-                        order.side().name());
-        requireOrder(updated, order.orderId());
+                order.orderId(),
+                order.userId(),
+                order.symbol(),
+                order.side().name(),
+                timestamp,
+                triggered,
+                status.name());
     }
 
     private void terminate(OrderTerminationEvent event, OrderStatus status) {
+        updateOrderStatus(
+                PRESERVE_TERMINAL_STATUS,
+                event.orderId(),
+                event.userId(),
+                event.symbol(),
+                event.side().name(),
+                event.timestamp(),
+                status.name());
+    }
+
+    private void updateOrderStatus(
+            String statusExpression,
+            UUID orderId,
+            UUID userId,
+            Symbol symbol,
+            String side,
+            Instant timestamp,
+            Object... statusArgs) {
+        Object[] params = new Object[statusArgs.length + 5];
+        System.arraycopy(statusArgs, 0, params, 0, statusArgs.length);
+        params[statusArgs.length] = timestamp.atOffset(ZoneOffset.UTC);
+        params[statusArgs.length + 1] = orderId;
+        params[statusArgs.length + 2] = userId;
+        params[statusArgs.length + 3] = symbol.value();
+        params[statusArgs.length + 4] = side;
+
         int updated =
                 jdbc.update(
                         """
                 UPDATE orders
                 SET status = """
-                                + PRESERVE_TERMINAL_STATUS
+                                + statusExpression
                                 + """
                     ,
                     updated_at = GREATEST(updated_at, ?)
                 WHERE id = ? AND user_id = ? AND symbol = ? AND side = ?
                 """,
-                        status.name(),
-                        event.timestamp().atOffset(ZoneOffset.UTC),
-                        event.orderId(),
-                        event.userId(),
-                        event.symbol().value(),
-                        event.side().name());
-        requireOrder(updated, event.orderId());
+                        params);
+        requireOrder(updated, orderId);
     }
 
     private void applyTrade(TradeExecutedEvent trade) {

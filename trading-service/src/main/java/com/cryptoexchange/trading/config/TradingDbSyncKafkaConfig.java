@@ -11,7 +11,6 @@ import org.springframework.boot.autoconfigure.kafka.KafkaProperties;
 import org.springframework.boot.ssl.SslBundles;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
 import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
@@ -41,9 +40,7 @@ public class TradingDbSyncKafkaConfig {
         DefaultErrorHandler errorHandler =
                 new DefaultErrorHandler(recoverer, new FixedBackOff(1_000L, 3L));
         errorHandler.addNotRetryableExceptions(
-                JsonProcessingException.class,
-                IllegalArgumentException.class,
-                DataIntegrityViolationException.class);
+                JsonProcessingException.class, IllegalArgumentException.class);
 
         ConcurrentKafkaListenerContainerFactory<String, byte[]> factory =
                 new ConcurrentKafkaListenerContainerFactory<>();

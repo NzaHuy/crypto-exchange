@@ -98,8 +98,7 @@ class TradingDbSyncIT {
                         new BigDecimal("120"),
                         CancellationReason.USER_REQUESTED);
         send(KafkaTopicConstants.ORDER_EVENTS, "BTC_USDT", cancelled);
-        await().atMost(Duration.ofSeconds(15))
-                .untilAsserted(() -> assertThat(column(buyOrder, "status")).isEqualTo("CANCELLED"));
+        awaitStatus(buyOrder, "CANCELLED");
 
         TradeExecutedEvent first =
                 trade(now, "BTC_USDT", 1, "100", "1", buyOrder, buyer, sellOrder, seller);
