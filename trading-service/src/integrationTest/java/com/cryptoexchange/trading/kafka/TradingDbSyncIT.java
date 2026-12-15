@@ -3,6 +3,7 @@ package com.cryptoexchange.trading.kafka;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
+import com.cryptoexchange.common.command.PlaceOrderCommand;
 import com.cryptoexchange.common.constant.KafkaTopicConstants;
 import com.cryptoexchange.common.enums.CancellationReason;
 import com.cryptoexchange.common.enums.ErrorCode;
@@ -66,6 +67,7 @@ class TradingDbSyncIT {
     @Autowired private JdbcTemplate jdbc;
     @Autowired private KafkaTemplate<String, Object> producer;
     @Autowired private ObjectMapper objectMapper;
+    @Autowired private OrderCommandConsumer commandConsumer;
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
@@ -228,7 +230,7 @@ class TradingDbSyncIT {
                         price,
                         BigDecimal.ONE,
                         stopPrice));
-        awaitStatus(stopOrder, "TRIGGERED");
+        awaitStatus(stopOrder, "NEW");
 
         send(
                 KafkaTopicConstants.ORDER_EVENTS,
@@ -266,11 +268,131 @@ class TradingDbSyncIT {
     }
 
     @Test
+    void projectsAnActivatedStopOrderThatRestsWithoutFilling() {
+        String symbol = "DOGE_USDT";
+        UUID stopUser = UUID.randomUUID();
+        UUID seller = UUID.randomUUID();
+        UUID buyer = UUID.randomUUID();
+        UUID stopOrder = insertOrder(stopUser, symbol, "BUY", "1");
+        UUID sellOrder = insertOrder(seller, symbol, "SELL", "1");
+        UUID buyOrder = insertOrder(buyer, symbol, "BUY", "1");
+        jdbc.update(
+                "UPDATE orders SET type = 'STOP_LIMIT', stop_price = 120, price = 110 WHERE id = ?",
+                stopOrder);
+        Instant now = Instant.parse("2026-01-01T00:00:00Z");
+
+        commandConsumer.processCommand(
+                new PlaceOrderCommand(
+                        UUID.randomUUID(),
+                        now,
+                        null,
+                        stopOrder,
+                        stopUser,
+                        null,
+                        symbol,
+                        OrderSide.BUY,
+                        OrderType.STOP_LIMIT,
+                        new BigDecimal("110"),
+                        BigDecimal.ONE,
+                        TimeInForce.GTC,
+                        new BigDecimal("120")),
+                true);
+        awaitStatus(stopOrder, "UNTRIGGERED");
+        commandConsumer.processCommand(
+                new PlaceOrderCommand(
+                        UUID.randomUUID(),
+                        now.plusSeconds(1),
+                        null,
+                        sellOrder,
+                        seller,
+                        null,
+                        symbol,
+                        OrderSide.SELL,
+                        OrderType.LIMIT,
+                        new BigDecimal("120"),
+                        BigDecimal.ONE,
+                        TimeInForce.GTC,
+                        null),
+                true);
+        commandConsumer.processCommand(
+                new PlaceOrderCommand(
+                        UUID.randomUUID(),
+                        now.plusSeconds(2),
+                        null,
+                        buyOrder,
+                        buyer,
+                        null,
+                        symbol,
+                        OrderSide.BUY,
+                        OrderType.LIMIT,
+                        new BigDecimal("120"),
+                        BigDecimal.ONE,
+                        TimeInForce.GTC,
+                        null),
+                true);
+
+        awaitStatus(stopOrder, "NEW");
+        awaitStatus(buyOrder, "FILLED");
+        assertThat(column(stopOrder, "filled_quantity")).isEqualTo("0.00000000");
+    }
+
+    @Test
+    void calculatesAverageFromExecutionPriceBeforeQuoteRounding() throws Exception {
+        String symbol = "XRP_USDT";
+        UUID buyer = UUID.randomUUID();
+        UUID seller = UUID.randomUUID();
+        BigDecimal quantity = new BigDecimal("0.00500001");
+        BigDecimal price = new BigDecimal("1000.01");
+        UUID buyOrder = insertOrder(buyer, symbol, "BUY", quantity.toPlainString());
+        UUID sellOrder = insertOrder(seller, symbol, "SELL", quantity.toPlainString());
+        TradeParticipant maker =
+                new TradeParticipant(
+                        sellOrder,
+                        seller,
+                        OrderSide.SELL,
+                        BigDecimal.ZERO,
+                        "USDT",
+                        OrderStatus.FILLED,
+                        quantity,
+                        price,
+                        null);
+        TradeParticipant taker =
+                new TradeParticipant(
+                        buyOrder,
+                        buyer,
+                        OrderSide.BUY,
+                        BigDecimal.ZERO,
+                        "XRP",
+                        OrderStatus.FILLED,
+                        quantity,
+                        price,
+                        null);
+        send(
+                KafkaTopicConstants.TRADES,
+                symbol,
+                new TradeExecutedEvent(
+                        UUID.randomUUID(),
+                        Instant.parse("2026-01-01T00:00:00Z"),
+                        null,
+                        UUID.randomUUID(),
+                        symbol,
+                        price,
+                        quantity,
+                        1,
+                        maker,
+                        taker));
+
+        awaitStatus(buyOrder, "FILLED");
+        assertThat(column(buyOrder, "filled_quote_quantity")).isEqualTo("5.00006000");
+        assertThat(column(buyOrder, "avg_price")).isEqualTo("1000.01000000");
+    }
+
+    @Test
     void rollsBackAFailedTradeAndCanReplayItFromTheDeadLetterTopic() throws Exception {
         String symbol = "SOL_USDT";
         UUID buyer = UUID.randomUUID();
         UUID seller = UUID.randomUUID();
-        UUID buyOrder = insertOrder(buyer, symbol, "BUY", "3");
+        UUID buyOrder = insertOrder(buyer, symbol, "BUY", "2");
         UUID missingOrder = UUID.randomUUID();
         TradeExecutedEvent event =
                 trade(
@@ -285,6 +407,79 @@ class TradingDbSyncIT {
                         seller);
         send(KafkaTopicConstants.TRADES, symbol, event);
 
+        awaitTradeDeadLetter(event);
+
+        assertThat(column(buyOrder, "filled_quantity")).isEqualTo("0.00000000");
+        assertThat(
+                        jdbc.queryForObject(
+                                "SELECT count(*) FROM trades WHERE id = ?",
+                                Integer.class,
+                                event.tradeId()))
+                .isZero();
+        assertThat(
+                        jdbc.queryForObject(
+                                "SELECT count(*) FROM processed_events WHERE event_id = ?",
+                                Integer.class,
+                                event.eventId().toString()))
+                .isZero();
+
+        insertOrder(missingOrder, seller, symbol, "SELL", "2");
+
+        TradeParticipant finalBuyer =
+                new TradeParticipant(
+                        buyOrder,
+                        buyer,
+                        OrderSide.BUY,
+                        new BigDecimal("0.001"),
+                        "SOL",
+                        OrderStatus.FILLED,
+                        new BigDecimal("2"),
+                        new BigDecimal("120"),
+                        null);
+        TradeExecutedEvent next =
+                trade(
+                        event.timestamp().plusSeconds(1),
+                        symbol,
+                        2,
+                        "120",
+                        "2",
+                        buyOrder,
+                        buyer,
+                        missingOrder,
+                        seller);
+        TradeExecutedEvent finalFill =
+                new TradeExecutedEvent(
+                        next.eventId(),
+                        next.timestamp(),
+                        null,
+                        next.tradeId(),
+                        symbol,
+                        next.price(),
+                        next.quantity(),
+                        next.tradeSequence(),
+                        next.maker(),
+                        finalBuyer);
+        send(KafkaTopicConstants.TRADES, symbol, finalFill);
+        awaitTradeDeadLetter(finalFill);
+        assertThat(column(buyOrder, "status")).isEqualTo("PENDING_NEW");
+        assertThat(column(buyOrder, "filled_quantity")).isEqualTo("0.00000000");
+
+        send(KafkaTopicConstants.TRADES, symbol, event);
+        awaitStatus(buyOrder, "PARTIALLY_FILLED");
+        send(KafkaTopicConstants.TRADES, symbol, finalFill);
+        awaitStatus(buyOrder, "FILLED");
+        assertThat(column(missingOrder, "filled_quantity")).isEqualTo("2.00000000");
+        assertThat(column(buyOrder, "total_fee")).isEqualTo("0.00200000");
+        assertThat(
+                        jdbc.queryForObject(
+                                "SELECT count(*) FROM trades WHERE id IN (?, ?)",
+                                Integer.class,
+                                event.tradeId(),
+                                finalFill.tradeId()))
+                .isEqualTo(2);
+    }
+
+    private void awaitTradeDeadLetter(TradeExecutedEvent event) {
         try (KafkaConsumer<String, byte[]> deadLetters =
                 new KafkaConsumer<>(
                         Map.of(
@@ -303,7 +498,8 @@ class TradingDbSyncIT {
                                     assertThat(deadLetters.poll(Duration.ofMillis(300)))
                                             .anySatisfy(
                                                     record -> {
-                                                        assertThat(record.key()).isEqualTo(symbol);
+                                                        assertThat(record.key())
+                                                                .isEqualTo(event.symbol().value());
                                                         assertThat(
                                                                         objectMapper.readValue(
                                                                                 record.value(),
@@ -311,31 +507,6 @@ class TradingDbSyncIT {
                                                                 .isEqualTo(event);
                                                     }));
         }
-
-        assertThat(column(buyOrder, "filled_quantity")).isEqualTo("0.00000000");
-        assertThat(
-                        jdbc.queryForObject(
-                                "SELECT count(*) FROM trades WHERE id = ?",
-                                Integer.class,
-                                event.tradeId()))
-                .isZero();
-        assertThat(
-                        jdbc.queryForObject(
-                                "SELECT count(*) FROM processed_events WHERE event_id = ?",
-                                Integer.class,
-                                event.eventId().toString()))
-                .isZero();
-
-        insertOrder(missingOrder, seller, symbol, "SELL", "2");
-        send(KafkaTopicConstants.TRADES, symbol, event);
-        awaitStatus(buyOrder, "PARTIALLY_FILLED");
-        assertThat(column(missingOrder, "filled_quantity")).isEqualTo("1.00000000");
-        assertThat(
-                        jdbc.queryForObject(
-                                "SELECT count(*) FROM trades WHERE id = ?",
-                                Integer.class,
-                                event.tradeId()))
-                .isEqualTo(1);
     }
 
     private void awaitStatus(UUID orderId, String status) {

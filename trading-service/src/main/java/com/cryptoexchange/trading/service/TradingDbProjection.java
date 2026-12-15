@@ -1,6 +1,7 @@
 package com.cryptoexchange.trading.service;
 
 import com.cryptoexchange.common.enums.OrderStatus;
+import com.cryptoexchange.common.enums.TimeInForce;
 import com.cryptoexchange.common.event.DomainEvent;
 import com.cryptoexchange.common.event.OrderAcceptedEvent;
 import com.cryptoexchange.common.event.OrderCancelledEvent;
@@ -28,6 +29,12 @@ public class TradingDbProjection {
 
     public static final String CONSUMER_GROUP = "trading-db-sync";
 
+    private static final String PRESERVE_TERMINAL_STATUS =
+            """
+            CASE WHEN status IN ('FILLED', 'CANCELLED', 'EXPIRED', 'REJECTED')
+                 THEN status ELSE ? END
+            """;
+
     private final JdbcTemplate jdbc;
 
     public TradingDbProjection(JdbcTemplate jdbc) {
@@ -50,9 +57,16 @@ public class TradingDbProjection {
 
         switch (event) {
             case OrderAcceptedEvent accepted ->
-                    updateLifecycle(accepted, accepted.status(), accepted.timestamp());
+                    updateLifecycle(
+                            accepted,
+                            accepted.status() == OrderStatus.PARTIALLY_FILLED
+                                    ? OrderStatus.NEW
+                                    : accepted.status(),
+                            accepted.timestamp(),
+                            false);
             case OrderTriggeredEvent triggered ->
-                    updateLifecycle(triggered, triggered.status(), triggered.timestamp());
+                    updateLifecycle(
+                            triggered, activeStatus(triggered), triggered.timestamp(), true);
             case OrderCancelledEvent cancelled -> terminate(cancelled, OrderStatus.CANCELLED);
             case OrderExpiredEvent expired -> terminate(expired, OrderStatus.EXPIRED);
             case OrderRejectedEvent rejected -> terminate(rejected, OrderStatus.REJECTED);
@@ -63,20 +77,29 @@ public class TradingDbProjection {
         }
     }
 
-    private void updateLifecycle(OrderSpecification order, OrderStatus status, Instant timestamp) {
+    private static OrderStatus activeStatus(OrderTriggeredEvent event) {
+        // Trigger notices precede matching. GTC rests as NEW, while trade events supply any fills.
+        if (event.status() == OrderStatus.TRIGGERED && event.timeInForce() == TimeInForce.GTC) {
+            return OrderStatus.NEW;
+        }
+        return event.status();
+    }
+
+    private void updateLifecycle(
+            OrderSpecification order, OrderStatus status, Instant timestamp, boolean triggered) {
         int updated =
                 jdbc.update(
                         """
                 UPDATE orders
                 SET status = CASE
-                        WHEN status = 'PENDING_NEW' OR (status = 'UNTRIGGERED' AND ? = 'TRIGGERED')
+                        WHEN status = 'PENDING_NEW' OR (? AND status IN ('UNTRIGGERED', 'TRIGGERED'))
                             THEN ?
                         ELSE status
                     END,
                     updated_at = GREATEST(updated_at, ?)
                 WHERE id = ? AND user_id = ? AND symbol = ? AND side = ?
                 """,
-                        status.name(),
+                        triggered,
                         status.name(),
                         timestamp.atOffset(ZoneOffset.UTC),
                         order.orderId(),
@@ -91,11 +114,11 @@ public class TradingDbProjection {
                 jdbc.update(
                         """
                 UPDATE orders
-                SET status = CASE WHEN status IN ('FILLED', 'CANCELLED', 'EXPIRED', 'REJECTED')
-                        THEN status ELSE ? END,
+                SET status = %s,
                     updated_at = GREATEST(updated_at, ?)
                 WHERE id = ? AND user_id = ? AND symbol = ? AND side = ?
-                """,
+                """
+                                .formatted(PRESERVE_TERMINAL_STATUS),
                         status.name(),
                         event.timestamp().atOffset(ZoneOffset.UTC),
                         event.orderId(),
@@ -106,11 +129,8 @@ public class TradingDbProjection {
     }
 
     private void applyTrade(TradeExecutedEvent trade) {
-        BigDecimal quoteQuantity =
-                FixedPoint.toBigDecimal(
-                        FixedPoint.multiply(
-                                FixedPoint.fromBigDecimal(trade.price()),
-                                FixedPoint.fromBigDecimal(trade.quantity())));
+        BigDecimal quoteQuantity = quoteQuantity(trade);
+        BigDecimal exactNotional = trade.price().multiply(trade.quantity());
         TradeParticipant buyer = trade.buyer();
         TradeParticipant seller = trade.seller();
         OffsetDateTime executedAt = trade.timestamp().atOffset(ZoneOffset.UTC);
@@ -144,8 +164,22 @@ public class TradingDbProjection {
             return;
         }
 
-        applyFill(buyer, trade.symbol(), trade.quantity(), quoteQuantity, executedAt);
-        applyFill(seller, trade.symbol(), trade.quantity(), quoteQuantity, executedAt);
+        applyFill(
+                buyer, trade.symbol(), trade.quantity(), quoteQuantity, exactNotional, executedAt);
+        applyFill(
+                seller, trade.symbol(), trade.quantity(), quoteQuantity, exactNotional, executedAt);
+    }
+
+    private static BigDecimal quoteQuantity(TradeExecutedEvent trade) {
+        try {
+            return FixedPoint.toBigDecimal(
+                    FixedPoint.multiply(
+                            FixedPoint.fromBigDecimal(trade.price()),
+                            FixedPoint.fromBigDecimal(trade.quantity())));
+        } catch (ArithmeticException ex) {
+            throw new IllegalArgumentException(
+                    "Trade outside fixed-point range: " + trade.tradeId(), ex);
+        }
     }
 
     private void applyFill(
@@ -153,36 +187,49 @@ public class TradingDbProjection {
             Symbol symbol,
             BigDecimal quantity,
             BigDecimal quoteQuantity,
+            BigDecimal exactNotional,
             OffsetDateTime executedAt) {
+        BigDecimal priorFilledQuantity = participant.cumulativeFilledQuantity().subtract(quantity);
         // Order lifecycle records can arrive before their fills because Kafka orders each topic
         // separately.
         int updated =
                 jdbc.update(
                         """
                 UPDATE orders
-                SET status = CASE WHEN status IN ('FILLED', 'CANCELLED', 'EXPIRED', 'REJECTED')
-                        THEN status ELSE ? END,
+                SET status = %s,
                     filled_quantity = filled_quantity + ?,
                     filled_quote_quantity = filled_quote_quantity + ?,
-                    avg_price = ROUND((filled_quote_quantity + ?) / (filled_quantity + ?), 8),
+                    avg_price = ROUND((filled_price_notional + ?) / (filled_quantity + ?), 8),
+                    filled_price_notional = filled_price_notional + ?,
                     total_fee = total_fee + ?,
                     fee_asset = ?,
                     updated_at = GREATEST(updated_at, ?)
                 WHERE id = ? AND user_id = ? AND symbol = ? AND side = ?
-                """,
+                  AND filled_quantity = ?
+                """
+                                .formatted(PRESERVE_TERMINAL_STATUS),
                         participant.status().name(),
                         quantity,
                         quoteQuantity,
-                        quoteQuantity,
+                        exactNotional,
                         quantity,
+                        exactNotional,
                         participant.fee(),
                         participant.feeAsset().code(),
                         executedAt,
                         participant.orderId(),
                         participant.userId(),
                         symbol.value(),
-                        participant.side().name());
-        requireOrder(updated, participant.orderId());
+                        participant.side().name(),
+                        priorFilledQuantity);
+        if (updated != 1) {
+            throw new DataIntegrityViolationException(
+                    "Missing or mismatched order or preceding fills for "
+                            + participant.orderId()
+                            + " (expected filled quantity "
+                            + priorFilledQuantity
+                            + ")");
+        }
     }
 
     private static void requireOrder(int updated, UUID orderId) {
