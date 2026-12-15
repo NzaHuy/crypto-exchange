@@ -114,11 +114,13 @@ public class TradingDbProjection {
                 jdbc.update(
                         """
                 UPDATE orders
-                SET status = %s,
+                SET status = """
+                                + PRESERVE_TERMINAL_STATUS
+                                + """
+                    ,
                     updated_at = GREATEST(updated_at, ?)
                 WHERE id = ? AND user_id = ? AND symbol = ? AND side = ?
-                """
-                                .formatted(PRESERVE_TERMINAL_STATUS),
+                """,
                         status.name(),
                         event.timestamp().atOffset(ZoneOffset.UTC),
                         event.orderId(),
@@ -196,7 +198,10 @@ public class TradingDbProjection {
                 jdbc.update(
                         """
                 UPDATE orders
-                SET status = %s,
+                SET status = """
+                                + PRESERVE_TERMINAL_STATUS
+                                + """
+                    ,
                     filled_quantity = filled_quantity + ?,
                     filled_quote_quantity = filled_quote_quantity + ?,
                     avg_price = ROUND((filled_price_notional + ?) / (filled_quantity + ?), 8),
@@ -206,8 +211,7 @@ public class TradingDbProjection {
                     updated_at = GREATEST(updated_at, ?)
                 WHERE id = ? AND user_id = ? AND symbol = ? AND side = ?
                   AND filled_quantity = ?
-                """
-                                .formatted(PRESERVE_TERMINAL_STATUS),
+                """,
                         participant.status().name(),
                         quantity,
                         quoteQuantity,
