@@ -266,7 +266,7 @@ Configuration is defined in `application.yml` and bound to typed Java records.
 | `gateway.websocket.buffer-capacity` | `512` | Per-session outbound reactive buffer capacity |
 | `gateway.websocket.max-control-messages-per-second` | `5` | Maximum sliding-window control messages / sec |
 | `spring.kafka.bootstrap-servers` | `localhost:9092` | Kafka broker bootstrap servers (`SPRING_KAFKA_BOOTSTRAP_SERVERS`) |
-| `spring.kafka.consumer.group-id` | `gateway-broadcast` | Kafka consumer group ID for public market data broadcast |
+| `spring.kafka.consumer.group-id` | `gateway-broadcast-<instance-id>` | Each replica uses its own group for public broadcasts. The instance ID defaults to a random UUID and can be set with `GATEWAY_BROADCAST_INSTANCE_ID`. |
 | `spring.kafka.listener.observation-enabled` | `true` | Propagates W3C `traceparent` observation context on Kafka consumption |
 | `jwt.public-key` | *Embedded Public Key* | RS256 public key (PEM) for validating JWT signatures |
 | `jwt.issuer` | `crypto-exchange` | Expected JWT issuer claim |
