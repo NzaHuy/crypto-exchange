@@ -11,12 +11,14 @@ spring:
       timeout: 2000ms
   kafka:
     bootstrap-servers: ${SPRING_KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    template:
+      observation-enabled: true
     producer:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
       value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
       properties:
         spring.json.add.type.headers: false
-        # Cap the time the inbound WebSocket waits for Kafka metadata or buffer space.
+        # Bound how long the publisher worker waits for Kafka metadata or buffer space.
         max.block.ms: 100
         delivery.timeout.ms: 10000
         request.timeout.ms: 5000
@@ -60,6 +62,11 @@ marketdata:
     streams:
       - trade
       - kline_1m
+      - kline_5m
+      - kline_15m
+      - kline_1h
+      - kline_4h
+      - kline_1d
       - ticker
       - depth20@100ms
     rollover-interval: 1430m

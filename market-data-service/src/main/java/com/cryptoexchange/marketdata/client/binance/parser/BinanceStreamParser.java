@@ -252,7 +252,10 @@ public class BinanceStreamParser {
                         klineDetail.low(),
                         klineDetail.close(),
                         klineDetail.volume(),
-                        klineDetail.isClosed());
+                        klineDetail.isClosed(),
+                        raw.eventTime() > 0
+                                ? Instant.ofEpochMilli(raw.eventTime())
+                                : Instant.now());
         listener.onCandle(candle);
         return true;
     }

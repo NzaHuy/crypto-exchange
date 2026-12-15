@@ -11,10 +11,13 @@ import com.cryptoexchange.common.event.OrderRejectedEvent;
 import com.cryptoexchange.common.event.OrderTriggeredEvent;
 import com.cryptoexchange.common.event.TickerUpdateEvent;
 import com.cryptoexchange.common.event.TradeExecutedEvent;
+import com.cryptoexchange.common.model.Symbol;
 import com.cryptoexchange.gateway.websocket.registry.WebSocketSubscriptionRegistry;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -32,6 +35,7 @@ public class WebSocketBroadcastConsumer {
 
     private final WebSocketSubscriptionRegistry subscriptionRegistry;
     private final ObjectMapper objectMapper;
+    private final Map<Symbol, Long> lastDepthUpdateIds = new ConcurrentHashMap<>();
 
     public WebSocketBroadcastConsumer(
             WebSocketSubscriptionRegistry subscriptionRegistry, ObjectMapper objectMapper) {
@@ -48,9 +52,7 @@ public class WebSocketBroadcastConsumer {
      *
      * @param payload raw JSON payload from Kafka
      */
-    @KafkaListener(
-            topics = KafkaTopicConstants.TRADES,
-            groupId = "${spring.kafka.consumer.group-id:gateway-broadcast}")
+    @KafkaListener(topics = KafkaTopicConstants.TRADES)
     public void consumeTrade(String payload) {
         String topic = KafkaTopicConstants.TRADES;
         DomainEvent event = parseDomainEvent(topic, payload);
@@ -68,9 +70,7 @@ public class WebSocketBroadcastConsumer {
      *
      * @param payload raw JSON payload from Kafka
      */
-    @KafkaListener(
-            topics = KafkaTopicConstants.MARKET_DATA_TICKS,
-            groupId = "${spring.kafka.consumer.group-id:gateway-broadcast}")
+    @KafkaListener(topics = KafkaTopicConstants.MARKET_DATA_TICKS)
     public void consumeMarketDataTick(String payload) {
         String topic = KafkaTopicConstants.MARKET_DATA_TICKS;
         switch (parseDomainEvent(topic, payload)) {
@@ -83,10 +83,7 @@ public class WebSocketBroadcastConsumer {
                     broadcastToSubscribers(
                             BinancePayloadMapper.toKlineStreams(candle.symbol(), candle.interval()),
                             () -> BinancePayloadMapper.toKlinePayload(candle));
-            case DepthUpdateEvent depth ->
-                    broadcastToSubscribers(
-                            BinancePayloadMapper.toDepthStreams(depth.symbol()),
-                            () -> BinancePayloadMapper.toDepthPayload(depth));
+            case DepthUpdateEvent depth -> broadcastDepth(depth);
             case TradeExecutedEvent e -> logUnexpectedEvent(topic, e);
             case OrderAcceptedEvent e -> logUnexpectedEvent(topic, e);
             case OrderCancelledEvent e -> logUnexpectedEvent(topic, e);
@@ -94,6 +91,20 @@ public class WebSocketBroadcastConsumer {
             case OrderExpiredEvent e -> logUnexpectedEvent(topic, e);
             case OrderTriggeredEvent e -> logUnexpectedEvent(topic, e);
         }
+    }
+
+    private void broadcastDepth(DepthUpdateEvent depth) {
+        lastDepthUpdateIds.compute(
+                depth.symbol(),
+                (symbol, previousId) -> {
+                    if (previousId != null && depth.lastUpdateId() <= previousId) {
+                        return previousId;
+                    }
+                    broadcastToSubscribers(
+                            BinancePayloadMapper.toDepthStreams(symbol),
+                            () -> BinancePayloadMapper.toDepthPayload(depth));
+                    return depth.lastUpdateId();
+                });
     }
 
     private DomainEvent parseDomainEvent(String topic, String payload) {

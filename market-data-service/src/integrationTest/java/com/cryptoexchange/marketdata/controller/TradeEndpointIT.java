@@ -35,7 +35,8 @@ import org.testcontainers.utility.DockerImageName;
  * string decimal precision formatting, boundary limits, and RFC 7807 problem details envelopes per
  * Issue #40.
  */
-@SpringBootTest(properties = {"marketdata.provider=disabled"})
+@SpringBootTest(
+        properties = {"marketdata.provider=disabled", "marketdata.binance.seed.enabled=false"})
 @AutoConfigureMockMvc
 class TradeEndpointIT {
 

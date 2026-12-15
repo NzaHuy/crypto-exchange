@@ -2,15 +2,12 @@ package com.cryptoexchange.marketdata.kafka;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.cryptoexchange.common.enums.CandleInterval;
-import com.cryptoexchange.common.model.Symbol;
 import com.cryptoexchange.marketdata.client.binance.config.BinanceProperties;
 import com.cryptoexchange.marketdata.client.binance.parser.BinanceStreamParser;
-import com.cryptoexchange.marketdata.domain.reference.ReferenceCandle;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import java.math.BigDecimal;
-import java.time.Instant;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.util.concurrent.RejectedExecutionException;
 import org.apache.kafka.clients.producer.MockProducer;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.serialization.StringSerializer;
@@ -23,35 +20,25 @@ import org.springframework.kafka.support.serializer.JsonSerializer;
 
 class MarketDataTickPublisherTest {
 
-    private static final Symbol BTC_USDT = Symbol.of("BTC_USDT");
-
     private final JsonSerializer<Object> serializer = new JsonSerializer<>();
     private final MockProducer<String, Object> producer =
             new MockProducer<>(true, new StringSerializer(), serializer);
+    private final KafkaTemplate<String, Object> kafkaTemplate =
+            new KafkaTemplate<>(new MockProducerFactory<>(() -> producer));
+    private final SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
     private final MarketDataTickPublisher publisher =
-            new MarketDataTickPublisher(
-                    new KafkaTemplate<>(new MockProducerFactory<>(() -> producer)));
+            new MarketDataTickPublisher(kafkaTemplate, Runnable::run, meterRegistry);
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void publishesFormingAndClosedCandlesToMarketDataTicks(boolean closed) throws Exception {
-        publisher.onCandle(
-                new ReferenceCandle(
-                        BTC_USDT,
-                        CandleInterval.FIVE_MINUTES,
-                        Instant.parse("2026-09-22T10:15:00Z"),
-                        Instant.parse("2026-09-22T10:19:59.999Z"),
-                        new BigDecimal("64500.00"),
-                        new BigDecimal("65500.00"),
-                        new BigDecimal("64000.00"),
-                        new BigDecimal("65000.00"),
-                        new BigDecimal("15.2"),
-                        closed));
+        assertThat(parseCandle(closed, publisher)).isTrue();
 
         JsonNode event = publishedTick();
         assertThat(event.get("eventType").asText()).isEqualTo("CANDLE_UPDATE");
         assertThat(event.get("interval").asText()).isEqualTo("5m");
+        assertThat(event.get("timestamp").decimalValue()).isEqualByComparingTo("1672515782.136");
         assertThat(event.get("close").textValue()).isEqualTo("65000.00");
         assertThat(event.get("isClosed").booleanValue()).isEqualTo(closed);
     }
@@ -95,6 +82,37 @@ class MarketDataTickPublisherTest {
 
         assertThat(parsed).isTrue();
         assertThat(producer.history()).isEmpty();
+    }
+
+    @Test
+    void saturatedPublisherDoesNotBlockInboundDispatch() {
+        MarketDataTickPublisher saturated =
+                new MarketDataTickPublisher(
+                        kafkaTemplate,
+                        task -> {
+                            throw new RejectedExecutionException("queue full");
+                        },
+                        meterRegistry);
+
+        assertThat(parseCandle(false, saturated)).isTrue();
+        assertThat(producer.history()).isEmpty();
+        assertThat(meterRegistry.counter("marketdata.kafka.ticks.dropped").count()).isEqualTo(1.0);
+    }
+
+    private boolean parseCandle(boolean closed, MarketDataTickPublisher listener) {
+        BinanceStreamParser parser = new BinanceStreamParser(objectMapper, new BinanceProperties());
+        return parser.parseAndDispatch(
+                """
+                {
+                  "stream":"btcusdt@kline_5m",
+                  "data":{"E":1672515782136,"k":{
+                    "t":1672515600000,"T":1672515899999,"i":"5m","o":"64500.00","h":"65500.00",
+                    "l":"64000.00","c":"65000.00","v":"15.2","x":CLOSED
+                  }}
+                }\
+                """
+                        .replace("CLOSED", Boolean.toString(closed)),
+                listener);
     }
 
     private JsonNode publishedTick() throws Exception {
