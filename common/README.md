@@ -149,7 +149,7 @@ Defined in `KafkaTopicConstants`:
 | `ORDER_COMMANDS` | `trading.order-commands` | `OrderCommand` (`PlaceOrderCommand`, `CancelOrderCommand`) |
 | `ORDER_EVENTS` | `trading.order-events` | `DomainEvent` (Order lifecycle events) |
 | `TRADES` | `trading.trades` | `TradeExecutedEvent` |
-| `MARKET_DATA_TICKS` | `marketdata.ticks` | `TickerUpdateEvent`, `CandleUpdateEvent` |
+| `MARKET_DATA_TICKS` | `marketdata.ticks` | `TickerUpdateEvent`, `CandleUpdateEvent`, `DepthUpdateEvent` |
 
 ---
 

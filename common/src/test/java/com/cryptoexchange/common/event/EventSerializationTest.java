@@ -378,6 +378,7 @@ class EventSerializationTest {
                     case TradeExecutedEvent ignored -> "TRADE_EXECUTED";
                     case TickerUpdateEvent ignored -> "TICKER_UPDATE";
                     case CandleUpdateEvent ignored -> "CANDLE_UPDATE";
+                    case DepthUpdateEvent ignored -> "DEPTH_UPDATE";
                 };
 
         assertThat(eventType).isEqualTo("ORDER_CANCELLED");

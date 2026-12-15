@@ -37,7 +37,7 @@ spring:
   kafka:
     bootstrap-servers: ${SPRING_KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
     consumer:
-      group-id: gateway-broadcast
+      group-id: gateway-broadcast-${GATEWAY_BROADCAST_INSTANCE_ID:${random.uuid}}
       auto-offset-reset: latest
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer

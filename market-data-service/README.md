@@ -285,6 +285,11 @@ marketdata:
     streams:
       - trade
       - kline_1m
+      - kline_5m
+      - kline_15m
+      - kline_1h
+      - kline_4h
+      - kline_1d
       - ticker
       - depth20@100ms
     rollover-interval: 1430m # 23h50m
@@ -296,6 +301,8 @@ marketdata:
       healthy-threshold: 60s
 ```
 
+Candle and depth updates are published to `marketdata.ticks` by a dedicated worker. When its queue fills, the producer drops incoming updates and increments `marketdata.kafka.ticks.dropped`. The Redis cache continues receiving live updates.
+
 ### Environment Variables
 
 | Variable | Description | Default |
@@ -303,6 +310,7 @@ marketdata:
 | `PORT` | Server HTTP port | `8084` |
 | `BINANCE_WS_URL` | Base WebSocket endpoint for Binance stream | `wss://stream.binance.com:9443` |
 | `MARKETDATA_PROVIDER` | Active ingestion provider adapter | `binance` |
+| `SPRING_KAFKA_BOOTSTRAP_SERVERS` | Kafka brokers for public candle and depth updates | `localhost:9092` |
 | `SPRING_DATA_REDIS_HOST` | Hostname for Redis cache | `localhost` |
 | `SPRING_DATA_REDIS_PORT` | Port for Redis cache | `6379` |
 | `POSTGRES_HOST` | Hostname for TimescaleDB | `localhost` |

@@ -143,7 +143,7 @@ The `/ws` endpoint implements the [JSON-RPC 2.0 specification](https://www.jsonr
 
 ### Market Data Stream Broadcast
 
-`WebSocketBroadcastConsumer` subscribes to Kafka topics `trading.trades` and `marketdata.ticks` using consumer group `gateway-broadcast`, transforms `TradeExecutedEvent` and `TickerUpdateEvent` payloads into Binance-compatible schemas (omitting internal user IDs, order IDs, and fee breakdowns), and fans out messages to matching WebSocket subscribers in `{stream, data}` wrapper format:
+`WebSocketBroadcastConsumer` subscribes to Kafka topics `trading.trades` and `marketdata.ticks` using a separate `gateway-broadcast-<instance-id>` consumer group for each Gateway instance, maps trade, ticker, candle, and depth events to public payloads, and fans out messages to matching WebSocket subscribers in the `{stream, data}` wrapper. Trade payloads omit internal user IDs, order IDs, and fee breakdowns.
 
 ```json
 {
@@ -163,6 +163,14 @@ The `/ws` endpoint implements the [JSON-RPC 2.0 specification](https://www.jsonr
 ```
 
 Ticker updates on `btcusdt@ticker` wrap a `24hrTicker` payload containing `e`, `E`, `s`, `c`, `o`, `p`, `P`, `h`, `l`, `v`, and `q`.
+
+Kline updates on `btcusdt@kline_1m` carry candle times and OHLCV in `data.k`. The boolean `data.k.x` is `false` while the candle is forming and `true` when it closes. Live updates are available for the intervals configured in `marketdata.binance.streams`, which defaults to `1m`, `5m`, `15m`, `1h`, `4h`, and `1d`.
+
+Depth updates on `btcusdt@depth20` carry a reference order book snapshot with `lastUpdateId`, `bids`, and `asks`. Each side has up to 20 levels expressed as `[price, quantity]` string pairs.
+
+Set `GATEWAY_BROADCAST_INSTANCE_ID` to a unique, stable ID per replica to reuse its consumer offsets on restart. Gateway instances with the same Kafka group split partitions, so their local WebSocket subscribers only see a subset of updates.
+
+Both streams also accept the canonical symbol form, for example `btc_usdt@kline_1m` and `btc_usdt@depth20`.
 
 ---
 
@@ -258,7 +266,7 @@ Configuration is defined in `application.yml` and bound to typed Java records.
 | `gateway.websocket.buffer-capacity` | `512` | Per-session outbound reactive buffer capacity |
 | `gateway.websocket.max-control-messages-per-second` | `5` | Maximum sliding-window control messages / sec |
 | `spring.kafka.bootstrap-servers` | `localhost:9092` | Kafka broker bootstrap servers (`SPRING_KAFKA_BOOTSTRAP_SERVERS`) |
-| `spring.kafka.consumer.group-id` | `gateway-broadcast` | Kafka consumer group ID for public market data broadcast |
+| `spring.kafka.consumer.group-id` | `gateway-broadcast-<instance-id>` | Each replica uses its own group for public broadcasts. The instance ID defaults to a random UUID and can be set with `GATEWAY_BROADCAST_INSTANCE_ID`. |
 | `spring.kafka.listener.observation-enabled` | `true` | Propagates W3C `traceparent` observation context on Kafka consumption |
 | `jwt.public-key` | *Embedded Public Key* | RS256 public key (PEM) for validating JWT signatures |
 | `jwt.issuer` | `crypto-exchange` | Expected JWT issuer claim |

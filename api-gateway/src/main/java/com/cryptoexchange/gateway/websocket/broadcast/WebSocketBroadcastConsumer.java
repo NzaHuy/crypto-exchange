@@ -2,6 +2,7 @@ package com.cryptoexchange.gateway.websocket.broadcast;
 
 import com.cryptoexchange.common.constant.KafkaTopicConstants;
 import com.cryptoexchange.common.event.CandleUpdateEvent;
+import com.cryptoexchange.common.event.DepthUpdateEvent;
 import com.cryptoexchange.common.event.DomainEvent;
 import com.cryptoexchange.common.event.OrderAcceptedEvent;
 import com.cryptoexchange.common.event.OrderCancelledEvent;
@@ -10,10 +11,13 @@ import com.cryptoexchange.common.event.OrderRejectedEvent;
 import com.cryptoexchange.common.event.OrderTriggeredEvent;
 import com.cryptoexchange.common.event.TickerUpdateEvent;
 import com.cryptoexchange.common.event.TradeExecutedEvent;
+import com.cryptoexchange.common.model.Symbol;
 import com.cryptoexchange.gateway.websocket.registry.WebSocketSubscriptionRegistry;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -21,9 +25,8 @@ import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
 
 /**
- * Kafka message consumer listening to trade executions and market data ticker feeds, deserializing
- * polymorphic {@link DomainEvent} contracts per ADR 0005, mapping internal events to
- * Binance-compatible schemas, and broadcasting updates to subscribed WebSocket sessions.
+ * Consumes trade and market data events and broadcasts Binance-compatible updates to subscribed
+ * WebSocket sessions.
  */
 @Component
 public class WebSocketBroadcastConsumer {
@@ -32,6 +35,7 @@ public class WebSocketBroadcastConsumer {
 
     private final WebSocketSubscriptionRegistry subscriptionRegistry;
     private final ObjectMapper objectMapper;
+    private final Map<Symbol, Long> lastDepthUpdateIds = new ConcurrentHashMap<>();
 
     public WebSocketBroadcastConsumer(
             WebSocketSubscriptionRegistry subscriptionRegistry, ObjectMapper objectMapper) {
@@ -48,36 +52,39 @@ public class WebSocketBroadcastConsumer {
      *
      * @param payload raw JSON payload from Kafka
      */
-    @KafkaListener(
-            topics = KafkaTopicConstants.TRADES,
-            groupId = "${spring.kafka.consumer.group-id:gateway-broadcast}")
+    @KafkaListener(topics = KafkaTopicConstants.TRADES)
     public void consumeTrade(String payload) {
-        processEvent(KafkaTopicConstants.TRADES, payload);
+        String topic = KafkaTopicConstants.TRADES;
+        DomainEvent event = parseDomainEvent(topic, payload);
+        if (event instanceof TradeExecutedEvent trade) {
+            broadcastToSubscribers(
+                    BinancePayloadMapper.toTradeStreams(trade.symbol()),
+                    () -> BinancePayloadMapper.toTradePayload(trade));
+        } else if (event != null) {
+            logUnexpectedEvent(topic, event);
+        }
     }
 
     /**
-     * Consumes market data ticks from Kafka topic {@code marketdata.ticks}, handles polymorphic
-     * events exhaustively, ignores candlestick updates, and broadcasts ticker updates to clients
-     * subscribed to {@code {symbol}@ticker}.
+     * Consumes ticker, candlestick, and depth updates from Kafka topic {@code marketdata.ticks}.
      *
      * @param payload raw JSON payload from Kafka
      */
-    @KafkaListener(
-            topics = KafkaTopicConstants.MARKET_DATA_TICKS,
-            groupId = "${spring.kafka.consumer.group-id:gateway-broadcast}")
+    @KafkaListener(topics = KafkaTopicConstants.MARKET_DATA_TICKS)
     public void consumeMarketDataTick(String payload) {
-        processEvent(KafkaTopicConstants.MARKET_DATA_TICKS, payload);
-    }
-
-    private void processEvent(String topic, String payload) {
-        DomainEvent domainEvent = parseDomainEvent(topic, payload);
-        if (domainEvent == null) {
-            return;
-        }
-        switch (domainEvent) {
-            case TradeExecutedEvent trade -> handleTradeEvent(topic, trade);
-            case TickerUpdateEvent ticker -> handleTickerEvent(topic, ticker);
-            case CandleUpdateEvent candle -> handleCandleEvent(topic, candle);
+        String topic = KafkaTopicConstants.MARKET_DATA_TICKS;
+        switch (parseDomainEvent(topic, payload)) {
+            case null -> {}
+            case TickerUpdateEvent ticker ->
+                    broadcastToSubscribers(
+                            BinancePayloadMapper.toTickerStreams(ticker.symbol()),
+                            () -> BinancePayloadMapper.toTickerPayload(ticker));
+            case CandleUpdateEvent candle ->
+                    broadcastToSubscribers(
+                            BinancePayloadMapper.toKlineStreams(candle.symbol(), candle.interval()),
+                            () -> BinancePayloadMapper.toKlinePayload(candle));
+            case DepthUpdateEvent depth -> broadcastDepth(depth);
+            case TradeExecutedEvent e -> logUnexpectedEvent(topic, e);
             case OrderAcceptedEvent e -> logUnexpectedEvent(topic, e);
             case OrderCancelledEvent e -> logUnexpectedEvent(topic, e);
             case OrderRejectedEvent e -> logUnexpectedEvent(topic, e);
@@ -86,32 +93,18 @@ public class WebSocketBroadcastConsumer {
         }
     }
 
-    private void handleTradeEvent(String topic, TradeExecutedEvent trade) {
-        if (!KafkaTopicConstants.TRADES.equals(topic)) {
-            logUnexpectedEvent(topic, trade);
-            return;
-        }
-        broadcastToSubscribers(
-                BinancePayloadMapper.toTradeStreams(trade.symbol()),
-                () -> BinancePayloadMapper.toTradePayload(trade));
-    }
-
-    private void handleTickerEvent(String topic, TickerUpdateEvent ticker) {
-        if (!KafkaTopicConstants.MARKET_DATA_TICKS.equals(topic)) {
-            logUnexpectedEvent(topic, ticker);
-            return;
-        }
-        broadcastToSubscribers(
-                BinancePayloadMapper.toTickerStreams(ticker.symbol()),
-                () -> BinancePayloadMapper.toTickerPayload(ticker));
-    }
-
-    private static void handleCandleEvent(String topic, CandleUpdateEvent candle) {
-        if (KafkaTopicConstants.MARKET_DATA_TICKS.equals(topic)) {
-            log.trace("Ignoring candle update event on topic {}", topic);
-            return;
-        }
-        logUnexpectedEvent(topic, candle);
+    private void broadcastDepth(DepthUpdateEvent depth) {
+        lastDepthUpdateIds.compute(
+                depth.symbol(),
+                (symbol, previousId) -> {
+                    if (previousId != null && depth.lastUpdateId() <= previousId) {
+                        return previousId;
+                    }
+                    broadcastToSubscribers(
+                            BinancePayloadMapper.toDepthStreams(symbol),
+                            () -> BinancePayloadMapper.toDepthPayload(depth));
+                    return depth.lastUpdateId();
+                });
     }
 
     private DomainEvent parseDomainEvent(String topic, String payload) {

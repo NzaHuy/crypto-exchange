@@ -14,6 +14,7 @@ import com.cryptoexchange.common.model.Asset;
 import com.cryptoexchange.common.model.Symbol;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -25,6 +26,22 @@ class EventValidationTest {
     private final UUID orderId = UUID.randomUUID();
     private final UUID userId = UUID.randomUUID();
     private final Symbol symbol = Symbol.of("BTC_USDT");
+
+    @Test
+    void shouldRejectInvalidDepthUpdateIdAndLevels() {
+        assertThatThrownBy(
+                        () ->
+                                new DepthUpdateEvent(
+                                        eventId, now, null, symbol, 0, List.of(), List.of()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("lastUpdateId");
+        assertThatThrownBy(() -> new DepthUpdateEvent.Level(BigDecimal.ZERO, BigDecimal.ONE))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("positive price");
+        assertThatThrownBy(() -> new DepthUpdateEvent.Level(BigDecimal.ONE, new BigDecimal("-0.1")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("nonnegative quantity");
+    }
 
     @Test
     @DisplayName("TradeExecutedEvent validates required fields and numeric invariants")

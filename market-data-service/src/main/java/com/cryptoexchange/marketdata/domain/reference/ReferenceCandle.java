@@ -17,9 +17,36 @@ public record ReferenceCandle(
         BigDecimal low,
         BigDecimal close,
         BigDecimal volume,
-        boolean isClosed) {
+        boolean isClosed,
+        Instant timestamp) {
+
+    public ReferenceCandle(
+            Symbol symbol,
+            CandleInterval interval,
+            Instant openTime,
+            Instant closeTime,
+            BigDecimal open,
+            BigDecimal high,
+            BigDecimal low,
+            BigDecimal close,
+            BigDecimal volume,
+            boolean isClosed) {
+        this(
+                symbol,
+                interval,
+                openTime,
+                closeTime,
+                open,
+                high,
+                low,
+                close,
+                volume,
+                isClosed,
+                Instant.now());
+    }
 
     public ReferenceCandle {
+        Objects.requireNonNull(timestamp, "timestamp must not be null");
         Objects.requireNonNull(symbol, "symbol must not be null");
         Objects.requireNonNull(interval, "interval must not be null");
         Objects.requireNonNull(openTime, "openTime must not be null");

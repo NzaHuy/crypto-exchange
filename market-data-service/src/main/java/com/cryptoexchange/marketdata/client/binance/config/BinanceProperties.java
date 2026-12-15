@@ -18,7 +18,17 @@ public class BinanceProperties {
     private String restBaseUrl = "https://api.binance.com";
     private List<String> symbols = List.of("BTC_USDT", "ETH_USDT");
     private List<String> streams =
-            new ArrayList<>(List.of("trade", "kline_1m", "ticker", "depth20@100ms"));
+            new ArrayList<>(
+                    List.of(
+                            "trade",
+                            "kline_1m",
+                            "kline_5m",
+                            "kline_15m",
+                            "kline_1h",
+                            "kline_4h",
+                            "kline_1d",
+                            "ticker",
+                            "depth20@100ms"));
     private Duration rolloverInterval = Duration.ofMinutes(1430); // 23h 50m
     private Duration watchdogTimeout = Duration.ofMinutes(3);
     private ReconnectProperties reconnect = new ReconnectProperties();

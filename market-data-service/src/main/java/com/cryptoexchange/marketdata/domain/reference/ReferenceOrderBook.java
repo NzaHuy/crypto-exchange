@@ -5,13 +5,26 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 
-/** Immutable domain representation of an external reference order book depth snapshot. */
+/**
+ * External reference order book snapshot. The source depth limit can exceed the number of levels
+ * currently present on either side. A zero limit means the source did not specify one.
+ */
 public record ReferenceOrderBook(
         Symbol symbol,
         long lastUpdateId,
         List<PriceLevel> bids,
         List<PriceLevel> asks,
-        Instant timestamp) {
+        Instant timestamp,
+        int depthLimit) {
+
+    public ReferenceOrderBook(
+            Symbol symbol,
+            long lastUpdateId,
+            List<PriceLevel> bids,
+            List<PriceLevel> asks,
+            Instant timestamp) {
+        this(symbol, lastUpdateId, bids, asks, timestamp, 0);
+    }
 
     public ReferenceOrderBook {
         Objects.requireNonNull(symbol, "symbol must not be null");
