@@ -28,4 +28,15 @@
         <Class name="com.cryptoexchange.trading.kafka.OutboxPollingPublisher"/>
         <Bug pattern="EI_EXPOSE_REP2"/>
     </Match>
+    <!-- Spring-managed collaborators shared with the DB sync consumer and projector. -->
+    <Match>
+        <Class name="com.cryptoexchange.trading.kafka.TradingDbSyncConsumer"/>
+        <Field name="objectMapper"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <Class name="com.cryptoexchange.trading.service.TradingDbProjection"/>
+        <Field name="jdbc"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
 </FindBugsFilter>

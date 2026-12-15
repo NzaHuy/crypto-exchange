@@ -121,7 +121,10 @@ class MatchingEngineConsumerIT extends AbstractTradingIT {
     void endToEndOrderCommandsProduceExpectedEvents() throws Exception {
         // Verify consumer group ID and 1-consumer-per-partition concurrency (6)
         MessageListenerContainer container =
-                listenerEndpointRegistry.getListenerContainers().stream().findFirst().orElseThrow();
+                listenerEndpointRegistry.getListenerContainers().stream()
+                        .filter(listener -> "matching-engine".equals(listener.getGroupId()))
+                        .findFirst()
+                        .orElseThrow();
         assertThat(container.getGroupId()).isEqualTo("matching-engine");
         assertThat(container).isInstanceOf(ConcurrentMessageListenerContainer.class);
         assertThat(((ConcurrentMessageListenerContainer<?, ?>) container).getConcurrency())

@@ -21,7 +21,8 @@ import org.testcontainers.utility.DockerImageName;
  * PostgreSQL on port 5432 and falling back to an on-demand PostgreSQL Testcontainer.
  */
 @SpringBootTest
-@TestPropertySource(properties = "trading.outbox.enabled=false")
+@TestPropertySource(
+        properties = {"trading.outbox.enabled=false", "trading.kafka.db-sync.auto-startup=false"})
 public abstract class AbstractTradingIT {
 
     private static final Logger log = LoggerFactory.getLogger(AbstractTradingIT.class);

@@ -362,7 +362,8 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
     @KafkaListener(
             topics = KafkaTopicConstants.ORDER_COMMANDS,
             groupId = "${spring.kafka.consumer.group-id:matching-engine}",
-            containerFactory = "orderCommandKafkaListenerContainerFactory")
+            containerFactory = "orderCommandKafkaListenerContainerFactory",
+            autoStartup = "${trading.kafka.consumer.auto-startup:true}")
     public void onMessage(
             ConsumerRecord<String, OrderCommand> record,
             Acknowledgment ack,
