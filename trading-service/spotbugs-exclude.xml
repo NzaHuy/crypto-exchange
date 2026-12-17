@@ -39,4 +39,10 @@
         <Field name="jdbc"/>
         <Bug pattern="EI_EXPOSE_REP2"/>
     </Match>
+    <!-- The injected EntityManager is a Spring-managed, transaction-bound proxy. -->
+    <Match>
+        <Class name="com.cryptoexchange.trading.repository.TradeRepository"/>
+        <Field name="entityManager"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
 </FindBugsFilter>
