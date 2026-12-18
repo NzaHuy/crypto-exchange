@@ -1,7 +1,6 @@
 package com.cryptoexchange.trading.service;
 
 import com.cryptoexchange.common.command.CancelOrderCommand;
-import com.cryptoexchange.common.constant.KafkaTopicConstants;
 import com.cryptoexchange.common.enums.ErrorCode;
 import com.cryptoexchange.common.enums.OrderStatus;
 import com.cryptoexchange.common.exception.BusinessException;
@@ -13,8 +12,6 @@ import com.cryptoexchange.trading.domain.OutboxEvent;
 import com.cryptoexchange.trading.dto.OrderResponse;
 import com.cryptoexchange.trading.repository.OrderRepository;
 import com.cryptoexchange.trading.repository.OutboxEventRepository;
-import com.cryptoexchange.trading.security.TraceIdResolver;
-import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.f4b6a3.uuid.UuidCreator;
 import io.micrometer.tracing.Tracer;
@@ -34,7 +31,6 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class OrderCancellationService {
 
-    private static final String AGGREGATE_TYPE_ORDER = "ORDER";
     private static final String EVENT_TYPE_CANCEL_ORDER = "CANCEL_ORDER";
 
     private final OrderRepository orderRepository;
@@ -83,19 +79,9 @@ public class OrderCancellationService {
         Symbol symbol = Symbol.of(order.getSymbol());
         CancelOrderCommand command =
                 new CancelOrderCommand(commandId, now, traceId, order.getId(), userId, symbol);
-        String payload = serializeCommand(command);
-
         OutboxEvent outboxEvent =
-                new OutboxEvent(
-                        commandId,
-                        AGGREGATE_TYPE_ORDER,
-                        order.getId().toString(),
-                        EVENT_TYPE_CANCEL_ORDER,
-                        KafkaTopicConstants.ORDER_COMMANDS,
-                        symbol.value(),
-                        payload,
-                        now,
-                        TraceIdResolver.resolveCurrentTraceparent(tracer));
+                OrderOutboxFactory.forCommand(
+                        command, EVENT_TYPE_CANCEL_ORDER, objectMapper, tracer);
         outboxEventRepository.save(outboxEvent);
 
         return OrderResponse.from(order);
@@ -114,13 +100,5 @@ public class OrderCancellationService {
         throw new BusinessException(
                 ErrorCode.INVALID_INPUT,
                 "Order " + order.getId() + " cannot be cancelled in status: " + status);
-    }
-
-    private String serializeCommand(CancelOrderCommand command) {
-        try {
-            return objectMapper.writeValueAsString(command);
-        } catch (JsonProcessingException ex) {
-            throw new IllegalStateException("Failed to serialize CancelOrderCommand", ex);
-        }
     }
 }

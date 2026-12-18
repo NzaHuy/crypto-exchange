@@ -1,7 +1,6 @@
 package com.cryptoexchange.trading.service;
 
 import com.cryptoexchange.common.command.PlaceOrderCommand;
-import com.cryptoexchange.common.constant.KafkaTopicConstants;
 import com.cryptoexchange.common.dto.ReleaseBalanceRequest;
 import com.cryptoexchange.common.dto.ReserveBalanceRequest;
 import com.cryptoexchange.common.enums.ErrorCode;
@@ -24,9 +23,7 @@ import com.cryptoexchange.trading.dto.PlaceOrderRequest;
 import com.cryptoexchange.trading.repository.OrderRepository;
 import com.cryptoexchange.trading.repository.OutboxEventRepository;
 import com.cryptoexchange.trading.repository.TradingPairRepository;
-import com.cryptoexchange.trading.security.TraceIdResolver;
 import com.cryptoexchange.trading.util.SymbolNormalizer;
-import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.f4b6a3.uuid.UuidCreator;
 import io.micrometer.tracing.Tracer;
@@ -52,7 +49,6 @@ public class OrderPlacementService {
 
     private static final Logger log = LoggerFactory.getLogger(OrderPlacementService.class);
     private static final int MAX_WALLET_SCALE = 8;
-    private static final String AGGREGATE_TYPE_ORDER = "ORDER";
     private static final String EVENT_TYPE_PLACE_ORDER = "PLACE_ORDER";
     private static final String CLIENT_ORDER_ID_UNIQUE_INDEX = "uq_orders_user_client_order_id";
 
@@ -291,18 +287,9 @@ public class OrderPlacementService {
                         ctx.resolvedTif(),
                         request.stopPrice());
 
-        String payload = serializeCommand(command);
         OutboxEvent outboxEvent =
-                new OutboxEvent(
-                        commandId,
-                        AGGREGATE_TYPE_ORDER,
-                        ctx.orderId().toString(),
-                        EVENT_TYPE_PLACE_ORDER,
-                        KafkaTopicConstants.ORDER_COMMANDS,
-                        ctx.symbol().value(),
-                        payload,
-                        now,
-                        TraceIdResolver.resolveCurrentTraceparent(tracer));
+                OrderOutboxFactory.forCommand(
+                        command, EVENT_TYPE_PLACE_ORDER, objectMapper, tracer);
 
         try {
             OrderEntity saved =
@@ -370,14 +357,6 @@ public class OrderPlacementService {
             current = current.getCause();
         }
         return false;
-    }
-
-    private String serializeCommand(PlaceOrderCommand command) {
-        try {
-            return objectMapper.writeValueAsString(command);
-        } catch (JsonProcessingException ex) {
-            throw new IllegalStateException("Failed to serialize PlaceOrderCommand", ex);
-        }
     }
 
     private record OrderCreationContext(
