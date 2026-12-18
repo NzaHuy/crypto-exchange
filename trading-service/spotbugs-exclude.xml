@@ -45,4 +45,10 @@
         <Field name="entityManager"/>
         <Bug pattern="EI_EXPOSE_REP2"/>
     </Match>
+    <!-- The injected EntityManager proxy selects the current transaction's EntityManager. -->
+    <Match>
+        <Class name="com.cryptoexchange.trading.repository.OrderQueryRepository"/>
+        <Field name="entityManager"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
 </FindBugsFilter>
