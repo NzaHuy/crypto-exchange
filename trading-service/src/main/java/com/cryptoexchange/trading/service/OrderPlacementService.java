@@ -24,12 +24,11 @@ import com.cryptoexchange.trading.dto.PlaceOrderRequest;
 import com.cryptoexchange.trading.repository.OrderRepository;
 import com.cryptoexchange.trading.repository.OutboxEventRepository;
 import com.cryptoexchange.trading.repository.TradingPairRepository;
+import com.cryptoexchange.trading.security.TraceIdResolver;
 import com.cryptoexchange.trading.util.SymbolNormalizer;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.f4b6a3.uuid.UuidCreator;
-import io.micrometer.tracing.Span;
-import io.micrometer.tracing.TraceContext;
 import io.micrometer.tracing.Tracer;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -303,7 +302,7 @@ public class OrderPlacementService {
                         ctx.symbol().value(),
                         payload,
                         now,
-                        resolveCurrentTraceparent());
+                        TraceIdResolver.resolveCurrentTraceparent(tracer));
 
         try {
             OrderEntity saved =
@@ -379,24 +378,6 @@ public class OrderPlacementService {
         } catch (JsonProcessingException ex) {
             throw new IllegalStateException("Failed to serialize PlaceOrderCommand", ex);
         }
-    }
-
-    private String resolveCurrentTraceparent() {
-        if (tracer == null) {
-            return null;
-        }
-        Span currentSpan = tracer.currentSpan();
-        if (currentSpan == null || currentSpan.context() == null) {
-            return null;
-        }
-        TraceContext context = currentSpan.context();
-        String traceId = context.traceId();
-        String spanId = context.spanId();
-        if (traceId == null || traceId.length() != 32 || spanId == null || spanId.length() != 16) {
-            return null;
-        }
-        String flags = Boolean.TRUE.equals(context.sampled()) ? "01" : "00";
-        return "00-" + traceId + "-" + spanId + "-" + flags;
     }
 
     private record OrderCreationContext(

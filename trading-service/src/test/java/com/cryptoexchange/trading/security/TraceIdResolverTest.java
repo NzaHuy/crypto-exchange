@@ -65,4 +65,42 @@ class TraceIdResolverTest {
 
         assertThat(resolved).hasSize(32).doesNotContain("-");
     }
+
+    @Test
+    @DisplayName("Formats sampled and unsampled W3C traceparent from active Micrometer span")
+    void shouldResolveCurrentTraceparentFromActiveSpan() {
+        Tracer tracer = mock(Tracer.class);
+        Span span = mock(Span.class);
+        TraceContext context = mock(TraceContext.class);
+        when(context.traceId()).thenReturn("4bf92f3577b34da6a3ce929d0e0e4736");
+        when(context.spanId()).thenReturn("00f067aa0ba902b7");
+        when(context.sampled()).thenReturn(true);
+        when(span.context()).thenReturn(context);
+        when(tracer.currentSpan()).thenReturn(span);
+
+        assertThat(TraceIdResolver.resolveCurrentTraceparent(tracer))
+                .isEqualTo("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01");
+
+        when(context.sampled()).thenReturn(false);
+        assertThat(TraceIdResolver.resolveCurrentTraceparent(tracer))
+                .isEqualTo("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00");
+    }
+
+    @Test
+    @DisplayName("Returns null traceparent when tracer, span, or IDs are missing or malformed")
+    void shouldReturnNullTraceparentWhenMissingOrInvalid() {
+        assertThat(TraceIdResolver.resolveCurrentTraceparent(null)).isNull();
+
+        Tracer tracer = mock(Tracer.class);
+        when(tracer.currentSpan()).thenReturn(null);
+        assertThat(TraceIdResolver.resolveCurrentTraceparent(tracer)).isNull();
+
+        Span span = mock(Span.class);
+        TraceContext context = mock(TraceContext.class);
+        when(context.traceId()).thenReturn("short");
+        when(context.spanId()).thenReturn("00f067aa0ba902b7");
+        when(span.context()).thenReturn(context);
+        when(tracer.currentSpan()).thenReturn(span);
+        assertThat(TraceIdResolver.resolveCurrentTraceparent(tracer)).isNull();
+    }
 }
