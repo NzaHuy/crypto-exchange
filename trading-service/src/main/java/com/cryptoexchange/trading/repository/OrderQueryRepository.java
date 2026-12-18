@@ -8,6 +8,7 @@ import jakarta.persistence.TypedQuery;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Repository;
 
@@ -46,5 +47,9 @@ public class OrderQueryRepository {
                 entityManager.createQuery(hql.toString(), OrderEntity.class);
         parameters.forEach(query::setParameter);
         return query.setMaxResults(filters.limit() + 1).getResultList();
+    }
+
+    public Optional<OrderEntity> findById(UUID orderId) {
+        return Optional.ofNullable(entityManager.find(OrderEntity.class, orderId));
     }
 }

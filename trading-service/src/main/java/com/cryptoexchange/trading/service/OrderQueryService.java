@@ -1,5 +1,7 @@
 package com.cryptoexchange.trading.service;
 
+import com.cryptoexchange.common.exception.ForbiddenException;
+import com.cryptoexchange.common.exception.ResourceNotFoundException;
 import com.cryptoexchange.common.response.ApiResponse;
 import com.cryptoexchange.common.response.PaginationMeta;
 import com.cryptoexchange.common.util.CursorUtils;
@@ -36,5 +38,17 @@ public class OrderQueryService {
         return ApiResponse.ok(
                 page.stream().map(OrderReadResponse::from).toList(),
                 new PaginationMeta(nextCursor, hasMore));
+    }
+
+    @Transactional(readOnly = true)
+    public ApiResponse<OrderReadResponse> getOrder(UUID userId, UUID orderId) {
+        OrderEntity order =
+                orderQueryRepository
+                        .findById(orderId)
+                        .orElseThrow(() -> new ResourceNotFoundException("Order", orderId));
+        if (!order.getUserId().equals(userId)) {
+            throw new ForbiddenException("Order does not belong to the authenticated user");
+        }
+        return ApiResponse.ok(OrderReadResponse.from(order));
     }
 }
