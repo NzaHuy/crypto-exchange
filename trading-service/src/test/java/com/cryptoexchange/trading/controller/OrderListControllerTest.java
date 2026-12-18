@@ -77,6 +77,18 @@ class OrderListControllerTest {
                                 .value(CursorUtils.encode(CURSOR_TIME, ORDER_ID)));
     }
 
+    @Test
+    void finalPageWithRowsHasNoMoreAndNullNextCursor() throws Exception {
+        when(repository.findPage(USER_ID, new OrderListQuery(null, Set.of(), null, 1)))
+                .thenReturn(List.of(order(ORDER_ID)));
+
+        mockMvc.perform(orders().param("limit", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[*].id", contains(ORDER_ID.toString())))
+                .andExpect(jsonPath("$.pagination.hasMore").value(false))
+                .andExpect(jsonPath("$.pagination.nextCursor").value(nullValue()));
+    }
+
     private static OrderEntity order(UUID id) {
         return new OrderEntity(
                 id,
