@@ -5,6 +5,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -238,6 +239,47 @@ class GatewaySecurityIT {
                 getRequestedFor(urlEqualTo("/balances"))
                         .withHeader(HeaderConstants.X_USER_ID, equalTo("legit-user-id"))
                         .withHeader(HeaderConstants.X_USER_ROLE, equalTo("ROLE_USER")));
+    }
+
+    @Test
+    void shouldForwardTradeHistoryUsingVerifiedIdentityAndPreserveNoStore() {
+        String verifiedUserId = "10000000-0000-0000-0000-000000000001";
+        String suppliedUserId = "10000000-0000-0000-0000-000000000002";
+        String path = "/api/v1/trading/trades?symbol=BTC_USDT&limit=2";
+        wireMockServer.stubFor(
+                get(urlPathEqualTo("/trades"))
+                        .withQueryParam("symbol", equalTo("BTC_USDT"))
+                        .withQueryParam("limit", equalTo("2"))
+                        .withHeader(HeaderConstants.X_USER_ID, equalTo(verifiedUserId))
+                        .willReturn(
+                                okJson(
+                                                "{\"data\":[],\"pagination\":{\"nextCursor\":null,\"hasMore\":false}}")
+                                        .withHeader(HttpHeaders.CACHE_CONTROL, "no-store")));
+
+        webTestClient
+                .get()
+                .uri(path)
+                .header(HeaderConstants.X_USER_ID, suppliedUserId)
+                .exchange()
+                .expectStatus()
+                .isUnauthorized();
+        assertThat(wireMockServer.getAllServeEvents()).isEmpty();
+
+        webTestClient
+                .get()
+                .uri(path)
+                .header(
+                        HttpHeaders.AUTHORIZATION,
+                        "Bearer " + createValidToken(verifiedUserId, "ROLE_USER"))
+                .header(HeaderConstants.X_USER_ID, suppliedUserId)
+                .exchange()
+                .expectStatus()
+                .isOk()
+                .expectHeader()
+                .valueEquals(HttpHeaders.CACHE_CONTROL, "no-store")
+                .expectBody()
+                .jsonPath("$.pagination.hasMore")
+                .isEqualTo(false);
     }
 
     @Test

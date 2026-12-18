@@ -1,6 +1,9 @@
 spring:
   application:
     name: trading-service
+  jackson:
+    generator:
+      write-bigdecimal-as-plain: true
   threads:
     virtual:
       enabled: true
