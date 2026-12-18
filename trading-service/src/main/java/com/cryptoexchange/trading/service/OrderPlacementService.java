@@ -1,7 +1,6 @@
 package com.cryptoexchange.trading.service;
 
 import com.cryptoexchange.common.command.PlaceOrderCommand;
-import com.cryptoexchange.common.constant.KafkaTopicConstants;
 import com.cryptoexchange.common.dto.ReleaseBalanceRequest;
 import com.cryptoexchange.common.dto.ReserveBalanceRequest;
 import com.cryptoexchange.common.enums.ErrorCode;
@@ -25,11 +24,8 @@ import com.cryptoexchange.trading.repository.OrderRepository;
 import com.cryptoexchange.trading.repository.OutboxEventRepository;
 import com.cryptoexchange.trading.repository.TradingPairRepository;
 import com.cryptoexchange.trading.util.SymbolNormalizer;
-import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.f4b6a3.uuid.UuidCreator;
-import io.micrometer.tracing.Span;
-import io.micrometer.tracing.TraceContext;
 import io.micrometer.tracing.Tracer;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -53,7 +49,6 @@ public class OrderPlacementService {
 
     private static final Logger log = LoggerFactory.getLogger(OrderPlacementService.class);
     private static final int MAX_WALLET_SCALE = 8;
-    private static final String AGGREGATE_TYPE_ORDER = "ORDER";
     private static final String EVENT_TYPE_PLACE_ORDER = "PLACE_ORDER";
     private static final String CLIENT_ORDER_ID_UNIQUE_INDEX = "uq_orders_user_client_order_id";
 
@@ -292,18 +287,9 @@ public class OrderPlacementService {
                         ctx.resolvedTif(),
                         request.stopPrice());
 
-        String payload = serializeCommand(command);
         OutboxEvent outboxEvent =
-                new OutboxEvent(
-                        commandId,
-                        AGGREGATE_TYPE_ORDER,
-                        ctx.orderId().toString(),
-                        EVENT_TYPE_PLACE_ORDER,
-                        KafkaTopicConstants.ORDER_COMMANDS,
-                        ctx.symbol().value(),
-                        payload,
-                        now,
-                        resolveCurrentTraceparent());
+                OrderOutboxFactory.forCommand(
+                        command, EVENT_TYPE_PLACE_ORDER, objectMapper, tracer);
 
         try {
             OrderEntity saved =
@@ -371,32 +357,6 @@ public class OrderPlacementService {
             current = current.getCause();
         }
         return false;
-    }
-
-    private String serializeCommand(PlaceOrderCommand command) {
-        try {
-            return objectMapper.writeValueAsString(command);
-        } catch (JsonProcessingException ex) {
-            throw new IllegalStateException("Failed to serialize PlaceOrderCommand", ex);
-        }
-    }
-
-    private String resolveCurrentTraceparent() {
-        if (tracer == null) {
-            return null;
-        }
-        Span currentSpan = tracer.currentSpan();
-        if (currentSpan == null || currentSpan.context() == null) {
-            return null;
-        }
-        TraceContext context = currentSpan.context();
-        String traceId = context.traceId();
-        String spanId = context.spanId();
-        if (traceId == null || traceId.length() != 32 || spanId == null || spanId.length() != 16) {
-            return null;
-        }
-        String flags = Boolean.TRUE.equals(context.sampled()) ? "01" : "00";
-        return "00-" + traceId + "-" + spanId + "-" + flags;
     }
 
     private record OrderCreationContext(

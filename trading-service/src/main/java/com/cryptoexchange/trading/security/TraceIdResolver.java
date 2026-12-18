@@ -2,6 +2,7 @@ package com.cryptoexchange.trading.security;
 
 import com.cryptoexchange.common.constant.HeaderConstants;
 import io.micrometer.tracing.Span;
+import io.micrometer.tracing.TraceContext;
 import io.micrometer.tracing.Tracer;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.UUID;
@@ -54,5 +55,30 @@ public final class TraceIdResolver {
             return traceparent.substring(3, 35);
         }
         return UUID.randomUUID().toString().replace("-", "");
+    }
+
+    /**
+     * Formats the active Micrometer span context as a W3C {@code traceparent} header value, or
+     * returns {@code null} when no valid trace context is active.
+     *
+     * @param tracer active Micrometer tracer, or null if tracing is disabled
+     * @return W3C traceparent string or null
+     */
+    public static String resolveCurrentTraceparent(Tracer tracer) {
+        if (tracer == null) {
+            return null;
+        }
+        Span currentSpan = tracer.currentSpan();
+        if (currentSpan == null || currentSpan.context() == null) {
+            return null;
+        }
+        TraceContext context = currentSpan.context();
+        String traceId = context.traceId();
+        String spanId = context.spanId();
+        if (traceId == null || traceId.length() != 32 || spanId == null || spanId.length() != 16) {
+            return null;
+        }
+        String flags = Boolean.TRUE.equals(context.sampled()) ? "01" : "00";
+        return "00-" + traceId + "-" + spanId + "-" + flags;
     }
 }

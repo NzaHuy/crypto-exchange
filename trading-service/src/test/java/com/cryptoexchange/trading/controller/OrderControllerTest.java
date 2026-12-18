@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -17,11 +18,14 @@ import com.cryptoexchange.common.enums.OrderType;
 import com.cryptoexchange.common.enums.TimeInForce;
 import com.cryptoexchange.common.exception.BusinessException;
 import com.cryptoexchange.common.exception.DuplicateResourceException;
+import com.cryptoexchange.common.exception.ForbiddenException;
 import com.cryptoexchange.common.exception.InsufficientBalanceException;
+import com.cryptoexchange.common.exception.ResourceNotFoundException;
 import com.cryptoexchange.trading.config.SecurityConfig;
 import com.cryptoexchange.trading.dto.OrderResponse;
 import com.cryptoexchange.trading.dto.PlaceOrderRequest;
 import com.cryptoexchange.trading.security.Http401AuthenticationEntryPoint;
+import com.cryptoexchange.trading.service.OrderCancellationService;
 import com.cryptoexchange.trading.service.OrderPlacementService;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -45,6 +49,7 @@ class OrderControllerTest {
     @Autowired private MockMvc mockMvc;
 
     @MockBean private OrderPlacementService orderPlacementService;
+    @MockBean private OrderCancellationService orderCancellationService;
 
     @Test
     @DisplayName(
@@ -212,7 +217,92 @@ class OrderControllerTest {
                 .andExpect(jsonPath("$.code").value("SERVICE_UNAVAILABLE"));
     }
 
+    @Test
+    @DisplayName("DELETE /api/v1/trading/orders/{orderId} returns 202 Accepted")
+    void shouldReturn202OnCancelOrderCanonicalPath() throws Exception {
+        when(orderCancellationService.cancelOrder(eq(USER_ID), eq(ORDER_ID), anyString()))
+                .thenReturn(sampleOrderResponse(OrderStatus.NEW));
+
+        mockMvc.perform(
+                        delete("/api/v1/trading/orders/{orderId}", ORDER_ID)
+                                .header(HeaderConstants.X_USER_ID, USER_ID.toString())
+                                .header(HeaderConstants.X_TRACE_ID, "trace-del-1"))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.data.id").value(ORDER_ID.toString()))
+                .andExpect(jsonPath("$.data.status").value("NEW"));
+
+        verify(orderCancellationService).cancelOrder(USER_ID, ORDER_ID, "trace-del-1");
+    }
+
+    @Test
+    @DisplayName("DELETE /orders/{orderId} gateway-rewritten path also returns 202 Accepted")
+    void shouldReturn202OnCancelOrderGatewayPath() throws Exception {
+        when(orderCancellationService.cancelOrder(eq(USER_ID), eq(ORDER_ID), anyString()))
+                .thenReturn(sampleOrderResponse(OrderStatus.PARTIALLY_FILLED));
+
+        mockMvc.perform(
+                        delete("/orders/{orderId}", ORDER_ID)
+                                .header(HeaderConstants.X_USER_ID, USER_ID.toString()))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.data.id").value(ORDER_ID.toString()))
+                .andExpect(jsonPath("$.data.status").value("PARTIALLY_FILLED"));
+    }
+
+    @Test
+    @DisplayName("DELETE /api/v1/trading/orders/{orderId} without X-User-Id returns 401")
+    void shouldReturn401OnUnauthenticatedCancel() throws Exception {
+        mockMvc.perform(delete("/api/v1/trading/orders/{orderId}", ORDER_ID))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+    }
+
+    @Test
+    @DisplayName("DELETE /orders/{orderId} with invalid UUID returns 400 INVALID_INPUT")
+    void shouldReturn400OnInvalidOrderIdFormat() throws Exception {
+        mockMvc.perform(
+                        delete("/orders/{orderId}", "not-a-uuid")
+                                .header(HeaderConstants.X_USER_ID, USER_ID.toString()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"));
+    }
+
+    @Test
+    @DisplayName("DELETE /orders/{orderId} maps 404, 403, and 400 cancel errors to RFC 7807")
+    void shouldMapCancelDomainExceptions() throws Exception {
+        when(orderCancellationService.cancelOrder(eq(USER_ID), eq(ORDER_ID), anyString()))
+                .thenThrow(
+                        new ResourceNotFoundException(
+                                ErrorCode.ORDER_NOT_FOUND, "Order not found"));
+        mockMvc.perform(
+                        delete("/orders/{orderId}", ORDER_ID)
+                                .header(HeaderConstants.X_USER_ID, USER_ID.toString()))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("ORDER_NOT_FOUND"));
+
+        when(orderCancellationService.cancelOrder(eq(USER_ID), eq(ORDER_ID), anyString()))
+                .thenThrow(new ForbiddenException("Order does not belong to user"));
+        mockMvc.perform(
+                        delete("/orders/{orderId}", ORDER_ID)
+                                .header(HeaderConstants.X_USER_ID, USER_ID.toString()))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+        when(orderCancellationService.cancelOrder(eq(USER_ID), eq(ORDER_ID), anyString()))
+                .thenThrow(
+                        new BusinessException(
+                                ErrorCode.ORDER_ALREADY_TERMINATED, "Already cancelled"));
+        mockMvc.perform(
+                        delete("/orders/{orderId}", ORDER_ID)
+                                .header(HeaderConstants.X_USER_ID, USER_ID.toString()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("ORDER_ALREADY_TERMINATED"));
+    }
+
     private static OrderResponse sampleOrderResponse() {
+        return sampleOrderResponse(OrderStatus.PENDING_NEW);
+    }
+
+    private static OrderResponse sampleOrderResponse(OrderStatus status) {
         return new OrderResponse(
                 ORDER_ID,
                 "my-order-1",
@@ -226,7 +316,7 @@ class OrderControllerTest {
                 BigDecimal.ZERO,
                 BigDecimal.ZERO,
                 BigDecimal.ZERO,
-                OrderStatus.PENDING_NEW,
+                status,
                 Instant.parse("2026-12-10T00:00:00Z"));
     }
 }
