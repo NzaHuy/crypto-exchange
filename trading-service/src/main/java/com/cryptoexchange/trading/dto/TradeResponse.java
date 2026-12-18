@@ -2,6 +2,8 @@ package com.cryptoexchange.trading.dto;
 
 import com.cryptoexchange.common.enums.OrderSide;
 import com.cryptoexchange.trading.domain.TradeEntity;
+import com.fasterxml.jackson.annotation.JsonFormat;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -13,10 +15,10 @@ public record TradeResponse(
         Instant executedAt,
         OrderSide side,
         boolean isMaker,
-        String price,
-        String quantity,
-        String quoteQuantity,
-        String fee,
+        @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal price,
+        @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal quantity,
+        @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal quoteQuantity,
+        @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal fee,
         String feeAsset) {
 
     public static TradeResponse from(TradeEntity trade, UUID userId) {
@@ -37,10 +39,10 @@ public record TradeResponse(
                 trade.getExecutedAt(),
                 side,
                 side == trade.getMakerSide(),
-                trade.getPrice().toPlainString(),
-                trade.getQuantity().toPlainString(),
-                trade.getQuoteQuantity().toPlainString(),
-                participant.fee().toPlainString(),
+                trade.getPrice(),
+                trade.getQuantity(),
+                trade.getQuoteQuantity(),
+                participant.fee(),
                 participant.feeAsset());
     }
 }

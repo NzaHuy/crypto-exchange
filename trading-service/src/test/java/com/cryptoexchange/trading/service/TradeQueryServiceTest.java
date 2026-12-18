@@ -82,10 +82,10 @@ class TradeQueryServiceTest {
                                 EXECUTED_AT,
                                 callerSide,
                                 buyer,
-                                "12.34000000",
-                                "1.00000000",
-                                "12.34000000",
-                                buyer ? "0.00000001" : "0.02000000",
+                                new BigDecimal("12.34000000"),
+                                new BigDecimal("1.00000000"),
+                                new BigDecimal("12.34000000"),
+                                new BigDecimal(buyer ? "0.00000001" : "0.02000000"),
                                 buyer ? "BTC" : "USDT"));
         assertThat(response.pagination().hasMore()).isTrue();
         assertThat(CursorUtils.decode(response.pagination().nextCursor()))
