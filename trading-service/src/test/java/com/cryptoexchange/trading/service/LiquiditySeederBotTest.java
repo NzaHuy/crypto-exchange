@@ -272,6 +272,35 @@ class LiquiditySeederBotTest {
                 .cancelOrder(eq(BOT_USER_ID), eq(partialOrderId), anyString());
         verify(orderCancellationService, never())
                 .cancelOrder(eq(BOT_USER_ID), eq(pendingOrderId), anyString());
+        verify(orderPlacementService, never())
+                .placeOrder(eq(BOT_USER_ID), any(PlaceOrderRequest.class), anyString());
+    }
+
+    @Test
+    void cancelsStaleOrdersAndPlacesNewLayersWhenNoPendingNewOrdersExist() {
+        LiquidityBotProperties props =
+                new LiquidityBotProperties(
+                        true,
+                        BOT_USER_ID,
+                        1,
+                        new BigDecimal("0.5"),
+                        new BigDecimal("0.01"),
+                        Map.of(),
+                        5000L,
+                        List.of("BTC_USDT"));
+        LiquiditySeederBot bot = createBot(props);
+
+        UUID newOrderId = UUID.randomUUID();
+        when(tradingPairRepository.findBySymbol("BTC_USDT")).thenReturn(Optional.of(btcPair()));
+        when(referencePriceProvider.getReferencePrice(Symbol.of("BTC_USDT")))
+                .thenReturn(new ReferencePriceSnapshot(new BigDecimal("50000"), Instant.now()));
+        when(orderRepository.findByUserIdAndSymbolAndStatusIn(
+                        eq(BOT_USER_ID), eq("BTC_USDT"), anyCollection()))
+                .thenReturn(List.of(activeOrder(newOrderId, "BTC_USDT", OrderStatus.NEW)));
+
+        bot.refreshLiquidity();
+
+        verify(orderCancellationService).cancelOrder(eq(BOT_USER_ID), eq(newOrderId), anyString());
         verify(orderPlacementService, times(2))
                 .placeOrder(eq(BOT_USER_ID), any(PlaceOrderRequest.class), anyString());
     }

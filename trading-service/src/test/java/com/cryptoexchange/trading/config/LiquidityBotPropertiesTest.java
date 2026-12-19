@@ -14,7 +14,7 @@ class LiquidityBotPropertiesTest {
     @Test
     void appliesDefaultsWhenOptionalFieldsAreOmitted() {
         LiquidityBotProperties props =
-                new LiquidityBotProperties(false, null, 0, null, null, null, 0L, null);
+                new LiquidityBotProperties(false, null, null, null, null, null, null, null);
 
         assertThat(props.enabled()).isFalse();
         assertThat(props.botUserId()).isEqualTo(LiquidityBotProperties.DEFAULT_BOT_USER_ID);
@@ -51,7 +51,7 @@ class LiquidityBotPropertiesTest {
         assertThatThrownBy(
                         () ->
                                 new LiquidityBotProperties(
-                                        true, null, -1, null, null, null, 1000L, null))
+                                        true, null, 0, null, null, null, 1000L, null))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(
                         () ->
@@ -76,9 +76,7 @@ class LiquidityBotPropertiesTest {
                                         null))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(
-                        () ->
-                                new LiquidityBotProperties(
-                                        true, null, 3, null, null, null, -10L, null))
+                        () -> new LiquidityBotProperties(true, null, 3, null, null, null, 0L, null))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 }

@@ -177,16 +177,23 @@ public class LiquiditySeederBot {
         }
 
         String traceId = "bot-" + UuidCreator.getTimeOrderedEpoch();
-        cancelStaleOrders(symbol, traceId);
+        if (!cancelStaleOrders(symbol, traceId)) {
+            log.info(
+                    "Deferring new liquidity placement for {} until in-flight PENDING_NEW orders settle",
+                    symbol.value());
+            return;
+        }
         placeLayeredOrders(pair, symbol, midPrice, quantity, traceId);
     }
 
-    private void cancelStaleOrders(Symbol symbol, String traceId) {
+    private boolean cancelStaleOrders(Symbol symbol, String traceId) {
         List<OrderEntity> activeOrders =
                 orderRepository.findByUserIdAndSymbolAndStatusIn(
                         properties.botUserId(), symbol.value(), ACTIVE_ORDER_STATUSES);
+        boolean hasInFlightPendingNew = false;
         for (OrderEntity order : activeOrders) {
             if (order.getStatus() == OrderStatus.PENDING_NEW) {
+                hasInFlightPendingNew = true;
                 log.debug(
                         "Deferring cancel for in-flight PENDING_NEW bot order {} on {}",
                         order.getId(),
@@ -212,6 +219,7 @@ public class LiquiditySeederBot {
                 recordError(symbol.value());
             }
         }
+        return !hasInFlightPendingNew;
     }
 
     private void placeLayeredOrders(
@@ -233,15 +241,7 @@ public class LiquiditySeederBot {
                 if (bidPrice.compareTo(midPrice) >= 0) {
                     bidPrice = bidPrice.subtract(tickSize);
                 }
-                if (isValidPriceAndNotional(bidPrice, quantity, pair)) {
-                    placeLimitOrder(symbol, OrderSide.BUY, bidPrice, quantity, layer, traceId);
-                } else {
-                    log.warn(
-                            "Skipping BUY layer {} for {}: price {} or notional violates pair limits",
-                            layer,
-                            symbol.value(),
-                            bidPrice);
-                }
+                placeSideLayer(pair, symbol, OrderSide.BUY, bidPrice, quantity, layer, traceId);
             } else {
                 log.warn(
                         "Skipping BUY layer {} for {}: spread offset {} >= 100%",
@@ -253,15 +253,27 @@ public class LiquiditySeederBot {
             if (askPrice.compareTo(midPrice) <= 0) {
                 askPrice = askPrice.add(tickSize);
             }
-            if (isValidPriceAndNotional(askPrice, quantity, pair)) {
-                placeLimitOrder(symbol, OrderSide.SELL, askPrice, quantity, layer, traceId);
-            } else {
-                log.warn(
-                        "Skipping SELL layer {} for {}: price {} or notional violates pair limits",
-                        layer,
-                        symbol.value(),
-                        askPrice);
-            }
+            placeSideLayer(pair, symbol, OrderSide.SELL, askPrice, quantity, layer, traceId);
+        }
+    }
+
+    private void placeSideLayer(
+            TradingPair pair,
+            Symbol symbol,
+            OrderSide side,
+            BigDecimal price,
+            BigDecimal quantity,
+            int layer,
+            String traceId) {
+        if (isValidPriceAndNotional(price, quantity, pair)) {
+            placeLimitOrder(symbol, side, price, quantity, layer, traceId);
+        } else {
+            log.warn(
+                    "Skipping {} layer {} for {}: price {} or notional violates pair limits",
+                    side,
+                    layer,
+                    symbol.value(),
+                    price);
         }
     }
 

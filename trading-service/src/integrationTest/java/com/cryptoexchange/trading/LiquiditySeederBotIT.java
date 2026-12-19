@@ -16,7 +16,6 @@ import com.cryptoexchange.trading.engine.EngineLifecycleState;
 import com.cryptoexchange.trading.kafka.OrderCommandConsumer;
 import com.cryptoexchange.trading.orderbook.OrderBookDepth;
 import com.cryptoexchange.trading.repository.OrderRepository;
-import com.cryptoexchange.trading.service.LiquiditySeederBot;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -78,7 +77,6 @@ class LiquiditySeederBotIT {
     private static KafkaContainer kafkaContainer;
     private static HttpServer mockWalletServer;
 
-    @Autowired private LiquiditySeederBot liquiditySeederBot;
     @Autowired private LiquidityBotProperties botProperties;
     @Autowired private OrderCommandConsumer orderCommandConsumer;
     @Autowired private OrderRepository orderRepository;
@@ -150,7 +148,7 @@ class LiquiditySeederBotIT {
         registry.add("trading.liquidity-bot.spread-percent", () -> "0.5");
         registry.add("trading.liquidity-bot.order-size", () -> "0.01");
         registry.add("trading.liquidity-bot.symbols", () -> "BTC_USDT");
-        registry.add("trading.liquidity-bot.refresh-interval-ms", () -> "60000");
+        registry.add("trading.liquidity-bot.refresh-interval-ms", () -> "2000");
     }
 
     private static void createTopics(String bootstrapServers) {
@@ -260,8 +258,6 @@ class LiquiditySeederBotIT {
     void seedsOrderBookDepthAndRefreshesStaleOrders() {
         seedTickerReferencePrice("BTC_USDT", "50000.00", Instant.now().toEpochMilli());
 
-        liquiditySeederBot.refreshLiquidity();
-
         await().atMost(Duration.ofSeconds(15))
                 .untilAsserted(
                         () -> {
@@ -315,9 +311,9 @@ class LiquiditySeederBotIT {
                         .map(OrderEntity::getId)
                         .toList();
 
-        // Update reference price and trigger refresh: stale orders cancelled, new layers placed
+        // Update reference price and let the @Scheduled bot cancel stale orders and place new
+        // layers
         seedTickerReferencePrice("BTC_USDT", "51000.00", Instant.now().toEpochMilli());
-        liquiditySeederBot.refreshLiquidity();
 
         await().atMost(Duration.ofSeconds(15))
                 .untilAsserted(

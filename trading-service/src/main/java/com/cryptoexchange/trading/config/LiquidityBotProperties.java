@@ -25,11 +25,11 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 public record LiquidityBotProperties(
         @DefaultValue("false") boolean enabled,
         UUID botUserId,
-        int layers,
+        Integer layers,
         BigDecimal spreadPercent,
         BigDecimal orderSize,
         Map<String, BigDecimal> symbolOrderSizes,
-        long refreshIntervalMs,
+        Long refreshIntervalMs,
         List<String> symbols) {
 
     public static final UUID DEFAULT_BOT_USER_ID =
@@ -43,7 +43,7 @@ public record LiquidityBotProperties(
         if (botUserId == null) {
             botUserId = DEFAULT_BOT_USER_ID;
         }
-        if (layers == 0) {
+        if (layers == null) {
             layers = DEFAULT_LAYERS;
         }
         if (layers < 1) {
@@ -76,10 +76,10 @@ public record LiquidityBotProperties(
                     });
             symbolOrderSizes = Map.copyOf(symbolOrderSizes);
         }
-        if (refreshIntervalMs == 0) {
+        if (refreshIntervalMs == null) {
             refreshIntervalMs = DEFAULT_REFRESH_INTERVAL_MS;
         }
-        if (refreshIntervalMs < 1) {
+        if (refreshIntervalMs < 1L) {
             throw new IllegalArgumentException(
                     "trading.liquidity-bot.refresh-interval-ms must be positive");
         }
