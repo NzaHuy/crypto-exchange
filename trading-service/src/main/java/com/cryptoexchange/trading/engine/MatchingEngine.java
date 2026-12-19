@@ -11,6 +11,7 @@ import com.cryptoexchange.common.model.Symbol;
 import com.cryptoexchange.common.util.FixedPoint;
 import com.cryptoexchange.trading.orderbook.Order;
 import com.cryptoexchange.trading.orderbook.OrderBook;
+import com.cryptoexchange.trading.orderbook.OrderBookDepth;
 import com.cryptoexchange.trading.orderbook.StopOrderBook;
 import com.cryptoexchange.trading.snapshot.MatchingEngineSnapshot;
 import com.cryptoexchange.trading.snapshot.RestingOrderDto;
@@ -223,6 +224,14 @@ public final class MatchingEngine {
 
     OrderBook getOrderBook() {
         return orderBook;
+    }
+
+    /**
+     * Returns an aggregated snapshot of the resting bid and ask depth up to {@code maxLevels} price
+     * levels per side.
+     */
+    public OrderBookDepth getDepth(int maxLevels) {
+        return orderBook.getDepth(maxLevels);
     }
 
     StopOrderBook getStopOrderBook() {
