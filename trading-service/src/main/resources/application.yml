@@ -86,6 +86,15 @@ trading:
     producer-max-block-ms: ${OUTBOX_PRODUCER_MAX_BLOCK_MS:3000}
     producer-request-timeout-ms: ${OUTBOX_PRODUCER_REQUEST_TIMEOUT_MS:3000}
     producer-delivery-timeout-ms: ${OUTBOX_PRODUCER_DELIVERY_TIMEOUT_MS:5000}
+  liquidity-bot:
+    enabled: ${LIQUIDITY_BOT_ENABLED:false}
+    bot-user-id: ${LIQUIDITY_BOT_USER_ID:01930000-0000-7000-8000-000000000099}
+    layers: ${LIQUIDITY_BOT_LAYERS:5}
+    spread-percent: ${LIQUIDITY_BOT_SPREAD_PERCENT:0.2}
+    order-size: ${LIQUIDITY_BOT_ORDER_SIZE:0.01}
+    symbol-order-sizes:
+      SOL_USDT: ${LIQUIDITY_BOT_SOL_ORDER_SIZE:0.1}
+    refresh-interval-ms: ${LIQUIDITY_BOT_REFRESH_INTERVAL_MS:30000}
 
 server:
   port: 8082
