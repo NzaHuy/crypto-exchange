@@ -129,14 +129,24 @@ class MatchingEngineConsumerIT extends AbstractTradingIT {
                         .orElseThrow();
         assertThat(container.getGroupId()).isEqualTo("matching-engine");
         assertThat(container).isInstanceOf(ConcurrentMessageListenerContainer.class);
-        assertThat(((ConcurrentMessageListenerContainer<?, ?>) container).getConcurrency())
-                .isEqualTo(PARTITION_COUNT);
+        ConcurrentMessageListenerContainer<?, ?> concurrentContainer =
+                (ConcurrentMessageListenerContainer<?, ?>) container;
+        assertThat(concurrentContainer.getConcurrency()).isEqualTo(PARTITION_COUNT);
 
-        await().atMost(Duration.ofSeconds(15))
+        // Wait until the consumer group rebalance finishes across all 6 threads (one partition
+        // per child container) so commands are not sent before a rebalance seeks back to offset 0
+        // and replays them silently in RECOVERY mode.
+        await().atMost(Duration.ofSeconds(30))
                 .untilAsserted(
-                        () ->
-                                assertThat(consumer.getState())
-                                        .isEqualTo(EngineLifecycleState.ACTIVE));
+                        () -> {
+                            assertThat(concurrentContainer.getContainers())
+                                    .hasSize(PARTITION_COUNT)
+                                    .allSatisfy(
+                                            child ->
+                                                    assertThat(child.getAssignedPartitions())
+                                                            .hasSize(1));
+                            assertThat(consumer.getState()).isEqualTo(EngineLifecycleState.ACTIVE);
+                        });
 
         try (KafkaConsumer<String, String> orderEventsConsumer =
                         createStringConsumer("it-order-events");
