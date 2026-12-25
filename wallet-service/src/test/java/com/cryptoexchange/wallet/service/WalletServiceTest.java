@@ -36,6 +36,7 @@ import com.cryptoexchange.wallet.dto.TransactionQueryRequest;
 import com.cryptoexchange.wallet.dto.TransactionResponse;
 import com.cryptoexchange.wallet.dto.WithdrawRequest;
 import com.cryptoexchange.wallet.dto.WithdrawResult;
+import com.cryptoexchange.wallet.kafka.BalanceEventPublisher;
 import com.cryptoexchange.wallet.repository.WalletRepository;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -56,13 +57,17 @@ import org.springframework.transaction.support.TransactionOperations;
 class WalletServiceTest {
 
     @Mock private WalletRepository walletRepository;
+    @Mock private BalanceEventPublisher balanceEventPublisher;
 
     private WalletService walletService;
 
     @BeforeEach
     void setUp() {
         walletService =
-                new WalletService(walletRepository, TransactionOperations.withoutTransaction());
+                new WalletService(
+                        walletRepository,
+                        TransactionOperations.withoutTransaction(),
+                        balanceEventPublisher);
     }
 
     @Test

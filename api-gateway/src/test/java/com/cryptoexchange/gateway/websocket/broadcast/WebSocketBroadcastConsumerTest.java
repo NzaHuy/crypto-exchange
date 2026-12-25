@@ -5,9 +5,11 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.cryptoexchange.common.enums.BalanceUpdateReason;
 import com.cryptoexchange.common.enums.CancellationReason;
 import com.cryptoexchange.common.enums.CandleInterval;
 import com.cryptoexchange.common.enums.ErrorCode;
@@ -15,6 +17,7 @@ import com.cryptoexchange.common.enums.OrderSide;
 import com.cryptoexchange.common.enums.OrderStatus;
 import com.cryptoexchange.common.enums.OrderType;
 import com.cryptoexchange.common.enums.TimeInForce;
+import com.cryptoexchange.common.event.BalanceUpdatedEvent;
 import com.cryptoexchange.common.event.CandleUpdateEvent;
 import com.cryptoexchange.common.event.DepthUpdateEvent;
 import com.cryptoexchange.common.event.DomainEvent;
@@ -29,6 +32,8 @@ import com.cryptoexchange.common.event.TradeParticipant;
 import com.cryptoexchange.common.model.Symbol;
 import com.cryptoexchange.gateway.websocket.model.BinanceTickerPayload;
 import com.cryptoexchange.gateway.websocket.model.BinanceTradePayload;
+import com.cryptoexchange.gateway.websocket.model.PrivateBalancePayload;
+import com.cryptoexchange.gateway.websocket.model.PrivateOrderPayload;
 import com.cryptoexchange.gateway.websocket.registry.WebSocketSubscriptionRegistry;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
@@ -109,6 +114,76 @@ class WebSocketBroadcastConsumerTest {
         verify(subscriptionRegistry).broadcast(eq("btcusdt@trade"), any(BinanceTradePayload.class));
         verify(subscriptionRegistry)
                 .broadcast(eq("btc_usdt@trade"), any(BinanceTradePayload.class));
+        verify(subscriptionRegistry)
+                .broadcastUser(
+                        eq(event.maker().userId().toString()),
+                        eq("account@order"),
+                        any(PrivateOrderPayload.class));
+        verify(subscriptionRegistry)
+                .broadcastUser(
+                        eq(event.taker().userId().toString()),
+                        eq("account@order"),
+                        any(PrivateOrderPayload.class));
+    }
+
+    @Test
+    @DisplayName("consumeOrderEvent should route all order lifecycle events to owning user only")
+    void consumeOrderEvent_shouldRouteOrderLifecycleToOwner() throws Exception {
+        for (DomainEvent event : orderLifecycleEvents().toList()) {
+            String json = serializeDomainEvent(event);
+            consumer.consumeOrderEvent(json);
+        }
+
+        verify(subscriptionRegistry, times(5))
+                .broadcastUser(
+                        any(String.class), eq("account@order"), any(PrivateOrderPayload.class));
+        verify(subscriptionRegistry, never()).broadcast(any(), any());
+    }
+
+    @Test
+    @DisplayName("consumeOrderEvent should ignore non-order events and malformed payloads")
+    void consumeOrderEvent_shouldIgnoreUnexpectedAndMalformed() throws Exception {
+        consumer.consumeOrderEvent(null);
+        consumer.consumeOrderEvent("   ");
+        consumer.consumeOrderEvent("{bad json");
+        consumer.consumeOrderEvent(serializeDomainEvent(createTradeEvent("BTC_USDT", 1L)));
+        consumer.consumeOrderEvent(serializeDomainEvent(createTickerEvent("BTC_USDT")));
+
+        verify(subscriptionRegistry, never()).broadcastUser(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("consumeBalanceEvent should route BalanceUpdatedEvent to owning user only")
+    void consumeBalanceEvent_shouldRouteToOwner() throws Exception {
+        UUID userId = UUID.randomUUID();
+        BalanceUpdatedEvent event =
+                new BalanceUpdatedEvent(
+                        UUID.randomUUID(),
+                        Instant.now(),
+                        "trace-bal",
+                        userId,
+                        BalanceUpdateReason.DEPOSIT,
+                        "tx-1",
+                        List.of(
+                                BalanceUpdatedEvent.BalanceSnapshot.of(
+                                        "USDT", new BigDecimal("100.00000000"), BigDecimal.ZERO)));
+
+        consumer.consumeBalanceEvent(serializeDomainEvent(event));
+
+        verify(subscriptionRegistry)
+                .broadcastUser(
+                        eq(userId.toString()),
+                        eq("account@balance"),
+                        any(PrivateBalancePayload.class));
+        verify(subscriptionRegistry, never()).broadcast(any(), any());
+    }
+
+    @Test
+    @DisplayName("consumeBalanceEvent should ignore non-balance events")
+    void consumeBalanceEvent_shouldIgnoreUnexpected() throws Exception {
+        consumer.consumeBalanceEvent(serializeDomainEvent(createTickerEvent("BTC_USDT")));
+
+        verify(subscriptionRegistry, never()).broadcastUser(any(), any(), any());
     }
 
     @ParameterizedTest

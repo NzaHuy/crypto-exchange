@@ -26,6 +26,7 @@ import com.cryptoexchange.wallet.domain.LedgerEntry;
 import com.cryptoexchange.wallet.domain.LedgerEntryType;
 import com.cryptoexchange.wallet.domain.LedgerSourceType;
 import com.cryptoexchange.wallet.domain.OrderSettlement;
+import com.cryptoexchange.wallet.kafka.BalanceEventPublisher;
 import com.cryptoexchange.wallet.repository.WalletRepository;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -49,11 +50,12 @@ class SettlementServiceTest {
     private static final String GROUP = SettlementService.CONSUMER_GROUP;
 
     @Mock private WalletRepository repository;
+    @Mock private BalanceEventPublisher balanceEventPublisher;
 
     @Test
     void skipsAlreadyProcessedTrade() {
         TradeExecutedEvent trade = trade(OrderStatus.FILLED, BigDecimal.ONE);
-        new SettlementService(repository).settle(trade);
+        new SettlementService(repository, balanceEventPublisher).settle(trade);
         verify(repository).claimEvent(trade.eventId(), GROUP);
         verifyNoMoreInteractions(repository);
     }
@@ -79,7 +81,7 @@ class SettlementServiceTest {
         when(repository.adjustLockedAccount(any(), any(), any()))
                 .thenReturn(balance(buy.userId(), "USDT"));
 
-        new SettlementService(repository).settle(trade);
+        new SettlementService(repository, balanceEventPublisher).settle(trade);
 
         ArgumentCaptor<LedgerEntry> entries = ArgumentCaptor.forClass(LedgerEntry.class);
         verify(repository, atLeastOnce()).insertLedgerEntry(entries.capture());
@@ -124,7 +126,7 @@ class SettlementServiceTest {
         when(repository.lockBalances(List.of(new BalanceAccount(buyer, "USDT"))))
                 .thenReturn(List.of(balance(buyer, "USDT")));
 
-        new SettlementService(repository).terminate(expired);
+        new SettlementService(repository, balanceEventPublisher).terminate(expired);
 
         ArgumentCaptor<OrderSettlement> progress = ArgumentCaptor.forClass(OrderSettlement.class);
         verify(repository).saveOrderSettlement(eq(order), progress.capture());
@@ -159,7 +161,7 @@ class SettlementServiceTest {
         when(repository.adjustLockedAccount(any(), any(), any()))
                 .thenReturn(balance(seller, "BTC"));
 
-        new SettlementService(repository).terminate(cancel);
+        new SettlementService(repository, balanceEventPublisher).terminate(cancel);
 
         ArgumentCaptor<LedgerEntry> entry = ArgumentCaptor.forClass(LedgerEntry.class);
         verify(repository).insertLedgerEntry(entry.capture());
@@ -196,7 +198,7 @@ class SettlementServiceTest {
         when(repository.adjustLockedAccount(any(), any(), any()))
                 .thenReturn(balance(buyer, "USDT"));
 
-        new SettlementService(repository).terminate(event);
+        new SettlementService(repository, balanceEventPublisher).terminate(event);
 
         ArgumentCaptor<LedgerEntry> entry = ArgumentCaptor.forClass(LedgerEntry.class);
         verify(repository).insertLedgerEntry(entry.capture());
@@ -248,7 +250,7 @@ class SettlementServiceTest {
                     .thenReturn(balance(buyer, "USDT"));
         }
 
-        new SettlementService(repository).terminate(event);
+        new SettlementService(repository, balanceEventPublisher).terminate(event);
 
         if (priorRelease.compareTo(TWO) < 0) {
             ArgumentCaptor<LedgerEntry> entry = ArgumentCaptor.forClass(LedgerEntry.class);
@@ -278,7 +280,10 @@ class SettlementServiceTest {
                                     .toList();
                         });
 
-        assertThatThrownBy(() -> new SettlementService(repository).settle(trade))
+        assertThatThrownBy(
+                        () ->
+                                new SettlementService(repository, balanceEventPublisher)
+                                        .settle(trade))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("Unexpected cumulative fill");
         verify(repository, never()).insertLedgerEntry(any());

@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.cryptoexchange.common.command.CancelOrderCommand;
 import com.cryptoexchange.common.command.OrderCommand;
 import com.cryptoexchange.common.command.PlaceOrderCommand;
+import com.cryptoexchange.common.enums.BalanceUpdateReason;
 import com.cryptoexchange.common.enums.CancellationReason;
 import com.cryptoexchange.common.enums.CandleInterval;
 import com.cryptoexchange.common.enums.ErrorCode;
@@ -22,6 +23,7 @@ import com.fasterxml.jackson.databind.exc.InvalidTypeIdException;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -379,12 +381,81 @@ class EventSerializationTest {
                     case TickerUpdateEvent ignored -> "TICKER_UPDATE";
                     case CandleUpdateEvent ignored -> "CANDLE_UPDATE";
                     case DepthUpdateEvent ignored -> "DEPTH_UPDATE";
+                    case BalanceUpdatedEvent ignored -> "BALANCE_UPDATED";
                 };
 
         assertThat(eventType).isEqualTo("ORDER_CANCELLED");
         assertThat(event.eventId()).isNotNull();
         assertThat(event.timestamp()).isNotNull();
         assertThat(event.traceId()).isEqualTo("trace-1");
+    }
+
+    @Test
+    @DisplayName(
+            "BalanceUpdatedEvent serializes snapshots as strings and deserializes polymorphically")
+    void shouldSerializeAndDeserializeBalanceUpdatedEvent() throws Exception {
+        UUID eventId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        Instant now = Instant.parse("2026-12-26T05:00:00Z");
+        BalanceUpdatedEvent event =
+                new BalanceUpdatedEvent(
+                        eventId,
+                        now,
+                        "trace-bal-1",
+                        userId,
+                        BalanceUpdateReason.TRADE_SETTLEMENT,
+                        "trade-123",
+                        List.of(
+                                BalanceUpdatedEvent.BalanceSnapshot.of(
+                                        "USDT",
+                                        new BigDecimal("9500.00000000"),
+                                        new BigDecimal("0.00000000")),
+                                BalanceUpdatedEvent.BalanceSnapshot.of(
+                                        "BTC",
+                                        new BigDecimal("0.09990000"),
+                                        new BigDecimal("0.00000000"))));
+
+        String json = objectMapper.writeValueAsString(event);
+        JsonNode root = objectMapper.readTree(json);
+        assertThat(root.get("eventType").asText()).isEqualTo("BALANCE_UPDATED");
+        assertThat(root.get("reason").asText()).isEqualTo("TRADE_SETTLEMENT");
+        assertThat(root.get("referenceId").asText()).isEqualTo("trade-123");
+        assertThat(root.get("balances")).hasSize(2);
+        assertThat(root.get("balances").get(0).get("available").isTextual()).isTrue();
+        assertThat(root.get("balances").get(0).get("available").asText())
+                .isEqualTo("9500.00000000");
+        assertThat(root.get("balances").get(0).get("total").asText()).isEqualTo("9500.00000000");
+
+        DomainEvent deserialized = objectMapper.readValue(json, DomainEvent.class);
+        assertThat(deserialized).isEqualTo(event);
+    }
+
+    @Test
+    @DisplayName("BalanceUpdatedEvent rejects empty balances and negative snapshot amounts")
+    void shouldRejectInvalidBalanceUpdatedEvent() {
+        UUID eventId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        Instant now = Instant.now();
+
+        assertThatThrownBy(
+                        () ->
+                                new BalanceUpdatedEvent(
+                                        eventId,
+                                        now,
+                                        null,
+                                        userId,
+                                        BalanceUpdateReason.DEPOSIT,
+                                        "tx-1",
+                                        List.of()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("empty");
+
+        assertThatThrownBy(
+                        () ->
+                                BalanceUpdatedEvent.BalanceSnapshot.of(
+                                        "USDT", new BigDecimal("-0.01"), BigDecimal.ZERO))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("available");
     }
 
     @Test

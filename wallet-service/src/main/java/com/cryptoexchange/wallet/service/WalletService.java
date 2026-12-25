@@ -4,6 +4,7 @@ import com.cryptoexchange.common.dto.ReleaseBalanceRequest;
 import com.cryptoexchange.common.dto.ReleaseBalanceResponse;
 import com.cryptoexchange.common.dto.ReserveBalanceRequest;
 import com.cryptoexchange.common.dto.ReserveBalanceResponse;
+import com.cryptoexchange.common.enums.BalanceUpdateReason;
 import com.cryptoexchange.common.enums.ErrorCode;
 import com.cryptoexchange.common.exception.BusinessException;
 import com.cryptoexchange.common.exception.InsufficientBalanceException;
@@ -28,6 +29,7 @@ import com.cryptoexchange.wallet.dto.TransactionQueryRequest;
 import com.cryptoexchange.wallet.dto.TransactionResponse;
 import com.cryptoexchange.wallet.dto.WithdrawRequest;
 import com.cryptoexchange.wallet.dto.WithdrawResult;
+import com.cryptoexchange.wallet.kafka.BalanceEventPublisher;
 import com.cryptoexchange.wallet.repository.WalletRepository;
 import com.github.f4b6a3.uuid.UuidCreator;
 import java.math.BigDecimal;
@@ -65,11 +67,15 @@ public class WalletService {
 
     private final WalletRepository walletRepository;
     private final TransactionOperations holdTransactionOperations;
+    private final BalanceEventPublisher balanceEventPublisher;
 
     public WalletService(
-            WalletRepository walletRepository, TransactionOperations holdTransactionOperations) {
+            WalletRepository walletRepository,
+            TransactionOperations holdTransactionOperations,
+            BalanceEventPublisher balanceEventPublisher) {
         this.walletRepository = walletRepository;
         this.holdTransactionOperations = holdTransactionOperations;
+        this.balanceEventPublisher = balanceEventPublisher;
     }
 
     /**
@@ -156,6 +162,12 @@ public class WalletService {
                         "Deposit credited to available balance",
                         now);
         walletRepository.insertLedgerEntry(ledgerEntry);
+        balanceEventPublisher.publishAfterCommit(
+                userId,
+                BalanceUpdateReason.DEPOSIT,
+                transactionId.toString(),
+                List.of(updatedBalance),
+                now);
 
         log.info(
                 "Successfully processed deposit: user={}, asset={}, amount={}, balanceAfter={}, txId={}",
@@ -257,6 +269,12 @@ public class WalletService {
                         "Withdrawal debited from available balance",
                         now);
         walletRepository.insertLedgerEntry(ledgerEntry);
+        balanceEventPublisher.publishAfterCommit(
+                userId,
+                BalanceUpdateReason.WITHDRAWAL,
+                transactionId.toString(),
+                List.of(updatedBalance),
+                now);
 
         log.info(
                 "Successfully processed withdrawal: user={}, asset={}, amount={}, balanceAfter={}, txId={}",
@@ -342,6 +360,12 @@ public class WalletService {
                         "Funds reserved for order " + orderId,
                         now);
         walletRepository.insertLedgerEntry(ledgerEntry);
+        balanceEventPublisher.publishAfterCommit(
+                userId,
+                BalanceUpdateReason.ORDER_RESERVE,
+                orderId.toString(),
+                List.of(updated),
+                now);
 
         log.info(
                 "Successfully reserved balance: user={}, orderId={}, asset={}, amount={}, availableAfter={}, lockedAfter={}",
@@ -496,6 +520,12 @@ public class WalletService {
                         "Funds released for order " + orderId,
                         now);
         walletRepository.insertLedgerEntry(ledgerEntry);
+        balanceEventPublisher.publishAfterCommit(
+                userId,
+                BalanceUpdateReason.ORDER_RELEASE,
+                orderId.toString(),
+                List.of(updated),
+                now);
 
         log.info(
                 "Successfully released balance: user={}, orderId={}, asset={}, amount={}, availableAfter={}, lockedAfter={}",
