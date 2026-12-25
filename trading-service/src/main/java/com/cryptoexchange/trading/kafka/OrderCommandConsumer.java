@@ -873,23 +873,20 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
 
     private OutboundEvent buildTriggeredOrderExpiredEvent(
             Symbol symbol, Instant timestamp, String traceId, Order triggered) {
-        UUID eventId =
-                deterministicEventId(symbol, "expired", triggered.getExternalOrderId().toString());
-        BigDecimal priceBd = FixedPoint.toBigDecimal(triggered.getPrice());
-        BigDecimal remainingQty = FixedPoint.toBigDecimal(triggered.getRemainingQuantity());
-        BigDecimal quoteAmount = computeBuyQuoteAmount(triggered.getSide(), priceBd, remainingQty);
+        TriggeredTerminationFields fields =
+                triggeredTerminationFields(symbol, "expired", triggered);
         OrderExpiredEvent expiredEvent =
                 new OrderExpiredEvent(
-                        eventId,
+                        fields.eventId(),
                         timestamp,
                         traceId,
                         triggered.getExternalOrderId(),
                         triggered.getUserId(),
                         symbol,
                         triggered.getSide(),
-                        priceBd,
-                        remainingQty,
-                        quoteAmount,
+                        fields.price(),
+                        fields.remainingQuantity(),
+                        fields.quoteAmount(),
                         FixedPoint.toBigDecimal(triggered.getFilledQuantity()));
         return new OutboundEvent(KafkaTopicConstants.ORDER_EVENTS, symbol.value(), expiredEvent);
     }
@@ -900,27 +897,38 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
             String traceId,
             Order triggered,
             String reasonMessage) {
-        UUID eventId =
-                deterministicEventId(symbol, "rejected", triggered.getExternalOrderId().toString());
-        BigDecimal priceBd = FixedPoint.toBigDecimal(triggered.getPrice());
-        BigDecimal remainingQty = FixedPoint.toBigDecimal(triggered.getRemainingQuantity());
-        BigDecimal quoteAmount = computeBuyQuoteAmount(triggered.getSide(), priceBd, remainingQty);
+        TriggeredTerminationFields fields =
+                triggeredTerminationFields(symbol, "rejected", triggered);
         OrderRejectedEvent rejectedEvent =
                 new OrderRejectedEvent(
-                        eventId,
+                        fields.eventId(),
                         timestamp,
                         traceId,
                         triggered.getExternalOrderId(),
                         triggered.getUserId(),
                         symbol,
                         triggered.getSide(),
-                        priceBd,
-                        remainingQty,
-                        quoteAmount,
+                        fields.price(),
+                        fields.remainingQuantity(),
+                        fields.quoteAmount(),
                         ErrorCode.INVALID_INPUT,
                         reasonMessage);
         return new OutboundEvent(KafkaTopicConstants.ORDER_EVENTS, symbol.value(), rejectedEvent);
     }
+
+    private static TriggeredTerminationFields triggeredTerminationFields(
+            Symbol symbol, String eventType, Order triggered) {
+        UUID eventId =
+                deterministicEventId(symbol, eventType, triggered.getExternalOrderId().toString());
+        BigDecimal price = FixedPoint.toBigDecimal(triggered.getPrice());
+        BigDecimal remainingQuantity = FixedPoint.toBigDecimal(triggered.getRemainingQuantity());
+        BigDecimal quoteAmount =
+                computeBuyQuoteAmount(triggered.getSide(), price, remainingQuantity);
+        return new TriggeredTerminationFields(eventId, price, remainingQuantity, quoteAmount);
+    }
+
+    private record TriggeredTerminationFields(
+            UUID eventId, BigDecimal price, BigDecimal remainingQuantity, BigDecimal quoteAmount) {}
 
     private OutboundEvent buildOrderCancelledEvent(
             Symbol symbol,

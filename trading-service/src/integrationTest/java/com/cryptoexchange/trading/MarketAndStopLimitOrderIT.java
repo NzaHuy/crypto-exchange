@@ -348,15 +348,17 @@ class MarketAndStopLimitOrderIT extends AbstractTradingIT {
     }
 
     private void seedTickerReferencePrice(String symbol, String lastPrice, long timestampMs) {
-        String json =
-                "{\"symbol\":\""
-                        + symbol
-                        + "\",\"lastPrice\":\""
-                        + lastPrice
-                        + "\",\"timestamp\":"
-                        + timestampMs
-                        + "}";
-        stringRedisTemplate.opsForValue().set("ticker:" + symbol, json);
+        try {
+            String json =
+                    objectMapper.writeValueAsString(
+                            Map.of(
+                                    "symbol", symbol,
+                                    "lastPrice", lastPrice,
+                                    "timestamp", timestampMs));
+            stringRedisTemplate.opsForValue().set("ticker:" + symbol, json);
+        } catch (Exception ex) {
+            throw new IllegalStateException("Failed to serialize ticker reference price", ex);
+        }
     }
 
     private KafkaConsumer<String, String> createOrderEventsConsumer(String groupId) {

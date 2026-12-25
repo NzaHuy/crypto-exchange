@@ -95,6 +95,7 @@ public class OrderPlacementService {
         TradingPair pair = loadActiveTradingPair(symbol);
 
         BigDecimal executionPriceBound = null;
+        BigDecimal reservePrice;
         if (request.type() == OrderType.MARKET) {
             validateFixedPointRange("quantity", request.quantity());
             validateQuantity(request.quantity(), pair);
@@ -103,18 +104,18 @@ public class OrderPlacementService {
             PriceCollar collar = priceProtectionService.resolveMarketOrderCollar(symbol);
             validateMinNotional(collar.referencePrice().multiply(request.quantity()), pair);
             executionPriceBound = resolveMarketExecutionPriceBound(request.side(), collar);
+            reservePrice = executionPriceBound;
         } else {
             validateOrderAgainstPair(request, pair);
             checkDuplicateClientOrderId(userId, request.clientOrderId());
             priceProtectionService.validateOrderPrice(
                     symbol, request.type(), request.price(), request.stopPrice());
+            reservePrice = request.price();
         }
 
         UUID orderId = UuidCreator.getTimeOrderedEpoch();
         String reserveAsset =
                 request.side() == OrderSide.BUY ? pair.getQuoteAsset() : pair.getBaseAsset();
-        BigDecimal reservePrice =
-                request.type() == OrderType.MARKET ? executionPriceBound : request.price();
         BigDecimal reserveAmount =
                 request.side() == OrderSide.BUY
                         ? computeBuyReserveAmount(reservePrice, request.quantity())
