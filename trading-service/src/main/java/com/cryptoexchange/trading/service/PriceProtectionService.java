@@ -84,6 +84,18 @@ public class PriceProtectionService {
         if (!properties.enabled()) {
             return Optional.empty();
         }
+        return Optional.of(resolveMarketOrderCollar(symbol));
+    }
+
+    /**
+     * Always resolves a fresh reference price and computes the inclusive price collar for {@code
+     * MARKET} orders, regardless of {@code trading.price-protection.enabled}. Fails closed when
+     * fresh reference pricing is unavailable.
+     *
+     * @param symbol canonical trading pair symbol
+     * @return inclusive price collar around the current reference price
+     */
+    public PriceCollar resolveMarketOrderCollar(Symbol symbol) {
         Objects.requireNonNull(symbol, "symbol must not be null");
         ReferencePriceSnapshot snapshot = referencePriceProvider.getReferencePrice(symbol);
         BigDecimal ref = snapshot.lastPrice();
@@ -92,7 +104,7 @@ public class PriceProtectionService {
         BigDecimal delta = ref.multiply(ratio);
         BigDecimal minPrice = ref.subtract(delta).max(BigDecimal.ZERO);
         BigDecimal maxPrice = ref.add(delta);
-        return Optional.of(new PriceCollar(ref, minPrice, maxPrice));
+        return new PriceCollar(ref, minPrice, maxPrice);
     }
 
     private void validateDeviation(

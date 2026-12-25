@@ -50,9 +50,10 @@ public class OrderCancellationService {
     }
 
     /**
-     * Verifies ownership and cancellable state ({@link OrderStatus#NEW} or {@link
-     * OrderStatus#PARTIALLY_FILLED}) and writes a {@code CANCEL_ORDER} event to the transactional
-     * outbox keyed by trading pair symbol.
+     * Verifies ownership and cancellable state (any active status: {@link OrderStatus#NEW}, {@link
+     * OrderStatus#PARTIALLY_FILLED}, {@link OrderStatus#UNTRIGGERED}, or {@link
+     * OrderStatus#TRIGGERED}) and writes a {@code CANCEL_ORDER} event to the transactional outbox
+     * keyed by trading pair symbol.
      *
      * @param userId authenticated owner UUID
      * @param orderId target order UUID
@@ -89,7 +90,7 @@ public class OrderCancellationService {
 
     private static void validateCancellable(OrderEntity order) {
         OrderStatus status = order.getStatus();
-        if (status == OrderStatus.NEW || status == OrderStatus.PARTIALLY_FILLED) {
+        if (status.isActive()) {
             return;
         }
         if (status.isTerminal()) {

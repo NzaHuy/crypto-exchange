@@ -16,19 +16,36 @@ import java.util.Objects;
  *     execution
  * @param restedOnBook true if the unfulfilled remainder of the taker order was added to the resting
  *     order book
+ * @param terminatedTriggeredOrders triggered stop-limit orders that ended in EXPIRED or REJECTED
+ *     during the cascade loop
  */
 public record MatchResult(
         Order takerOrder,
         List<TradeExecutedEvent> trades,
         List<Order> cancelledMakers,
         List<OrderTriggeredEvent> triggeredEvents,
-        boolean restedOnBook) {
+        boolean restedOnBook,
+        List<Order> terminatedTriggeredOrders) {
 
     public MatchResult {
         Objects.requireNonNull(takerOrder, "takerOrder must not be null");
         trades = (trades != null) ? List.copyOf(trades) : List.of();
         cancelledMakers = (cancelledMakers != null) ? List.copyOf(cancelledMakers) : List.of();
         triggeredEvents = (triggeredEvents != null) ? List.copyOf(triggeredEvents) : List.of();
+        terminatedTriggeredOrders =
+                (terminatedTriggeredOrders != null)
+                        ? List.copyOf(terminatedTriggeredOrders)
+                        : List.of();
+    }
+
+    /** Convenience constructor without terminated triggered orders for backward compatibility. */
+    public MatchResult(
+            Order takerOrder,
+            List<TradeExecutedEvent> trades,
+            List<Order> cancelledMakers,
+            List<OrderTriggeredEvent> triggeredEvents,
+            boolean restedOnBook) {
+        this(takerOrder, trades, cancelledMakers, triggeredEvents, restedOnBook, List.of());
     }
 
     /**
@@ -44,6 +61,6 @@ public record MatchResult(
             List<TradeExecutedEvent> trades,
             List<Order> cancelledMakers,
             boolean restedOnBook) {
-        this(takerOrder, trades, cancelledMakers, List.of(), restedOnBook);
+        this(takerOrder, trades, cancelledMakers, List.of(), restedOnBook, List.of());
     }
 }
