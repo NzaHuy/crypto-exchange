@@ -134,17 +134,20 @@ class MatchingEngineConsumerIT extends AbstractTradingIT {
         assertThat(concurrentContainer.getConcurrency()).isEqualTo(PARTITION_COUNT);
 
         // Wait until the consumer group rebalance finishes across all 6 threads (one partition
-        // per child container) so commands are not sent before a rebalance seeks back to offset 0
-        // and replays them silently in RECOVERY mode.
+        // per child container) and each thread has completed its initial poll so commands are not
+        // sent before a rebalance seeks back to offset 0 and replays them silently in RECOVERY.
         await().atMost(Duration.ofSeconds(30))
                 .untilAsserted(
                         () -> {
                             assertThat(concurrentContainer.getContainers())
                                     .hasSize(PARTITION_COUNT)
                                     .allSatisfy(
-                                            child ->
-                                                    assertThat(child.getAssignedPartitions())
-                                                            .hasSize(1));
+                                            child -> {
+                                                assertThat(child.getAssignedPartitions())
+                                                        .hasSize(1);
+                                                assertThat(hasCompletedInitialFetch(child))
+                                                        .isTrue();
+                                            });
                             assertThat(consumer.getState()).isEqualTo(EngineLifecycleState.ACTIVE);
                         });
 
@@ -154,6 +157,8 @@ class MatchingEngineConsumerIT extends AbstractTradingIT {
             orderEventsConsumer.subscribe(
                     Collections.singletonList(KafkaTopicConstants.ORDER_EVENTS));
             tradesConsumer.subscribe(Collections.singletonList(KafkaTopicConstants.TRADES));
+            awaitAssignment(orderEventsConsumer, PARTITION_COUNT);
+            awaitAssignment(tradesConsumer, PARTITION_COUNT);
 
             Instant t0 = Instant.parse("2026-02-01T00:00:00Z");
 
@@ -402,7 +407,7 @@ class MatchingEngineConsumerIT extends AbstractTradingIT {
                     .get(10, TimeUnit.SECONDS);
 
             List<ConsumerRecord<String, String>> orderEvents = new ArrayList<>();
-            await().atMost(Duration.ofSeconds(15))
+            await().atMost(Duration.ofSeconds(30))
                     .untilAsserted(
                             () -> {
                                 pollInto(orderEventsConsumer, orderEvents);
@@ -577,5 +582,25 @@ class MatchingEngineConsumerIT extends AbstractTradingIT {
             KafkaConsumer<String, String> consumer, List<ConsumerRecord<String, String>> target) {
         ConsumerRecords<String, String> polled = consumer.poll(Duration.ofMillis(300));
         polled.forEach(target::add);
+    }
+
+    private static void awaitAssignment(
+            KafkaConsumer<String, String> consumer, int expectedPartitions) {
+        await().atMost(Duration.ofSeconds(15))
+                .until(
+                        () -> {
+                            consumer.poll(Duration.ofMillis(100));
+                            return consumer.assignment().size() == expectedPartitions;
+                        });
+    }
+
+    private static boolean hasCompletedInitialFetch(MessageListenerContainer container) {
+        return container.metrics().values().stream()
+                .flatMap(m -> m.entrySet().stream())
+                .anyMatch(
+                        entry ->
+                                "fetch-total".equals(entry.getKey().name())
+                                        && entry.getValue().metricValue() instanceof Number count
+                                        && count.doubleValue() >= 1.0);
     }
 }
