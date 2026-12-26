@@ -70,8 +70,8 @@ class OrderCancellationServiceTest {
     @ParameterizedTest
     @EnumSource(
             value = OrderStatus.class,
-            names = {"NEW", "PARTIALLY_FILLED"})
-    @DisplayName("Writes CANCEL_ORDER outbox event for NEW or PARTIALLY_FILLED order owned by user")
+            names = {"NEW", "PARTIALLY_FILLED", "UNTRIGGERED", "TRIGGERED"})
+    @DisplayName("Writes CANCEL_ORDER outbox event for active order statuses owned by user")
     void shouldWriteCancelOrderOutboxEventForCancellableStatuses(OrderStatus status)
             throws Exception {
         OrderEntity order = sampleOrder(USER_ID, status);
@@ -184,7 +184,7 @@ class OrderCancellationServiceTest {
     @ParameterizedTest
     @EnumSource(
             value = OrderStatus.class,
-            names = {"PENDING_NEW", "UNTRIGGERED", "TRIGGERED"})
+            names = {"PENDING_NEW"})
     @DisplayName("Throws INVALID_INPUT (400) for non-cancellable non-terminal order statuses")
     void shouldRejectNonCancellableNonTerminalStatuses(OrderStatus nonCancellableStatus) {
         when(orderRepository.findById(ORDER_ID))

@@ -2166,4 +2166,133 @@ class MatchingEngineTest {
             assertThat(engine.findOrder(null)).isNull();
         }
     }
+
+    @Nested
+    @DisplayName("Execution Price Bound & Stop-Limit Cascade Termination")
+    class ExecutionBoundAndCascadeTests {
+
+        @Test
+        @DisplayName("BUY MARKET stops sweeping when ask price exceeds executionPriceBound")
+        void buyMarketStopsAtExecutionPriceBound() {
+            engine.processOrder(
+                    createOrder(
+                            1L,
+                            UUID.randomUUID(),
+                            OrderSide.SELL,
+                            50_000 * FixedPoint.SCALE,
+                            FixedPoint.SCALE,
+                            TimeInForce.GTC,
+                            OrderStatus.NEW,
+                            100L));
+            engine.processOrder(
+                    createOrder(
+                            2L,
+                            UUID.randomUUID(),
+                            OrderSide.SELL,
+                            52_000 * FixedPoint.SCALE,
+                            FixedPoint.SCALE,
+                            TimeInForce.GTC,
+                            OrderStatus.NEW,
+                            101L));
+
+            // BBO slippage collar (+5%) allows up to 52,500, but executionPriceBound caps at
+            // 51,000.
+            Order marketBuy =
+                    Order.market(
+                            3L,
+                            UUID.randomUUID(),
+                            UUID.randomUUID(),
+                            SYMBOL,
+                            OrderSide.BUY,
+                            2 * FixedPoint.SCALE,
+                            102L,
+                            51_000 * FixedPoint.SCALE);
+            MatchResult result = engine.processOrder(marketBuy);
+
+            assertThat(result.trades()).hasSize(1);
+            assertThat(result.trades().get(0).price()).isEqualByComparingTo("50000");
+            assertThat(marketBuy.getStatus()).isEqualTo(OrderStatus.EXPIRED);
+            assertThat(marketBuy.getRemainingQuantity()).isEqualTo(FixedPoint.SCALE);
+        }
+
+        @Test
+        @DisplayName("SELL MARKET rejects when best bid is below executionPriceBound")
+        void sellMarketRejectsWhenBestBidBelowBound() {
+            engine.processOrder(
+                    createOrder(
+                            1L,
+                            UUID.randomUUID(),
+                            OrderSide.BUY,
+                            48_000 * FixedPoint.SCALE,
+                            FixedPoint.SCALE,
+                            TimeInForce.GTC,
+                            OrderStatus.NEW,
+                            100L));
+
+            Order marketSell =
+                    Order.market(
+                            2L,
+                            UUID.randomUUID(),
+                            UUID.randomUUID(),
+                            SYMBOL,
+                            OrderSide.SELL,
+                            FixedPoint.SCALE,
+                            101L,
+                            49_000 * FixedPoint.SCALE);
+            MatchResult result = engine.processOrder(marketSell);
+
+            assertThat(result.trades()).isEmpty();
+            assertThat(marketSell.getStatus()).isEqualTo(OrderStatus.REJECTED);
+        }
+
+        @Test
+        @DisplayName("Triggered STOP_LIMIT IOC order records EXPIRED in terminatedTriggeredOrders")
+        void triggeredStopLimitIocRecordsExpired() {
+            Order stopBuyIoc =
+                    Order.stopLimit(
+                            10L,
+                            UUID.randomUUID(),
+                            UUID.randomUUID(),
+                            SYMBOL,
+                            OrderSide.BUY,
+                            51_000 * FixedPoint.SCALE,
+                            50_000 * FixedPoint.SCALE,
+                            2 * FixedPoint.SCALE,
+                            TimeInForce.IOC,
+                            100L);
+            engine.processOrder(stopBuyIoc);
+
+            // Only 1.0 BTC rests @ 50,000; trade of 0.5 BTC crosses stopPrice, leaving 0.5 BTC for
+            // triggered IOC (which expires with 1.5 BTC remaining).
+            engine.processOrder(
+                    createOrder(
+                            1L,
+                            UUID.randomUUID(),
+                            OrderSide.SELL,
+                            50_000 * FixedPoint.SCALE,
+                            FixedPoint.SCALE,
+                            TimeInForce.GTC,
+                            OrderStatus.NEW,
+                            200L));
+            MatchResult result =
+                    engine.processOrder(
+                            createOrder(
+                                    2L,
+                                    UUID.randomUUID(),
+                                    OrderSide.BUY,
+                                    50_000 * FixedPoint.SCALE,
+                                    FixedPoint.SCALE / 2,
+                                    TimeInForce.GTC,
+                                    OrderStatus.NEW,
+                                    300L));
+
+            assertThat(result.triggeredEvents()).hasSize(1);
+            assertThat(result.triggeredEvents().get(0).timeInForce()).isEqualTo(TimeInForce.IOC);
+            assertThat(result.terminatedTriggeredOrders()).hasSize(1);
+            Order terminated = result.terminatedTriggeredOrders().get(0);
+            assertThat(terminated.getStatus()).isEqualTo(OrderStatus.EXPIRED);
+            assertThat(terminated.getFilledQuantity()).isEqualTo(FixedPoint.SCALE / 2);
+            assertThat(terminated.getRemainingQuantity()).isEqualTo((3 * FixedPoint.SCALE) / 2);
+        }
+    }
 }

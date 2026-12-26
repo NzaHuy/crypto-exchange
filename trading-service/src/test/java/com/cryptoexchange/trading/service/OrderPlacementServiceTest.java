@@ -248,14 +248,112 @@ class OrderPlacementServiceTest {
     }
 
     @Test
-    @DisplayName("MARKET order is rejected with 400 INVALID_INPUT before touching repository")
-    void shouldRejectMarketOrder() {
+    @DisplayName("BUY MARKET order reserves max collar quote funds and passes executionPriceBound")
+    void shouldPlaceBuyMarketOrderReservingMaxCollarAndPassingBound() throws Exception {
+        when(tradingPairRepository.findBySymbol("BTC_USDT")).thenReturn(Optional.of(btcUsdt));
+        when(priceProtectionService.resolveMarketOrderCollar(Symbol.of("BTC_USDT")))
+                .thenReturn(
+                        new PriceCollar(
+                                new BigDecimal("50000.00"),
+                                new BigDecimal("45000.00"),
+                                new BigDecimal("55000.00")));
+
         PlaceOrderRequest request =
                 new PlaceOrderRequest(
                         "BTC_USDT",
                         OrderSide.BUY,
                         OrderType.MARKET,
-                        new BigDecimal("0.1"),
+                        new BigDecimal("0.10000"),
+                        null,
+                        null,
+                        null,
+                        "mkt-buy-1");
+
+        OrderResponse response = service.placeOrder(USER_ID, request, TRACE_ID);
+
+        assertThat(response.type()).isEqualTo(OrderType.MARKET);
+        assertThat(response.timeInForce()).isEqualTo(TimeInForce.IOC);
+        assertThat(response.price()).isNull();
+        assertThat(response.status()).isEqualTo(OrderStatus.PENDING_NEW);
+
+        ArgumentCaptor<ReserveBalanceRequest> reserveCaptor =
+                ArgumentCaptor.forClass(ReserveBalanceRequest.class);
+        verify(walletClient).reserve(reserveCaptor.capture());
+        assertThat(reserveCaptor.getValue().asset().code()).isEqualTo("USDT");
+        assertThat(reserveCaptor.getValue().amount()).isEqualByComparingTo("5500.00");
+
+        ArgumentCaptor<OutboxEvent> outboxCaptor = ArgumentCaptor.forClass(OutboxEvent.class);
+        verify(outboxEventRepository).save(outboxCaptor.capture());
+        PlaceOrderCommand placeCmd =
+                (PlaceOrderCommand)
+                        objectMapper.readValue(
+                                outboxCaptor.getValue().getPayload(), OrderCommand.class);
+        assertThat(placeCmd.type()).isEqualTo(OrderType.MARKET);
+        assertThat(placeCmd.price()).isNull();
+        assertThat(placeCmd.timeInForce()).isEqualTo(TimeInForce.IOC);
+        assertThat(placeCmd.executionPriceBound()).isEqualByComparingTo("55000");
+    }
+
+    @Test
+    @DisplayName(
+            "SELL MARKET order reserves base asset quantity and passes floor min executionPriceBound")
+    void shouldPlaceSellMarketOrderReservingBaseAndPassingMinBound() throws Exception {
+        when(tradingPairRepository.findBySymbol("BTC_USDT")).thenReturn(Optional.of(btcUsdt));
+        when(priceProtectionService.resolveMarketOrderCollar(Symbol.of("BTC_USDT")))
+                .thenReturn(
+                        new PriceCollar(
+                                new BigDecimal("50000.00"),
+                                new BigDecimal("45000.001234569"),
+                                new BigDecimal("55000.00")));
+
+        PlaceOrderRequest request =
+                new PlaceOrderRequest(
+                        "BTC_USDT",
+                        OrderSide.SELL,
+                        OrderType.MARKET,
+                        new BigDecimal("0.20000"),
+                        null,
+                        null,
+                        TimeInForce.IOC,
+                        null);
+
+        OrderResponse response = service.placeOrder(USER_ID, request, TRACE_ID);
+
+        assertThat(response.type()).isEqualTo(OrderType.MARKET);
+        assertThat(response.timeInForce()).isEqualTo(TimeInForce.IOC);
+
+        ArgumentCaptor<ReserveBalanceRequest> reserveCaptor =
+                ArgumentCaptor.forClass(ReserveBalanceRequest.class);
+        verify(walletClient).reserve(reserveCaptor.capture());
+        assertThat(reserveCaptor.getValue().asset().code()).isEqualTo("BTC");
+        assertThat(reserveCaptor.getValue().amount()).isEqualByComparingTo("0.20000");
+
+        ArgumentCaptor<OutboxEvent> outboxCaptor = ArgumentCaptor.forClass(OutboxEvent.class);
+        verify(outboxEventRepository).save(outboxCaptor.capture());
+        PlaceOrderCommand placeCmd =
+                (PlaceOrderCommand)
+                        objectMapper.readValue(
+                                outboxCaptor.getValue().getPayload(), OrderCommand.class);
+        assertThat(placeCmd.executionPriceBound()).isEqualTo(new BigDecimal("45000.00123456"));
+    }
+
+    @Test
+    @DisplayName("MARKET order below minNotional using reference price is rejected before reserve")
+    void shouldRejectMarketOrderBelowMinNotional() {
+        when(tradingPairRepository.findBySymbol("BTC_USDT")).thenReturn(Optional.of(btcUsdt));
+        when(priceProtectionService.resolveMarketOrderCollar(Symbol.of("BTC_USDT")))
+                .thenReturn(
+                        new PriceCollar(
+                                new BigDecimal("50000.00"),
+                                new BigDecimal("45000.00"),
+                                new BigDecimal("55000.00")));
+
+        PlaceOrderRequest request =
+                new PlaceOrderRequest(
+                        "BTC_USDT",
+                        OrderSide.BUY,
+                        OrderType.MARKET,
+                        new BigDecimal("0.00005"),
                         null,
                         null,
                         TimeInForce.IOC,

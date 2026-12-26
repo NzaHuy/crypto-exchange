@@ -693,6 +693,10 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
         long timestamp = placeCmd.timestamp().toEpochMilli();
 
         if (placeCmd.type() == OrderType.MARKET) {
+            long executionPriceBound =
+                    (placeCmd.executionPriceBound() != null)
+                            ? FixedPoint.fromBigDecimal(placeCmd.executionPriceBound())
+                            : 0L;
             return Order.market(
                     internalOrderId,
                     placeCmd.orderId(),
@@ -700,7 +704,8 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
                     placeCmd.symbol(),
                     placeCmd.side(),
                     quantity,
-                    timestamp);
+                    timestamp,
+                    executionPriceBound);
         }
         if (placeCmd.type() == OrderType.STOP_LIMIT) {
             return Order.stopLimit(
@@ -712,6 +717,7 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
                     price,
                     stopPrice,
                     quantity,
+                    placeCmd.timeInForce(),
                     timestamp);
         }
         return new Order(
@@ -794,6 +800,27 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
             events.add(buildOrderRejectedEvent(command, remainingQty, reason));
         }
 
+        // 6. Terminal outcomes for triggered STOP_LIMIT orders (e.g. IOC/FOK after trigger)
+        for (Order triggered : result.terminatedTriggeredOrders()) {
+            Instant triggerTimestamp =
+                    (triggered.getTriggerTimestamp() != null)
+                            ? triggered.getTriggerTimestamp()
+                            : command.timestamp();
+            if (triggered.getStatus() == OrderStatus.EXPIRED) {
+                events.add(
+                        buildTriggeredOrderExpiredEvent(
+                                command.symbol(), triggerTimestamp, command.traceId(), triggered));
+            } else if (triggered.getStatus() == OrderStatus.REJECTED) {
+                events.add(
+                        buildTriggeredOrderRejectedEvent(
+                                command.symbol(),
+                                triggerTimestamp,
+                                command.traceId(),
+                                triggered,
+                                "FOK order rejected: insufficient opposing liquidity"));
+            }
+        }
+
         return events;
     }
 
@@ -843,6 +870,65 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
         return new OutboundEvent(
                 KafkaTopicConstants.ORDER_EVENTS, command.symbol().value(), rejectedEvent);
     }
+
+    private OutboundEvent buildTriggeredOrderExpiredEvent(
+            Symbol symbol, Instant timestamp, String traceId, Order triggered) {
+        TriggeredTerminationFields fields =
+                triggeredTerminationFields(symbol, "expired", triggered);
+        OrderExpiredEvent expiredEvent =
+                new OrderExpiredEvent(
+                        fields.eventId(),
+                        timestamp,
+                        traceId,
+                        triggered.getExternalOrderId(),
+                        triggered.getUserId(),
+                        symbol,
+                        triggered.getSide(),
+                        fields.price(),
+                        fields.remainingQuantity(),
+                        fields.quoteAmount(),
+                        FixedPoint.toBigDecimal(triggered.getFilledQuantity()));
+        return new OutboundEvent(KafkaTopicConstants.ORDER_EVENTS, symbol.value(), expiredEvent);
+    }
+
+    private OutboundEvent buildTriggeredOrderRejectedEvent(
+            Symbol symbol,
+            Instant timestamp,
+            String traceId,
+            Order triggered,
+            String reasonMessage) {
+        TriggeredTerminationFields fields =
+                triggeredTerminationFields(symbol, "rejected", triggered);
+        OrderRejectedEvent rejectedEvent =
+                new OrderRejectedEvent(
+                        fields.eventId(),
+                        timestamp,
+                        traceId,
+                        triggered.getExternalOrderId(),
+                        triggered.getUserId(),
+                        symbol,
+                        triggered.getSide(),
+                        fields.price(),
+                        fields.remainingQuantity(),
+                        fields.quoteAmount(),
+                        ErrorCode.INVALID_INPUT,
+                        reasonMessage);
+        return new OutboundEvent(KafkaTopicConstants.ORDER_EVENTS, symbol.value(), rejectedEvent);
+    }
+
+    private static TriggeredTerminationFields triggeredTerminationFields(
+            Symbol symbol, String eventType, Order triggered) {
+        UUID eventId =
+                deterministicEventId(symbol, eventType, triggered.getExternalOrderId().toString());
+        BigDecimal price = FixedPoint.toBigDecimal(triggered.getPrice());
+        BigDecimal remainingQuantity = FixedPoint.toBigDecimal(triggered.getRemainingQuantity());
+        BigDecimal quoteAmount =
+                computeBuyQuoteAmount(triggered.getSide(), price, remainingQuantity);
+        return new TriggeredTerminationFields(eventId, price, remainingQuantity, quoteAmount);
+    }
+
+    private record TriggeredTerminationFields(
+            UUID eventId, BigDecimal price, BigDecimal remainingQuantity, BigDecimal quoteAmount) {}
 
     private OutboundEvent buildOrderCancelledEvent(
             Symbol symbol,

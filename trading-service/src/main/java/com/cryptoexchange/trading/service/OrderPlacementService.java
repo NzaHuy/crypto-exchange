@@ -90,26 +90,35 @@ public class OrderPlacementService {
      * @return created order representation in PENDING_NEW status
      */
     public OrderResponse placeOrder(UUID userId, PlaceOrderRequest request, String traceId) {
-        if (request.type() == OrderType.MARKET) {
-            throw new BusinessException(
-                    ErrorCode.INVALID_INPUT, "MARKET orders are not yet supported");
-        }
-
         TimeInForce resolvedTif = resolveTimeInForce(request);
         Symbol symbol = Symbol.of(SymbolNormalizer.normalize(request.symbol()));
         TradingPair pair = loadActiveTradingPair(symbol);
 
-        validateOrderAgainstPair(request, pair);
-        checkDuplicateClientOrderId(userId, request.clientOrderId());
-        priceProtectionService.validateOrderPrice(
-                symbol, request.type(), request.price(), request.stopPrice());
+        BigDecimal executionPriceBound = null;
+        BigDecimal reservePrice;
+        if (request.type() == OrderType.MARKET) {
+            validateFixedPointRange("quantity", request.quantity());
+            validateQuantity(request.quantity(), pair);
+            checkDuplicateClientOrderId(userId, request.clientOrderId());
+
+            PriceCollar collar = priceProtectionService.resolveMarketOrderCollar(symbol);
+            validateMinNotional(collar.referencePrice().multiply(request.quantity()), pair);
+            executionPriceBound = resolveMarketExecutionPriceBound(request.side(), collar);
+            reservePrice = executionPriceBound;
+        } else {
+            validateOrderAgainstPair(request, pair);
+            checkDuplicateClientOrderId(userId, request.clientOrderId());
+            priceProtectionService.validateOrderPrice(
+                    symbol, request.type(), request.price(), request.stopPrice());
+            reservePrice = request.price();
+        }
 
         UUID orderId = UuidCreator.getTimeOrderedEpoch();
         String reserveAsset =
                 request.side() == OrderSide.BUY ? pair.getQuoteAsset() : pair.getBaseAsset();
         BigDecimal reserveAmount =
                 request.side() == OrderSide.BUY
-                        ? computeBuyReserveAmount(request.price(), request.quantity())
+                        ? computeBuyReserveAmount(reservePrice, request.quantity())
                         : normalizeReserveAmount(request.quantity());
 
         ReserveBalanceRequest reserveRequest =
@@ -118,7 +127,14 @@ public class OrderPlacementService {
 
         OrderCreationContext context =
                 new OrderCreationContext(
-                        orderId, userId, symbol, request, resolvedTif, traceId, reserveRequest);
+                        orderId,
+                        userId,
+                        symbol,
+                        request,
+                        resolvedTif,
+                        executionPriceBound,
+                        traceId,
+                        reserveRequest);
         OrderEntity savedOrder = persistOrderAndOutbox(context);
         return OrderResponse.from(savedOrder);
     }
@@ -161,7 +177,10 @@ public class OrderPlacementService {
             validatePrice("stopPrice", request.stopPrice(), pair);
         }
 
-        BigDecimal notional = request.price().multiply(request.quantity());
+        validateMinNotional(request.price().multiply(request.quantity()), pair);
+    }
+
+    private static void validateMinNotional(BigDecimal notional, TradingPair pair) {
         if (notional.compareTo(pair.getMinNotional()) < 0) {
             throw new BusinessException(
                     ErrorCode.INVALID_INPUT,
@@ -170,6 +189,20 @@ public class OrderPlacementService {
                             + " is below minimum notional "
                             + pair.getMinNotional().stripTrailingZeros().toPlainString());
         }
+    }
+
+    static BigDecimal resolveMarketExecutionPriceBound(OrderSide side, PriceCollar collar) {
+        BigDecimal rawBound = side == OrderSide.BUY ? collar.maxPrice() : collar.minPrice();
+        RoundingMode roundingMode =
+                side == OrderSide.BUY ? RoundingMode.CEILING : RoundingMode.FLOOR;
+        BigDecimal normalized = normalizeWithRounding(rawBound, roundingMode);
+        if (normalized.signum() <= 0) {
+            throw new BusinessException(
+                    ErrorCode.INVALID_INPUT,
+                    "Computed market execution price bound must be positive");
+        }
+        validateFixedPointRange("executionPriceBound", normalized);
+        return normalized;
     }
 
     private static void validateFixedPointRange(String fieldName, BigDecimal value) {
@@ -240,12 +273,16 @@ public class OrderPlacementService {
     }
 
     static BigDecimal normalizeReserveAmount(BigDecimal raw) {
+        return normalizeWithRounding(raw, RoundingMode.CEILING);
+    }
+
+    private static BigDecimal normalizeWithRounding(BigDecimal raw, RoundingMode roundingMode) {
         BigDecimal stripped = raw.stripTrailingZeros();
         if (stripped.scale() < 0) {
             return stripped.setScale(0, RoundingMode.UNNECESSARY);
         }
         if (stripped.scale() > MAX_WALLET_SCALE) {
-            return stripped.setScale(MAX_WALLET_SCALE, RoundingMode.CEILING);
+            return stripped.setScale(MAX_WALLET_SCALE, roundingMode);
         }
         return stripped;
     }
@@ -285,7 +322,8 @@ public class OrderPlacementService {
                         request.price(),
                         request.quantity(),
                         ctx.resolvedTif(),
-                        request.stopPrice());
+                        request.stopPrice(),
+                        ctx.executionPriceBound());
 
         OutboxEvent outboxEvent =
                 OrderOutboxFactory.forCommand(
@@ -365,6 +403,7 @@ public class OrderPlacementService {
             Symbol symbol,
             PlaceOrderRequest request,
             TimeInForce resolvedTif,
+            BigDecimal executionPriceBound,
             String traceId,
             ReserveBalanceRequest reserveRequest) {}
 }

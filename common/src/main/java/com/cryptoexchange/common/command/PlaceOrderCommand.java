@@ -30,6 +30,8 @@ import java.util.UUID;
  * @param quantity total order quantity
  * @param timeInForce GTC, IOC, or FOK
  * @param stopPrice activation trigger price for STOP_LIMIT orders; null otherwise
+ * @param executionPriceBound optional reference-price bound for MARKET orders (max price for BUY,
+ *     min price for SELL); null otherwise
  */
 public record PlaceOrderCommand(
         @NotNull UUID commandId,
@@ -44,7 +46,8 @@ public record PlaceOrderCommand(
         @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal price,
         @NotNull @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal quantity,
         TimeInForce timeInForce,
-        @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal stopPrice)
+        @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal stopPrice,
+        @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal executionPriceBound)
         implements OrderCommand, OrderSpecification {
 
     /** Compact constructor enforcing domain invariants for order placement. */
@@ -58,9 +61,45 @@ public record PlaceOrderCommand(
         Objects.requireNonNull(type, "type must not be null");
         Objects.requireNonNull(quantity, "quantity must not be null");
         timeInForce = type.validatePlacement(price, stopPrice, timeInForce);
+        if (executionPriceBound != null && type != OrderType.MARKET) {
+            throw new IllegalArgumentException(
+                    "executionPriceBound is only allowed for MARKET orders");
+        }
     }
 
-    /** Convenience constructor accepting symbol as String. */
+    /** Convenience constructor without executionPriceBound. */
+    public PlaceOrderCommand(
+            UUID commandId,
+            Instant timestamp,
+            String traceId,
+            UUID orderId,
+            UUID userId,
+            String clientOrderId,
+            Symbol symbol,
+            OrderSide side,
+            OrderType type,
+            BigDecimal price,
+            BigDecimal quantity,
+            TimeInForce timeInForce,
+            BigDecimal stopPrice) {
+        this(
+                commandId,
+                timestamp,
+                traceId,
+                orderId,
+                userId,
+                clientOrderId,
+                symbol,
+                side,
+                type,
+                price,
+                quantity,
+                timeInForce,
+                stopPrice,
+                null);
+    }
+
+    /** Convenience constructor accepting symbol as String without executionPriceBound. */
     public PlaceOrderCommand(
             UUID commandId,
             Instant timestamp,
@@ -88,6 +127,7 @@ public record PlaceOrderCommand(
                 price,
                 quantity,
                 timeInForce,
-                stopPrice);
+                stopPrice,
+                null);
     }
 }

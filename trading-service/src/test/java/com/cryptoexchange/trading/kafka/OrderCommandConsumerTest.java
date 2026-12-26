@@ -1594,4 +1594,62 @@ class OrderCommandConsumerTest {
                         any(OrderExpiredEvent.class));
         assertThat(consumer.getOrCreateEngine(SYMBOL).getOrderSequence()).isEqualTo(2L);
     }
+
+    @Test
+    @DisplayName(
+            "Preserves STOP_LIMIT IOC TIF and emits OrderExpiredEvent when triggered order expires")
+    void emitsExpiredEventForTriggeredStopLimitIocOrder() {
+        consumer.setState(EngineLifecycleState.ACTIVE);
+        UUID stopOrderId = UUID.randomUUID();
+        PlaceOrderCommand stopBuyIoc =
+                new PlaceOrderCommand(
+                        UUID.randomUUID(),
+                        Instant.now(),
+                        "trace-stop-ioc",
+                        stopOrderId,
+                        UUID.randomUUID(),
+                        "cli-stop-ioc",
+                        SYMBOL,
+                        OrderSide.BUY,
+                        OrderType.STOP_LIMIT,
+                        new BigDecimal("51000"),
+                        new BigDecimal("2.0"),
+                        TimeInForce.IOC,
+                        new BigDecimal("50000"));
+        consumer.onMessage(
+                new ConsumerRecord<>(
+                        KafkaTopicConstants.ORDER_COMMANDS, 0, 1L, SYMBOL.value(), stopBuyIoc),
+                mock(Acknowledgment.class),
+                null);
+
+        PlaceOrderCommand ask = createPlaceOrder(UUID.randomUUID(), OrderSide.SELL, "50000", "1.0");
+        consumer.onMessage(
+                new ConsumerRecord<>(
+                        KafkaTopicConstants.ORDER_COMMANDS, 0, 2L, SYMBOL.value(), ask),
+                mock(Acknowledgment.class),
+                null);
+
+        PlaceOrderCommand buyTrigger =
+                createPlaceOrder(UUID.randomUUID(), OrderSide.BUY, "50000", "0.5");
+        consumer.onMessage(
+                new ConsumerRecord<>(
+                        KafkaTopicConstants.ORDER_COMMANDS, 0, 3L, SYMBOL.value(), buyTrigger),
+                mock(Acknowledgment.class),
+                null);
+
+        verify(kafkaTemplate)
+                .send(
+                        eq(KafkaTopicConstants.ORDER_EVENTS),
+                        eq(SYMBOL.value()),
+                        argThat(
+                                ev ->
+                                        ev instanceof OrderExpiredEvent expired
+                                                && expired.orderId().equals(stopOrderId)
+                                                && expired.filledQuantity()
+                                                                .compareTo(new BigDecimal("0.5"))
+                                                        == 0
+                                                && expired.remainingQuantity()
+                                                                .compareTo(new BigDecimal("1.5"))
+                                                        == 0));
+    }
 }

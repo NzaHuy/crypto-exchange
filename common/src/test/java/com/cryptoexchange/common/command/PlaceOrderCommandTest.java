@@ -71,6 +71,60 @@ class PlaceOrderCommandTest {
 
         assertThat(cmd.symbol()).isEqualTo(Symbol.of("ETH_USDT"));
         assertThat(cmd.timeInForce()).isEqualTo(TimeInForce.GTC);
+        assertThat(cmd.executionPriceBound()).isNull();
+    }
+
+    @Test
+    @DisplayName("PlaceOrderCommand allows executionPriceBound only for MARKET orders")
+    void shouldEnforceExecutionPriceBoundOnlyForMarketOrders() throws Exception {
+        PlaceOrderCommand marketCmd =
+                new PlaceOrderCommand(
+                        UUID.randomUUID(),
+                        Instant.now(),
+                        "trace-mkt",
+                        UUID.randomUUID(),
+                        UUID.randomUUID(),
+                        null,
+                        Symbol.of("BTC_USDT"),
+                        OrderSide.BUY,
+                        OrderType.MARKET,
+                        null,
+                        new BigDecimal("0.5"),
+                        TimeInForce.IOC,
+                        null,
+                        new BigDecimal("55000.12345678"));
+        assertThat(marketCmd.executionPriceBound()).isEqualTo(new BigDecimal("55000.12345678"));
+
+        ObjectMapper mapper =
+                new ObjectMapper()
+                        .registerModule(new JavaTimeModule())
+                        .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+        String json = mapper.writeValueAsString(marketCmd);
+        JsonNode node = mapper.readTree(json);
+        assertThat(node.get("executionPriceBound").isTextual()).isTrue();
+        assertThat(node.get("executionPriceBound").asText()).isEqualTo("55000.12345678");
+        PlaceOrderCommand decoded = mapper.readValue(json, PlaceOrderCommand.class);
+        assertThat(decoded.executionPriceBound()).isEqualTo(new BigDecimal("55000.12345678"));
+
+        assertThatThrownBy(
+                        () ->
+                                new PlaceOrderCommand(
+                                        UUID.randomUUID(),
+                                        Instant.now(),
+                                        null,
+                                        UUID.randomUUID(),
+                                        UUID.randomUUID(),
+                                        null,
+                                        Symbol.of("BTC_USDT"),
+                                        OrderSide.BUY,
+                                        OrderType.LIMIT,
+                                        new BigDecimal("50000"),
+                                        new BigDecimal("0.5"),
+                                        TimeInForce.GTC,
+                                        null,
+                                        new BigDecimal("55000")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("executionPriceBound");
     }
 
     @Test

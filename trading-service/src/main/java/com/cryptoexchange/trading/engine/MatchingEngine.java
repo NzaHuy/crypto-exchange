@@ -347,6 +347,7 @@ public final class MatchingEngine {
         List<TradeExecutedEvent> trades = new ArrayList<>();
         List<Order> cancelledMakers = new ArrayList<>();
         List<OrderTriggeredEvent> triggeredEvents = new ArrayList<>();
+        List<Order> terminatedTriggeredOrders = new ArrayList<>();
 
         triggerQueue.clear();
 
@@ -371,9 +372,19 @@ public final class MatchingEngine {
             triggeredEvents.add(createOrderTriggeredEvent(triggered, triggerInstant, traceId));
 
             matchActiveOrder(triggered, trades, cancelledMakers, traceId);
+            if (triggered.getStatus() == OrderStatus.EXPIRED
+                    || triggered.getStatus() == OrderStatus.REJECTED) {
+                terminatedTriggeredOrders.add(triggered);
+            }
         }
 
-        return new MatchResult(takerOrder, trades, cancelledMakers, triggeredEvents, restedOnBook);
+        return new MatchResult(
+                takerOrder,
+                trades,
+                cancelledMakers,
+                triggeredEvents,
+                restedOnBook,
+                terminatedTriggeredOrders);
     }
 
     /**
@@ -513,10 +524,17 @@ public final class MatchingEngine {
             }
             long bestOpposingPrice = bestOpposingMaker.getPrice();
             long slippageDelta = (bestOpposingPrice * slippageBps) / BPS_DIVISOR;
+            long bound = takerOrder.getExecutionPriceBound();
             if (takerOrder.getSide() == OrderSide.BUY) {
                 effectiveLimitPrice = bestOpposingPrice + slippageDelta;
+                if (bound > 0L) {
+                    effectiveLimitPrice = Math.min(effectiveLimitPrice, bound);
+                }
             } else {
                 effectiveLimitPrice = Math.max(1L, bestOpposingPrice - slippageDelta);
+                if (bound > 0L) {
+                    effectiveLimitPrice = Math.max(effectiveLimitPrice, bound);
+                }
             }
         } else {
             effectiveLimitPrice = takerOrder.getPrice();

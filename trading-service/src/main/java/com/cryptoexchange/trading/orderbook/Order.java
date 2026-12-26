@@ -25,6 +25,7 @@ public final class Order {
     private final TimeInForce timeInForce;
     private final long price;
     private final long stopPrice;
+    private final long executionPriceBound;
     private final long initialQuantity;
     private long remainingQuantity;
     private OrderStatus status;
@@ -69,6 +70,18 @@ public final class Order {
             OrderSide side,
             long quantity,
             long timestamp) {
+        return market(orderId, externalOrderId, userId, symbol, side, quantity, timestamp, 0L);
+    }
+
+    public static Order market(
+            long orderId,
+            UUID externalOrderId,
+            UUID userId,
+            Symbol symbol,
+            OrderSide side,
+            long quantity,
+            long timestamp,
+            long executionPriceBound) {
         return new Order(
                 orderId,
                 externalOrderId,
@@ -81,7 +94,9 @@ public final class Order {
                 0L,
                 quantity,
                 OrderStatus.NEW,
-                timestamp);
+                timestamp,
+                false,
+                executionPriceBound);
     }
 
     public static Order stopLimit(
@@ -94,6 +109,30 @@ public final class Order {
             long stopPrice,
             long quantity,
             long timestamp) {
+        return stopLimit(
+                orderId,
+                externalOrderId,
+                userId,
+                symbol,
+                side,
+                price,
+                stopPrice,
+                quantity,
+                TimeInForce.GTC,
+                timestamp);
+    }
+
+    public static Order stopLimit(
+            long orderId,
+            UUID externalOrderId,
+            UUID userId,
+            Symbol symbol,
+            OrderSide side,
+            long price,
+            long stopPrice,
+            long quantity,
+            TimeInForce timeInForce,
+            long timestamp) {
         return new Order(
                 orderId,
                 externalOrderId,
@@ -101,7 +140,7 @@ public final class Order {
                 symbol,
                 side,
                 OrderType.STOP_LIMIT,
-                TimeInForce.GTC,
+                timeInForce,
                 price,
                 stopPrice,
                 quantity,
@@ -219,6 +258,38 @@ public final class Order {
             OrderStatus status,
             long timestamp,
             boolean restored) {
+        this(
+                orderId,
+                externalOrderId,
+                userId,
+                symbol,
+                side,
+                type,
+                timeInForce,
+                price,
+                stopPrice,
+                quantity,
+                status,
+                timestamp,
+                restored,
+                0L);
+    }
+
+    private Order(
+            long orderId,
+            UUID externalOrderId,
+            UUID userId,
+            Symbol symbol,
+            OrderSide side,
+            OrderType type,
+            TimeInForce timeInForce,
+            long price,
+            long stopPrice,
+            long quantity,
+            OrderStatus status,
+            long timestamp,
+            boolean restored,
+            long executionPriceBound) {
         if (orderId <= 0) {
             throw new IllegalArgumentException("orderId must be positive");
         }
@@ -229,29 +300,39 @@ public final class Order {
             if (stopPrice != 0L) {
                 throw new IllegalArgumentException("MARKET orders must not specify stopPrice");
             }
-        } else if (type == OrderType.STOP_LIMIT) {
-            if (price <= 0) {
-                throw new IllegalArgumentException("STOP_LIMIT orders must have positive price");
-            }
-            if (stopPrice <= 0) {
-                throw new IllegalArgumentException(
-                        "STOP_LIMIT orders must have positive stopPrice");
-            }
-            if (status != OrderStatus.UNTRIGGERED) {
-                throw new IllegalArgumentException(
-                        "STOP_LIMIT orders must have UNTRIGGERED status on creation");
+            if (executionPriceBound < 0L) {
+                throw new IllegalArgumentException("executionPriceBound must not be negative");
             }
         } else {
-            if (price <= 0) {
-                throw new IllegalArgumentException("price must be positive");
+            if (executionPriceBound != 0L) {
+                throw new IllegalArgumentException(
+                        "executionPriceBound is only allowed for MARKET orders");
             }
-            // Triggered STOP_LIMIT orders convert to LIMIT while preserving their original
-            // stopPrice, so snapshot restoration allows stopPrice >= 0 on LIMIT orders.
-            if (!restored && stopPrice != 0L) {
-                throw new IllegalArgumentException("LIMIT orders must not specify stopPrice");
-            }
-            if (restored && stopPrice < 0L) {
-                throw new IllegalArgumentException("stopPrice must not be negative");
+            if (type == OrderType.STOP_LIMIT) {
+                if (price <= 0) {
+                    throw new IllegalArgumentException(
+                            "STOP_LIMIT orders must have positive price");
+                }
+                if (stopPrice <= 0) {
+                    throw new IllegalArgumentException(
+                            "STOP_LIMIT orders must have positive stopPrice");
+                }
+                if (status != OrderStatus.UNTRIGGERED) {
+                    throw new IllegalArgumentException(
+                            "STOP_LIMIT orders must have UNTRIGGERED status on creation");
+                }
+            } else {
+                if (price <= 0) {
+                    throw new IllegalArgumentException("price must be positive");
+                }
+                // Triggered STOP_LIMIT orders convert to LIMIT while preserving their original
+                // stopPrice, so snapshot restoration allows stopPrice >= 0 on LIMIT orders.
+                if (!restored && stopPrice != 0L) {
+                    throw new IllegalArgumentException("LIMIT orders must not specify stopPrice");
+                }
+                if (restored && stopPrice < 0L) {
+                    throw new IllegalArgumentException("stopPrice must not be negative");
+                }
             }
         }
         if (quantity <= 0) {
@@ -267,6 +348,7 @@ public final class Order {
         this.timeInForce = Objects.requireNonNull(timeInForce, "timeInForce must not be null");
         this.price = price;
         this.stopPrice = stopPrice;
+        this.executionPriceBound = executionPriceBound;
         this.initialQuantity = quantity;
         this.remainingQuantity = quantity;
         this.status = Objects.requireNonNull(status, "status must not be null");
@@ -347,6 +429,10 @@ public final class Order {
 
     public long getStopPrice() {
         return stopPrice;
+    }
+
+    public long getExecutionPriceBound() {
+        return executionPriceBound;
     }
 
     public long getInitialQuantity() {
