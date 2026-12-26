@@ -7,6 +7,7 @@ import com.cryptoexchange.common.event.OrderAcceptedEvent;
 import com.cryptoexchange.common.event.OrderCancelledEvent;
 import com.cryptoexchange.common.event.OrderExpiredEvent;
 import com.cryptoexchange.common.event.OrderRejectedEvent;
+import com.cryptoexchange.common.event.OrderTerminationEvent;
 import com.cryptoexchange.common.event.OrderTriggeredEvent;
 import com.cryptoexchange.common.event.TradeExecutedEvent;
 import com.cryptoexchange.common.event.TradeParticipant;
@@ -37,65 +38,37 @@ public final class PrivatePayloadMapper {
 
     public static PrivateOrderPayload toOrderPayload(OrderAcceptedEvent event) {
         Objects.requireNonNull(event, "event must not be null");
-        return new PrivateOrderPayload(
+        return toLifecyclePayload(
                 ORDER_ACCEPTED,
                 event.eventId().toString(),
                 event.orderId().toString(),
                 event.clientOrderId(),
                 event.symbol().value(),
                 event.side().name(),
-                event.type().name(),
+                event.type(),
                 event.timeInForce().name(),
-                event.status().name(),
-                toPlain(event.price()),
-                toPlain(event.stopPrice()),
-                toPlain(event.quantity()),
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
+                event.status(),
+                event.price(),
+                event.stopPrice(),
+                event.quantity(),
                 event.timestamp().toEpochMilli());
     }
 
     public static PrivateOrderPayload toOrderPayload(OrderTriggeredEvent event) {
         Objects.requireNonNull(event, "event must not be null");
-        return new PrivateOrderPayload(
+        return toLifecyclePayload(
                 ORDER_TRIGGERED,
                 event.eventId().toString(),
                 event.orderId().toString(),
                 event.clientOrderId(),
                 event.symbol().value(),
                 event.side().name(),
-                OrderType.STOP_LIMIT.name(),
+                OrderType.STOP_LIMIT,
                 event.timeInForce().name(),
-                event.status().name(),
-                toPlain(event.price()),
-                toPlain(event.stopPrice()),
-                toPlain(event.quantity()),
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
+                event.status(),
+                event.price(),
+                event.stopPrice(),
+                event.quantity(),
                 event.timestamp().toEpochMilli());
     }
 
@@ -103,130 +76,59 @@ public final class PrivatePayloadMapper {
             TradeExecutedEvent event, TradeParticipant participant, boolean isMaker) {
         Objects.requireNonNull(event, "event must not be null");
         Objects.requireNonNull(participant, "participant must not be null");
-        return new PrivateOrderPayload(
+        return new PrivateOrderPayload.Trade(
                 ORDER_TRADE,
                 event.eventId().toString(),
                 participant.orderId().toString(),
-                null,
                 event.symbol().value(),
                 participant.side().name(),
-                null,
-                null,
                 participant.status().name(),
-                null,
-                null,
-                null,
-                null,
-                null,
-                toPlain(participant.cumulativeFilledQuantity()),
                 event.tradeId().toString(),
                 event.tradeSequence(),
                 toPlain(event.price()),
                 toPlain(event.quantity()),
                 toPlain(participant.orderPrice()),
+                toPlain(participant.cumulativeFilledQuantity()),
                 toPlain(participant.fee()),
                 participant.feeAsset().code(),
                 isMaker,
-                null,
-                null,
-                null,
                 event.timestamp().toEpochMilli());
     }
 
     public static PrivateOrderPayload toOrderPayload(OrderCancelledEvent event) {
         Objects.requireNonNull(event, "event must not be null");
-        return new PrivateOrderPayload(
+        return toTerminationPayload(
                 ORDER_CANCELLED,
-                event.eventId().toString(),
-                event.orderId().toString(),
-                null,
-                event.symbol().value(),
-                event.side().name(),
-                null,
-                null,
-                OrderStatus.CANCELLED.name(),
-                toPlain(event.price()),
-                null,
-                null,
-                toPlain(event.remainingQuantity()),
-                toPlain(event.filledQuantity()),
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
+                event,
+                OrderStatus.CANCELLED,
+                event.filledQuantity(),
                 event.reason().name(),
                 null,
-                null,
-                event.timestamp().toEpochMilli());
+                null);
     }
 
     public static PrivateOrderPayload toOrderPayload(OrderExpiredEvent event) {
         Objects.requireNonNull(event, "event must not be null");
-        return new PrivateOrderPayload(
+        return toTerminationPayload(
                 ORDER_EXPIRED,
-                event.eventId().toString(),
-                event.orderId().toString(),
-                null,
-                event.symbol().value(),
-                event.side().name(),
+                event,
+                OrderStatus.EXPIRED,
+                event.filledQuantity(),
                 null,
                 null,
-                OrderStatus.EXPIRED.name(),
-                toPlain(event.price()),
-                null,
-                null,
-                toPlain(event.remainingQuantity()),
-                toPlain(event.filledQuantity()),
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                event.timestamp().toEpochMilli());
+                null);
     }
 
     public static PrivateOrderPayload toOrderPayload(OrderRejectedEvent event) {
         Objects.requireNonNull(event, "event must not be null");
-        return new PrivateOrderPayload(
+        return toTerminationPayload(
                 ORDER_REJECTED,
-                event.eventId().toString(),
-                event.orderId().toString(),
-                null,
-                event.symbol().value(),
-                event.side().name(),
-                null,
-                null,
-                OrderStatus.REJECTED.name(),
-                toPlain(event.price()),
-                null,
-                null,
-                toPlain(event.remainingQuantity()),
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
+                event,
+                OrderStatus.REJECTED,
                 null,
                 null,
                 event.reasonCode().name(),
-                event.reasonMessage(),
-                event.timestamp().toEpochMilli());
+                event.reasonMessage());
     }
 
     public static PrivateBalancePayload toBalancePayload(BalanceUpdatedEvent event) {
@@ -247,6 +149,60 @@ public final class PrivatePayloadMapper {
                 event.reason().name(),
                 event.referenceId(),
                 balances,
+                event.timestamp().toEpochMilli());
+    }
+
+    private static PrivateOrderPayload.Lifecycle toLifecyclePayload(
+            String eventType,
+            String eventId,
+            String orderId,
+            String clientOrderId,
+            String symbol,
+            String side,
+            OrderType orderType,
+            String timeInForce,
+            OrderStatus status,
+            BigDecimal price,
+            BigDecimal stopPrice,
+            BigDecimal quantity,
+            long timestamp) {
+        return new PrivateOrderPayload.Lifecycle(
+                eventType,
+                eventId,
+                orderId,
+                clientOrderId,
+                symbol,
+                side,
+                orderType.name(),
+                timeInForce,
+                status.name(),
+                toPlain(price),
+                toPlain(stopPrice),
+                toPlain(quantity),
+                timestamp);
+    }
+
+    private static PrivateOrderPayload.Termination toTerminationPayload(
+            String eventType,
+            OrderTerminationEvent event,
+            OrderStatus status,
+            BigDecimal filledQuantity,
+            String reason,
+            String reasonCode,
+            String reasonMessage) {
+        return new PrivateOrderPayload.Termination(
+                eventType,
+                event.eventId().toString(),
+                event.orderId().toString(),
+                event.symbol().value(),
+                event.side().name(),
+                status.name(),
+                toPlain(event.price()),
+                toPlain(event.remainingQuantity()),
+                toPlain(filledQuantity),
+                reason,
+                reasonCode,
+                reasonMessage,
                 event.timestamp().toEpochMilli());
     }
 

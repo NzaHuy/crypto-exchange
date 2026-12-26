@@ -93,7 +93,8 @@ class PrivatePayloadMapperTest {
                         new BigDecimal("64500.00"),
                         OrderStatus.TRIGGERED);
 
-        PrivateOrderPayload payload = PrivatePayloadMapper.toOrderPayload(event);
+        PrivateOrderPayload.Lifecycle payload =
+                (PrivateOrderPayload.Lifecycle) PrivatePayloadMapper.toOrderPayload(event);
 
         assertThat(payload.eventType()).isEqualTo("ORDER_TRIGGERED");
         assertThat(payload.type()).isEqualTo("STOP_LIMIT");
@@ -187,7 +188,8 @@ class PrivatePayloadMapperTest {
                         new BigDecimal("26000.00"),
                         CancellationReason.USER_REQUESTED,
                         new BigDecimal("0.10"));
-        PrivateOrderPayload cancelledPayload = PrivatePayloadMapper.toOrderPayload(cancelled);
+        PrivateOrderPayload.Termination cancelledPayload =
+                (PrivateOrderPayload.Termination) PrivatePayloadMapper.toOrderPayload(cancelled);
         assertThat(cancelledPayload.eventType()).isEqualTo("ORDER_CANCELLED");
         assertThat(cancelledPayload.status()).isEqualTo("CANCELLED");
         assertThat(cancelledPayload.remainingQuantity()).isEqualTo("0.40");
@@ -207,7 +209,8 @@ class PrivatePayloadMapperTest {
                         new BigDecimal("0.20"),
                         null,
                         new BigDecimal("0.30"));
-        PrivateOrderPayload expiredPayload = PrivatePayloadMapper.toOrderPayload(expired);
+        PrivateOrderPayload.Termination expiredPayload =
+                (PrivateOrderPayload.Termination) PrivatePayloadMapper.toOrderPayload(expired);
         assertThat(expiredPayload.eventType()).isEqualTo("ORDER_EXPIRED");
         assertThat(expiredPayload.status()).isEqualTo("EXPIRED");
         assertThat(expiredPayload.price()).isNull();
@@ -228,7 +231,8 @@ class PrivatePayloadMapperTest {
                         null,
                         ErrorCode.INVALID_INPUT,
                         "FOK cannot be filled");
-        PrivateOrderPayload rejectedPayload = PrivatePayloadMapper.toOrderPayload(rejected);
+        PrivateOrderPayload.Termination rejectedPayload =
+                (PrivateOrderPayload.Termination) PrivatePayloadMapper.toOrderPayload(rejected);
         assertThat(rejectedPayload.eventType()).isEqualTo("ORDER_REJECTED");
         assertThat(rejectedPayload.status()).isEqualTo("REJECTED");
         assertThat(rejectedPayload.reasonCode()).isEqualTo("INVALID_INPUT");

@@ -46,6 +46,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.kafka.KafkaContainer;
 import org.testcontainers.utility.DockerImageName;
@@ -69,6 +70,7 @@ class WalletBalanceEventIT {
     @Autowired private WalletService wallet;
     @Autowired private SettlementService settlement;
     @Autowired private ObjectMapper mapper;
+    @Autowired private TransactionTemplate transactionTemplate;
 
     @DynamicPropertySource
     static void configureContainers(DynamicPropertyRegistry registry) throws Exception {
@@ -172,10 +174,32 @@ class WalletBalanceEventIT {
                             CancellationReason.USER_REQUESTED,
                             BigDecimal.ZERO));
 
+            // 7. Rolled-back transaction must NOT emit any balance event
+            transactionTemplate.executeWithoutResult(
+                    status -> {
+                        wallet.deposit(
+                                buyer,
+                                new DepositRequest("USDT", new BigDecimal("999"), "dep-rollback"));
+                        status.setRollbackOnly();
+                    });
+
             List<BalanceUpdatedEvent> events = pollAll(consumer, 11);
             assertThat(events).hasSize(11);
             assertThat(events)
                     .noneMatch(e -> e.userId().equals(BalanceEventPublisher.TREASURY_USER_ID));
+            assertThat(events)
+                    .noneMatch(
+                            e ->
+                                    e.userId().equals(buyer)
+                                            && e.reason() == BalanceUpdateReason.DEPOSIT
+                                            && e.balances().stream()
+                                                    .anyMatch(
+                                                            snap ->
+                                                                    snap.available()
+                                                                                    .compareTo(
+                                                                                            new BigDecimal(
+                                                                                                    "1499"))
+                                                                            == 0));
 
             // Verify trade settlement event for buyer contains both USDT and BTC atomically
             BalanceUpdatedEvent buyerSettlement =

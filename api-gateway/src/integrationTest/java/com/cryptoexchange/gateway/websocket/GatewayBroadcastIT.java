@@ -581,6 +581,48 @@ class GatewayBroadcastIT {
         }
     }
 
+    @Test
+    @DisplayName("Should stop delivering private updates and emit SESSION_EXPIRED once JWT expires")
+    void expiredSession_shouldNotReceivePrivateUpdatesAndEmitSessionExpired() throws Exception {
+        UUID user = UUID.randomUUID();
+        Instant shortExpiry = Instant.now().plusSeconds(2);
+        String token =
+                TestJwtUtils.createToken(
+                        testKeyPair.getPrivate(),
+                        user.toString(),
+                        "ROLE_USER",
+                        "crypto-exchange",
+                        shortExpiry);
+
+        try (TestWebSocketClientSession ws = new TestWebSocketClientSession(client, wsUri)) {
+            authenticate(ws, token, 1);
+            subscribePrivate(ws, 2);
+
+            Thread.sleep(2300);
+
+            publishEvent(
+                    KafkaTopicConstants.BALANCE_EVENTS,
+                    user.toString(),
+                    new BalanceUpdatedEvent(
+                            UUID.randomUUID(),
+                            Instant.now(),
+                            "trace-exp",
+                            user,
+                            BalanceUpdateReason.DEPOSIT,
+                            "tx-exp",
+                            List.of(
+                                    BalanceUpdatedEvent.BalanceSnapshot.of(
+                                            "USDT",
+                                            new BigDecimal("500.00000000"),
+                                            BigDecimal.ZERO))));
+
+            JsonNode expiredMsg = objectMapper.readTree(ws.receive(10));
+            assertThat(expiredMsg.get("stream").asText()).isEqualTo("account@auth");
+            assertThat(expiredMsg.get("data").get("event").asText()).isEqualTo("SESSION_EXPIRED");
+            assertThat(ws.receive(1)).isNull();
+        }
+    }
+
     private void authenticate(TestWebSocketClientSession ws, String jwt, int id) throws Exception {
         ws.send(String.format("{\"method\":\"AUTH\",\"params\":[\"%s\"],\"id\":%d}", jwt, id));
         JsonNode ack = objectMapper.readTree(ws.receive(5));

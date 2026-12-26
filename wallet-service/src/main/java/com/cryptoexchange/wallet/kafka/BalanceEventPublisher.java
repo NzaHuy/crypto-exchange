@@ -174,13 +174,7 @@ public class BalanceEventPublisher {
         try {
             payload = objectMapper.writeValueAsString(event);
         } catch (JsonProcessingException ex) {
-            increment(failedCounter);
-            log.warn(
-                    "Failed to serialize BalanceUpdatedEvent eventId={} userId={} reason={}: {}",
-                    event.eventId(),
-                    event.userId(),
-                    event.reason(),
-                    ex.getMessage());
+            recordFailure(event, "serialize", ex);
             return;
         }
 
@@ -190,26 +184,25 @@ public class BalanceEventPublisher {
                     .whenComplete(
                             (result, ex) -> {
                                 if (ex != null) {
-                                    increment(failedCounter);
-                                    log.warn(
-                                            "Failed to publish BalanceUpdatedEvent eventId={} userId={} reason={}: {}",
-                                            event.eventId(),
-                                            event.userId(),
-                                            event.reason(),
-                                            ex.getMessage());
+                                    recordFailure(event, "publish", ex);
                                 } else {
                                     increment(publishedCounter);
                                 }
                             });
         } catch (RuntimeException ex) {
-            increment(failedCounter);
-            log.warn(
-                    "Kafka send threw synchronously for BalanceUpdatedEvent eventId={} userId={} reason={}: {}",
-                    event.eventId(),
-                    event.userId(),
-                    event.reason(),
-                    ex.getMessage());
+            recordFailure(event, "send", ex);
         }
+    }
+
+    private void recordFailure(BalanceUpdatedEvent event, String action, Throwable ex) {
+        increment(failedCounter);
+        log.warn(
+                "Failed to {} BalanceUpdatedEvent eventId={} userId={} reason={}: {}",
+                action,
+                event.eventId(),
+                event.userId(),
+                event.reason(),
+                ex.getMessage());
     }
 
     private static void increment(Counter counter) {

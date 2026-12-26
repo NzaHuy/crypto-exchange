@@ -14,11 +14,13 @@ import com.cryptoexchange.common.event.TickerUpdateEvent;
 import com.cryptoexchange.common.event.TradeExecutedEvent;
 import com.cryptoexchange.common.event.TradeParticipant;
 import com.cryptoexchange.common.model.Symbol;
+import com.cryptoexchange.gateway.websocket.model.PrivateOrderPayload;
 import com.cryptoexchange.gateway.websocket.registry.WebSocketSubscriptionRegistry;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
@@ -81,30 +83,19 @@ public class WebSocketBroadcastConsumer {
         switch (parseDomainEvent(topic, payload)) {
             case null -> {}
             case OrderAcceptedEvent accepted ->
-                    subscriptionRegistry.broadcastUser(
-                            accepted.userId().toString(),
-                            PrivatePayloadMapper.ACCOUNT_ORDER_STREAM,
-                            PrivatePayloadMapper.toOrderPayload(accepted));
+                    broadcastOrder(
+                            accepted.userId(), PrivatePayloadMapper.toOrderPayload(accepted));
             case OrderTriggeredEvent triggered ->
-                    subscriptionRegistry.broadcastUser(
-                            triggered.userId().toString(),
-                            PrivatePayloadMapper.ACCOUNT_ORDER_STREAM,
-                            PrivatePayloadMapper.toOrderPayload(triggered));
+                    broadcastOrder(
+                            triggered.userId(), PrivatePayloadMapper.toOrderPayload(triggered));
             case OrderCancelledEvent cancelled ->
-                    subscriptionRegistry.broadcastUser(
-                            cancelled.userId().toString(),
-                            PrivatePayloadMapper.ACCOUNT_ORDER_STREAM,
-                            PrivatePayloadMapper.toOrderPayload(cancelled));
+                    broadcastOrder(
+                            cancelled.userId(), PrivatePayloadMapper.toOrderPayload(cancelled));
             case OrderExpiredEvent expired ->
-                    subscriptionRegistry.broadcastUser(
-                            expired.userId().toString(),
-                            PrivatePayloadMapper.ACCOUNT_ORDER_STREAM,
-                            PrivatePayloadMapper.toOrderPayload(expired));
+                    broadcastOrder(expired.userId(), PrivatePayloadMapper.toOrderPayload(expired));
             case OrderRejectedEvent rejected ->
-                    subscriptionRegistry.broadcastUser(
-                            rejected.userId().toString(),
-                            PrivatePayloadMapper.ACCOUNT_ORDER_STREAM,
-                            PrivatePayloadMapper.toOrderPayload(rejected));
+                    broadcastOrder(
+                            rejected.userId(), PrivatePayloadMapper.toOrderPayload(rejected));
             case TradeExecutedEvent e -> logUnexpectedEvent(topic, e);
             case TickerUpdateEvent e -> logUnexpectedEvent(topic, e);
             case CandleUpdateEvent e -> logUnexpectedEvent(topic, e);
@@ -136,10 +127,14 @@ public class WebSocketBroadcastConsumer {
 
     private void broadcastTradeParticipant(
             TradeExecutedEvent trade, TradeParticipant participant, boolean isMaker) {
-        subscriptionRegistry.broadcastUser(
-                participant.userId().toString(),
-                PrivatePayloadMapper.ACCOUNT_ORDER_STREAM,
+        broadcastOrder(
+                participant.userId(),
                 PrivatePayloadMapper.toOrderPayload(trade, participant, isMaker));
+    }
+
+    private void broadcastOrder(UUID userId, PrivateOrderPayload payload) {
+        subscriptionRegistry.broadcastUser(
+                userId.toString(), PrivatePayloadMapper.ACCOUNT_ORDER_STREAM, payload);
     }
 
     /**
