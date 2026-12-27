@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.RejectedExecutionException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -192,6 +193,53 @@ class BalanceEventPublisherTest {
 
         assertThat(meterRegistry.get("wallet.balance-events.failed").counter().count())
                 .isEqualTo(2.0);
+    }
+
+    @Test
+    @DisplayName("Suppresses publication when disabled via configuration")
+    void skipsPublishingWhenDisabled() {
+        BalanceEventPublisher disabledPublisher =
+                new BalanceEventPublisher(
+                        kafkaTemplate,
+                        objectMapper,
+                        Optional.of(meterRegistry),
+                        false,
+                        Runnable::run);
+
+        disabledPublisher.publishAfterCommit(
+                UUID.randomUUID(),
+                BalanceUpdateReason.DEPOSIT,
+                "tx-disabled",
+                List.of(balance(UUID.randomUUID(), "USDT", "10.00000000", "0.00000000")),
+                Instant.now());
+
+        verify(kafkaTemplate, never()).send(anyString(), anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("Handles executor saturation gracefully without throwing")
+    void handlesRejectedExecutionGracefully() {
+        BalanceEventPublisher saturatedPublisher =
+                new BalanceEventPublisher(
+                        kafkaTemplate,
+                        objectMapper,
+                        Optional.of(meterRegistry),
+                        true,
+                        command -> {
+                            throw new RejectedExecutionException("queue full");
+                        });
+        UUID userId = UUID.randomUUID();
+
+        saturatedPublisher.publishAfterCommit(
+                userId,
+                BalanceUpdateReason.DEPOSIT,
+                "tx-saturated",
+                List.of(balance(userId, "USDT", "10.00000000", "0.00000000")),
+                Instant.now());
+
+        verify(kafkaTemplate, never()).send(anyString(), anyString(), anyString());
+        assertThat(meterRegistry.get("wallet.balance-events.failed").counter().count())
+                .isEqualTo(1.0);
     }
 
     private static Balance balance(UUID userId, String asset, String available, String locked) {

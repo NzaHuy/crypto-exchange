@@ -17,9 +17,18 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
+import org.springframework.beans.factory.DisposableBean;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -29,26 +38,49 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  * Publishes authoritative {@link BalanceUpdatedEvent} snapshots to Kafka after the enclosing
  * database transaction commits.
  *
- * <p>Delivery is best-effort real-time notification: broker or serialization failures are logged
- * and counted without rolling back or failing financial database transactions.
+ * <p>Delivery is best-effort real-time notification dispatched onto a bounded single-threaded
+ * executor so {@code afterCommit()} never blocks HTTP or settlement threads while preserving
+ * publication order. Broker, serialization, or queue-saturation failures are logged and counted
+ * without rolling back or failing financial database transactions.
  */
 @Component
-public class BalanceEventPublisher {
+public class BalanceEventPublisher implements DisposableBean {
 
     public static final UUID TREASURY_USER_ID = new UUID(0, 0);
 
     private static final Logger log = LoggerFactory.getLogger(BalanceEventPublisher.class);
     private static final String TRACE_ID_MDC_KEY = "traceId";
+    private static final int DEFAULT_QUEUE_CAPACITY = 10_000;
 
     private final KafkaTemplate<String, String> kafkaTemplate;
     private final ObjectMapper objectMapper;
     private final Counter publishedCounter;
     private final Counter failedCounter;
+    private final boolean enabled;
+    private final Executor dispatchExecutor;
 
+    @Autowired
     public BalanceEventPublisher(
             KafkaTemplate<String, String> kafkaTemplate,
             ObjectMapper objectMapper,
+            Optional<MeterRegistry> meterRegistry,
+            @Value("${wallet.balance-events.enabled:true}") boolean enabled) {
+        this(kafkaTemplate, objectMapper, meterRegistry, enabled, createDefaultExecutor());
+    }
+
+    BalanceEventPublisher(
+            KafkaTemplate<String, String> kafkaTemplate,
+            ObjectMapper objectMapper,
             Optional<MeterRegistry> meterRegistry) {
+        this(kafkaTemplate, objectMapper, meterRegistry, true, Runnable::run);
+    }
+
+    BalanceEventPublisher(
+            KafkaTemplate<String, String> kafkaTemplate,
+            ObjectMapper objectMapper,
+            Optional<MeterRegistry> meterRegistry,
+            boolean enabled,
+            Executor dispatchExecutor) {
         this.kafkaTemplate =
                 Objects.requireNonNull(kafkaTemplate, "kafkaTemplate must not be null");
         this.objectMapper =
@@ -71,6 +103,25 @@ public class BalanceEventPublisher {
                                                         "Number of balance update events that failed to publish")
                                                 .register(registry))
                         .orElse(null);
+        this.enabled = enabled;
+        this.dispatchExecutor =
+                Objects.requireNonNull(dispatchExecutor, "dispatchExecutor must not be null");
+    }
+
+    @Override
+    public void destroy() {
+        if (!(dispatchExecutor instanceof ExecutorService executorService)) {
+            return;
+        }
+        executorService.shutdown();
+        try {
+            if (!executorService.awaitTermination(2, TimeUnit.SECONDS)) {
+                executorService.shutdownNow();
+            }
+        } catch (InterruptedException ex) {
+            executorService.shutdownNow();
+            Thread.currentThread().interrupt();
+        }
     }
 
     /**
@@ -92,7 +143,8 @@ public class BalanceEventPublisher {
             String referenceId,
             List<Balance> updatedBalances,
             Instant timestamp) {
-        if (userId == null
+        if (!enabled
+                || userId == null
                 || TREASURY_USER_ID.equals(userId)
                 || updatedBalances == null
                 || updatedBalances.isEmpty()) {
@@ -132,11 +184,11 @@ public class BalanceEventPublisher {
                     new TransactionSynchronization() {
                         @Override
                         public void afterCommit() {
-                            sendAsync(event);
+                            submitAsync(event);
                         }
                     });
         } else {
-            sendAsync(event);
+            submitAsync(event);
         }
     }
 
@@ -154,7 +206,7 @@ public class BalanceEventPublisher {
             String referenceId,
             List<Balance> updatedBalances,
             Instant timestamp) {
-        if (updatedBalances == null || updatedBalances.isEmpty()) {
+        if (!enabled || updatedBalances == null || updatedBalances.isEmpty()) {
             return;
         }
         Map<UUID, List<Balance>> byUser = new LinkedHashMap<>();
@@ -166,6 +218,14 @@ public class BalanceEventPublisher {
         }
         for (Map.Entry<UUID, List<Balance>> entry : byUser.entrySet()) {
             publishAfterCommit(entry.getKey(), reason, referenceId, entry.getValue(), timestamp);
+        }
+    }
+
+    private void submitAsync(BalanceUpdatedEvent event) {
+        try {
+            dispatchExecutor.execute(() -> sendAsync(event));
+        } catch (RejectedExecutionException ex) {
+            recordFailure(event, "enqueue", ex);
         }
     }
 
@@ -203,6 +263,20 @@ public class BalanceEventPublisher {
                 event.userId(),
                 event.reason(),
                 ex.getMessage());
+    }
+
+    private static ExecutorService createDefaultExecutor() {
+        return new ThreadPoolExecutor(
+                1,
+                1,
+                0L,
+                TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(DEFAULT_QUEUE_CAPACITY),
+                runnable -> {
+                    Thread thread = new Thread(runnable, "balance-event-publisher");
+                    thread.setDaemon(true);
+                    return thread;
+                });
     }
 
     private static void increment(Counter counter) {

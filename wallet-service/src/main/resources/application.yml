@@ -24,10 +24,10 @@ spring:
       value-serializer: org.apache.kafka.common.serialization.StringSerializer
       acks: all
       properties:
-        enable.idempotence: true
-        max.block.ms: 3000
-        request.timeout.ms: 3000
-        delivery.timeout.ms: 5000
+        "[enable.idempotence]": true
+        "[max.block.ms]": 3000
+        "[request.timeout.ms]": 3000
+        "[delivery.timeout.ms]": 5000
     consumer:
       auto-offset-reset: earliest
       enable-auto-commit: false
