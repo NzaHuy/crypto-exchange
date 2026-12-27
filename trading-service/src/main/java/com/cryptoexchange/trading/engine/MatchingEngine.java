@@ -234,6 +234,26 @@ public final class MatchingEngine {
         return orderBook.getDepth(maxLevels);
     }
 
+    /** Number of discrete resting bid price levels in the active order book. */
+    public int getBidLevelsCount() {
+        return orderBook.bidLevelsCount();
+    }
+
+    /** Number of discrete resting ask price levels in the active order book. */
+    public int getAskLevelsCount() {
+        return orderBook.askLevelsCount();
+    }
+
+    /** Best resting bid price in fixed-point 10^8 scale, or 0 if no bids rest on the book. */
+    public long getBestBid() {
+        return orderBook.getBestBid();
+    }
+
+    /** Best resting ask price in fixed-point 10^8 scale, or 0 if no asks rest on the book. */
+    public long getBestAsk() {
+        return orderBook.getBestAsk();
+    }
+
     StopOrderBook getStopOrderBook() {
         return stopOrderBook;
     }

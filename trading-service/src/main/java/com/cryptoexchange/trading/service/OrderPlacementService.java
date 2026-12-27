@@ -20,6 +20,7 @@ import com.cryptoexchange.trading.domain.TradingPair;
 import com.cryptoexchange.trading.domain.TradingPairStatus;
 import com.cryptoexchange.trading.dto.OrderResponse;
 import com.cryptoexchange.trading.dto.PlaceOrderRequest;
+import com.cryptoexchange.trading.metrics.TradingMetrics;
 import com.cryptoexchange.trading.repository.OrderRepository;
 import com.cryptoexchange.trading.repository.OutboxEventRepository;
 import com.cryptoexchange.trading.repository.TradingPairRepository;
@@ -31,6 +32,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -60,6 +62,7 @@ public class OrderPlacementService {
     private final TransactionTemplate transactionTemplate;
     private final ObjectMapper objectMapper;
     private final Tracer tracer;
+    private final TradingMetrics tradingMetrics;
 
     public OrderPlacementService(
             TradingPairRepository tradingPairRepository,
@@ -69,7 +72,8 @@ public class OrderPlacementService {
             PriceProtectionService priceProtectionService,
             TransactionTemplate transactionTemplate,
             ObjectMapper objectMapper,
-            Optional<Tracer> tracer) {
+            Optional<Tracer> tracer,
+            TradingMetrics tradingMetrics) {
         this.tradingPairRepository = tradingPairRepository;
         this.orderRepository = orderRepository;
         this.outboxEventRepository = outboxEventRepository;
@@ -78,6 +82,8 @@ public class OrderPlacementService {
         this.transactionTemplate = transactionTemplate;
         this.objectMapper = objectMapper.copy();
         this.tracer = tracer.orElse(null);
+        this.tradingMetrics =
+                Objects.requireNonNull(tradingMetrics, "tradingMetrics must not be null");
     }
 
     /**
@@ -136,6 +142,7 @@ public class OrderPlacementService {
                         traceId,
                         reserveRequest);
         OrderEntity savedOrder = persistOrderAndOutbox(context);
+        tradingMetrics.recordOrderCreated(symbol, request.side(), request.type());
         return OrderResponse.from(savedOrder);
     }
 

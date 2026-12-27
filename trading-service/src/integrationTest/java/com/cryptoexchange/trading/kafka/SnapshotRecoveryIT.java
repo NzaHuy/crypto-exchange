@@ -14,6 +14,7 @@ import com.cryptoexchange.trading.AbstractTradingIT;
 import com.cryptoexchange.trading.engine.EngineLifecycleState;
 import com.cryptoexchange.trading.engine.MatchingEngine;
 import com.cryptoexchange.trading.health.EngineReadinessIndicator;
+import com.cryptoexchange.trading.metrics.TradingMetrics;
 import com.cryptoexchange.trading.repository.TradingPairRepository;
 import com.cryptoexchange.trading.snapshot.MatchingEngineSnapshot;
 import com.cryptoexchange.trading.snapshot.SnapshotService;
@@ -225,6 +226,7 @@ class SnapshotRecoveryIT extends AbstractTradingIT {
                             kafkaTemplate,
                             tradingPairRepository,
                             consumerFactory,
+                            new TradingMetrics(Optional.empty()),
                             100L,
                             Duration.ofSeconds(5),
                             10_000);

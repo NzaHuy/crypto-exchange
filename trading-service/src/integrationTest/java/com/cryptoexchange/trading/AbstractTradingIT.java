@@ -3,6 +3,9 @@ package com.cryptoexchange.trading;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
 import org.junit.jupiter.api.AfterAll;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -37,7 +40,7 @@ public abstract class AbstractTradingIT {
 
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) {
-        if (isPortReachable(5432)) {
+        if (isLocalTradingDbReachable()) {
             log.info("Local PostgreSQL reachable on port 5432. Reusing local trading_db instance.");
             registry.add(
                     "spring.datasource.url", () -> "jdbc:postgresql://localhost:5432/trading_db");
@@ -86,6 +89,21 @@ public abstract class AbstractTradingIT {
         }
         if (redisContainer != null) {
             redisContainer.stop();
+        }
+    }
+
+    private static boolean isLocalTradingDbReachable() {
+        if (!isPortReachable(5432)) {
+            return false;
+        }
+        String user = System.getenv().getOrDefault("POSTGRES_USER", "crypto_admin");
+        String password = System.getenv().getOrDefault("POSTGRES_PASSWORD", "crypto_secret");
+        try (Connection ignored =
+                DriverManager.getConnection(
+                        "jdbc:postgresql://localhost:5432/trading_db", user, password)) {
+            return true;
+        } catch (SQLException ex) {
+            return false;
         }
     }
 

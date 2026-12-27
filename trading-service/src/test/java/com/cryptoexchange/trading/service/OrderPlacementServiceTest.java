@@ -35,11 +35,14 @@ import com.cryptoexchange.trading.domain.TradingPair;
 import com.cryptoexchange.trading.domain.TradingPairStatus;
 import com.cryptoexchange.trading.dto.OrderResponse;
 import com.cryptoexchange.trading.dto.PlaceOrderRequest;
+import com.cryptoexchange.trading.metrics.TradingMetrics;
 import com.cryptoexchange.trading.repository.OrderRepository;
 import com.cryptoexchange.trading.repository.OutboxEventRepository;
 import com.cryptoexchange.trading.repository.TradingPairRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.micrometer.tracing.Span;
 import io.micrometer.tracing.TraceContext;
 import io.micrometer.tracing.Tracer;
@@ -72,12 +75,16 @@ class OrderPlacementServiceTest {
     @Mock private TransactionTemplate transactionTemplate;
 
     private ObjectMapper objectMapper;
+    private SimpleMeterRegistry meterRegistry;
+    private TradingMetrics tradingMetrics;
     private OrderPlacementService service;
     private TradingPair btcUsdt;
 
     @BeforeEach
     void setUp() {
         objectMapper = new ObjectMapper().registerModule(new JavaTimeModule());
+        meterRegistry = new SimpleMeterRegistry();
+        tradingMetrics = new TradingMetrics(Optional.of(meterRegistry));
         service =
                 new OrderPlacementService(
                         tradingPairRepository,
@@ -87,7 +94,8 @@ class OrderPlacementServiceTest {
                         priceProtectionService,
                         transactionTemplate,
                         objectMapper,
-                        Optional.empty());
+                        Optional.empty(),
+                        tradingMetrics);
         btcUsdt = createTradingPair("BTC_USDT", "BTC", "USDT", TradingPairStatus.TRADING);
 
         lenient()
@@ -773,7 +781,8 @@ class OrderPlacementServiceTest {
                         priceProtectionService,
                         transactionTemplate,
                         objectMapper,
-                        Optional.of(tracer));
+                        Optional.of(tracer),
+                        tradingMetrics);
 
         when(tradingPairRepository.findBySymbol("BTC_USDT")).thenReturn(Optional.of(btcUsdt));
         when(walletClient.reserve(any()))
@@ -804,6 +813,59 @@ class OrderPlacementServiceTest {
         verify(outboxEventRepository).save(outboxCaptor.capture());
         assertThat(outboxCaptor.getValue().getTraceparent())
                 .isEqualTo("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01");
+    }
+
+    @Test
+    @DisplayName("placeOrder increments trading.orders.created counter after persistence commits")
+    void placeOrderIncrementsOrdersCreatedCounterAfterCommit() {
+        when(tradingPairRepository.findBySymbol("BTC_USDT")).thenReturn(Optional.of(btcUsdt));
+
+        PlaceOrderRequest request =
+                new PlaceOrderRequest(
+                        "BTC_USDT",
+                        OrderSide.BUY,
+                        OrderType.LIMIT,
+                        new BigDecimal("0.50000"),
+                        new BigDecimal("50000.00"),
+                        null,
+                        TimeInForce.GTC,
+                        null);
+
+        service.placeOrder(USER_ID, request, TRACE_ID);
+
+        Counter counter =
+                meterRegistry
+                        .find(TradingMetrics.METRIC_ORDERS_CREATED)
+                        .tag("symbol", "BTC_USDT")
+                        .tag("side", "BUY")
+                        .tag("type", "LIMIT")
+                        .counter();
+        assertThat(counter).isNotNull();
+        assertThat(counter.count()).isEqualTo(1.0);
+    }
+
+    @Test
+    @DisplayName("placeOrder does not increment orders created counter when persistence fails")
+    void placeOrderDoesNotIncrementOrdersCreatedCounterOnPersistenceFailure() {
+        when(tradingPairRepository.findBySymbol("BTC_USDT")).thenReturn(Optional.of(btcUsdt));
+        when(orderRepository.saveAndFlush(any(OrderEntity.class)))
+                .thenThrow(new RuntimeException("DB unavailable"));
+
+        PlaceOrderRequest request =
+                new PlaceOrderRequest(
+                        "BTC_USDT",
+                        OrderSide.SELL,
+                        OrderType.LIMIT,
+                        new BigDecimal("0.50000"),
+                        new BigDecimal("50000.00"),
+                        null,
+                        TimeInForce.GTC,
+                        null);
+
+        assertThatThrownBy(() -> service.placeOrder(USER_ID, request, TRACE_ID))
+                .isInstanceOf(RuntimeException.class);
+
+        assertThat(meterRegistry.find(TradingMetrics.METRIC_ORDERS_CREATED).counter()).isNull();
     }
 
     private void assertErrorCode(PlaceOrderRequest request, ErrorCode expected) {
