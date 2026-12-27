@@ -14,7 +14,7 @@ import com.cryptoexchange.common.enums.OrderSide;
 import com.cryptoexchange.common.exception.ResourceNotFoundException;
 import com.cryptoexchange.common.model.Symbol;
 import com.cryptoexchange.marketdata.dto.response.TradeResponse;
-import com.cryptoexchange.marketdata.exception.MarketDataExceptionHandler;
+import com.cryptoexchange.marketdata.exception.GlobalExceptionHandler;
 import com.cryptoexchange.marketdata.service.TradeQueryService;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -30,7 +30,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
 @WebMvcTest(controllers = TradeController.class)
-@Import(MarketDataExceptionHandler.class)
+@Import(GlobalExceptionHandler.class)
 class TradeControllerTest {
 
     @Autowired private MockMvc mockMvc;

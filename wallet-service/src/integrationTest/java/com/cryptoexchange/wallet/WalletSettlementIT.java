@@ -25,6 +25,8 @@ import com.cryptoexchange.wallet.dto.DepositRequest;
 import com.cryptoexchange.wallet.service.SettlementService;
 import com.cryptoexchange.wallet.service.WalletService;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
@@ -35,18 +37,24 @@ import java.util.concurrent.TimeUnit;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.AdminClientConfig;
 import org.apache.kafka.clients.admin.NewTopic;
+import org.apache.kafka.clients.consumer.ConsumerConfig;
+import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.clients.producer.RecordMetadata;
 import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.serialization.ByteArrayDeserializer;
+import org.apache.kafka.common.serialization.ByteArraySerializer;
+import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.kafka.support.KafkaHeaders;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -64,6 +72,7 @@ class WalletSettlementIT extends AbstractWalletIT {
     @Autowired private WalletService wallet;
     @Autowired private SettlementService settlement;
     @Autowired private ObjectMapper mapper;
+    @Autowired private MeterRegistry meterRegistry;
 
     @DynamicPropertySource
     static void configureKafka(DynamicPropertyRegistry registry) throws Exception {
@@ -73,7 +82,17 @@ class WalletSettlementIT extends AbstractWalletIT {
                             List.of(
                                     new NewTopic(KafkaTopicConstants.TRADES, PARTITIONS, (short) 1),
                                     new NewTopic(
+                                            KafkaTopicConstants.dltTopic(
+                                                    KafkaTopicConstants.TRADES),
+                                            PARTITIONS,
+                                            (short) 1),
+                                    new NewTopic(
                                             KafkaTopicConstants.ORDER_EVENTS,
+                                            PARTITIONS,
+                                            (short) 1),
+                                    new NewTopic(
+                                            KafkaTopicConstants.dltTopic(
+                                                    KafkaTopicConstants.ORDER_EVENTS),
                                             PARTITIONS,
                                             (short) 1)))
                     .all()
@@ -436,6 +455,84 @@ class WalletSettlementIT extends AbstractWalletIT {
                                 Integer.class,
                                 trade.eventId().toString()))
                 .isZero();
+    }
+
+    @Test
+    void routesMalformedNonUtf8PayloadImmediatelyToDltWithHeadersAndMetric() throws Exception {
+        byte[] poisonBytes = new byte[] {(byte) 0xff, (byte) 0xfe, '{', 'x'};
+        RecordMetadata sent;
+        try (KafkaProducer<String, byte[]> rawProducer =
+                new KafkaProducer<>(
+                        Map.of(
+                                ProducerConfig.BOOTSTRAP_SERVERS_CONFIG,
+                                KAFKA.getBootstrapServers()),
+                        new StringSerializer(),
+                        new ByteArraySerializer())) {
+            sent =
+                    rawProducer
+                            .send(
+                                    new ProducerRecord<>(
+                                            KafkaTopicConstants.TRADES,
+                                            SYMBOL.value(),
+                                            poisonBytes))
+                            .get(10, TimeUnit.SECONDS);
+        }
+
+        awaitHandled(sent);
+
+        try (KafkaConsumer<String, byte[]> deadLetters =
+                new KafkaConsumer<>(
+                        Map.of(
+                                ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG,
+                                        KAFKA.getBootstrapServers(),
+                                ConsumerConfig.GROUP_ID_CONFIG, "wallet-settlement-it-dlt",
+                                ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest"),
+                        new StringDeserializer(),
+                        new ByteArrayDeserializer())) {
+            deadLetters.subscribe(
+                    List.of(KafkaTopicConstants.dltTopic(KafkaTopicConstants.TRADES)));
+            await().pollInSameThread()
+                    .atMost(Duration.ofSeconds(10))
+                    .untilAsserted(
+                            () ->
+                                    assertThat(deadLetters.poll(Duration.ofMillis(300)))
+                                            .anySatisfy(
+                                                    record -> {
+                                                        assertThat(record.key())
+                                                                .isEqualTo(SYMBOL.value());
+                                                        assertThat(record.partition())
+                                                                .isEqualTo(sent.partition());
+                                                        assertThat(record.value())
+                                                                .isEqualTo(poisonBytes);
+                                                        assertThat(
+                                                                        record.headers()
+                                                                                .lastHeader(
+                                                                                        KafkaHeaders
+                                                                                                .DLT_ORIGINAL_TOPIC))
+                                                                .isNotNull();
+                                                        assertThat(
+                                                                        record.headers()
+                                                                                .lastHeader(
+                                                                                        KafkaHeaders
+                                                                                                .DLT_ORIGINAL_CONSUMER_GROUP))
+                                                                .isNotNull();
+                                                    }));
+        }
+
+        await().atMost(Duration.ofSeconds(5))
+                .untilAsserted(
+                        () -> {
+                            Counter counter =
+                                    meterRegistry
+                                            .find("kafka.dlt.published")
+                                            .tags(
+                                                    "topic", KafkaTopicConstants.TRADES,
+                                                    "consumer_group",
+                                                            SettlementService.CONSUMER_GROUP)
+                                            .counter();
+                            assertThat(counter).isNotNull();
+                            assertThat(counter.count()).isGreaterThanOrEqualTo(1.0);
+                        });
     }
 
     private void fundOrder(UUID user, UUID order, String asset, String amount) {

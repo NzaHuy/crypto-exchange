@@ -25,6 +25,7 @@ import com.cryptoexchange.trading.config.SecurityConfig;
 import com.cryptoexchange.trading.dto.OrderResponse;
 import com.cryptoexchange.trading.dto.PlaceOrderRequest;
 import com.cryptoexchange.trading.security.Http401AuthenticationEntryPoint;
+import com.cryptoexchange.trading.security.Http403AccessDeniedHandler;
 import com.cryptoexchange.trading.service.OrderCancellationService;
 import com.cryptoexchange.trading.service.OrderPlacementService;
 import java.math.BigDecimal;
@@ -40,7 +41,11 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
 @WebMvcTest(OrderController.class)
-@Import({SecurityConfig.class, Http401AuthenticationEntryPoint.class})
+@Import({
+    SecurityConfig.class,
+    Http401AuthenticationEntryPoint.class,
+    Http403AccessDeniedHandler.class
+})
 class OrderControllerTest {
 
     private static final UUID USER_ID = UUID.fromString("01930000-0000-7000-8000-000000000101");

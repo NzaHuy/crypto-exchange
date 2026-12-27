@@ -76,4 +76,29 @@ class ErrorResponseRendererTest {
         ApiErrorResponse apiError = objectMapper.readValue(responseBody, ApiErrorResponse.class);
         assertThat(apiError.traceId()).isEqualTo(exchange.getRequest().getId());
     }
+
+    @Test
+    @DisplayName("Should sanitize unsafe X-Trace-Id and fall back to traceparent")
+    void shouldSanitizeUnsafeTraceIdAndUseTraceparent() throws Exception {
+        String traceId = "4bf92f3577b34da6a3ce929d0e0e4736";
+        MockServerWebExchange exchange =
+                MockServerWebExchange.from(
+                        MockServerHttpRequest.get("/api/v1/test")
+                                .header(HeaderConstants.X_TRACE_ID, "unsafe;header")
+                                .header(
+                                        HeaderConstants.TRACEPARENT,
+                                        "00-" + traceId + "-00f067aa0ba902b7-01")
+                                .build());
+
+        renderer.render(
+                        exchange,
+                        HttpStatus.BAD_REQUEST,
+                        ErrorCode.INVALID_INPUT,
+                        "Invalid request")
+                .block();
+
+        String responseBody = exchange.getResponse().getBodyAsString().block();
+        ApiErrorResponse apiError = objectMapper.readValue(responseBody, ApiErrorResponse.class);
+        assertThat(apiError.traceId()).isEqualTo(traceId);
+    }
 }

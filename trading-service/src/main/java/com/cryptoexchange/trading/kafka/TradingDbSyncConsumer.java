@@ -27,6 +27,9 @@ public class TradingDbSyncConsumer {
             containerFactory = "tradingDbSyncKafkaListenerContainerFactory",
             autoStartup = "${trading.kafka.db-sync.auto-startup:true}")
     public void onMessage(ConsumerRecord<String, byte[]> record) throws IOException {
+        if (record.value() == null) {
+            throw new IllegalArgumentException("Null payload on topic " + record.topic());
+        }
         DomainEvent event = objectMapper.readValue(record.value(), DomainEvent.class);
         if (event == null
                 || (event instanceof TradeExecutedEvent)

@@ -3,6 +3,7 @@ package com.cryptoexchange.gateway.error;
 import com.cryptoexchange.common.constant.HeaderConstants;
 import com.cryptoexchange.common.enums.ErrorCode;
 import com.cryptoexchange.common.response.ApiErrorResponse;
+import com.cryptoexchange.common.util.TraceIdUtils;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
@@ -112,13 +113,23 @@ public class ErrorResponseRenderer {
      * @return non-null trace identifier
      */
     public String resolveTraceId(ServerWebExchange exchange) {
-        String traceId = exchange.getRequest().getHeaders().getFirst(HeaderConstants.X_TRACE_ID);
-        if (traceId != null && !traceId.isBlank()) {
-            return traceId;
+        String sanitized =
+                TraceIdUtils.sanitize(
+                        exchange.getRequest().getHeaders().getFirst(HeaderConstants.X_TRACE_ID));
+        if (sanitized != null) {
+            return sanitized;
         }
-        traceId = exchange.getResponse().getHeaders().getFirst(HeaderConstants.X_TRACE_ID);
-        if (traceId != null && !traceId.isBlank()) {
-            return traceId;
+        sanitized =
+                TraceIdUtils.sanitize(
+                        exchange.getResponse().getHeaders().getFirst(HeaderConstants.X_TRACE_ID));
+        if (sanitized != null) {
+            return sanitized;
+        }
+        String traceparent =
+                TraceIdUtils.extractFromTraceparent(
+                        exchange.getRequest().getHeaders().getFirst(HeaderConstants.TRACEPARENT));
+        if (traceparent != null) {
+            return traceparent;
         }
         return exchange.getRequest().getId();
     }

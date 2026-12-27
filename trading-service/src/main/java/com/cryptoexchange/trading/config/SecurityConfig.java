@@ -1,6 +1,7 @@
 package com.cryptoexchange.trading.config;
 
 import com.cryptoexchange.trading.security.Http401AuthenticationEntryPoint;
+import com.cryptoexchange.trading.security.Http403AccessDeniedHandler;
 import com.cryptoexchange.trading.security.InternalAuthenticationFilter;
 import com.cryptoexchange.trading.security.SecurityConstants;
 import org.springframework.context.annotation.Bean;
@@ -19,9 +20,13 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 public class SecurityConfig {
 
     private final Http401AuthenticationEntryPoint authenticationEntryPoint;
+    private final Http403AccessDeniedHandler accessDeniedHandler;
 
-    public SecurityConfig(Http401AuthenticationEntryPoint authenticationEntryPoint) {
+    public SecurityConfig(
+            Http401AuthenticationEntryPoint authenticationEntryPoint,
+            Http403AccessDeniedHandler accessDeniedHandler) {
         this.authenticationEntryPoint = authenticationEntryPoint;
+        this.accessDeniedHandler = accessDeniedHandler;
     }
 
     @Bean
@@ -31,7 +36,10 @@ public class SecurityConfig {
                 .sessionManagement(
                         session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .exceptionHandling(
-                        exception -> exception.authenticationEntryPoint(authenticationEntryPoint))
+                        exception ->
+                                exception
+                                        .authenticationEntryPoint(authenticationEntryPoint)
+                                        .accessDeniedHandler(accessDeniedHandler))
                 .addFilterBefore(
                         new InternalAuthenticationFilter(authenticationEntryPoint),
                         UsernamePasswordAuthenticationFilter.class)

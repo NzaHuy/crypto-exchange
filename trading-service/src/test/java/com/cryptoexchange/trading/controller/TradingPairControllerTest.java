@@ -13,6 +13,7 @@ import com.cryptoexchange.trading.config.SecurityConfig;
 import com.cryptoexchange.trading.domain.TradingPairStatus;
 import com.cryptoexchange.trading.dto.TradingPairResponse;
 import com.cryptoexchange.trading.security.Http401AuthenticationEntryPoint;
+import com.cryptoexchange.trading.security.Http403AccessDeniedHandler;
 import com.cryptoexchange.trading.service.TradingPairService;
 import java.math.BigDecimal;
 import java.util.Collections;
@@ -28,7 +29,11 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
 @WebMvcTest(TradingPairController.class)
-@Import({SecurityConfig.class, Http401AuthenticationEntryPoint.class})
+@Import({
+    SecurityConfig.class,
+    Http401AuthenticationEntryPoint.class,
+    Http403AccessDeniedHandler.class
+})
 class TradingPairControllerTest {
 
     @Autowired private MockMvc mockMvc;

@@ -1,19 +1,20 @@
 package com.cryptoexchange.auth.exception;
 
-import com.cryptoexchange.common.constant.HeaderConstants;
+import com.cryptoexchange.auth.security.TraceIdResolver;
 import com.cryptoexchange.common.enums.ErrorCode;
 import com.cryptoexchange.common.exception.BusinessException;
 import com.cryptoexchange.common.exception.DuplicateResourceException;
 import com.cryptoexchange.common.response.ApiErrorResponse;
 import com.cryptoexchange.common.response.ValidationError;
+import com.cryptoexchange.common.util.SensitiveFieldMasker;
 import io.micrometer.tracing.Tracer;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.ConstraintViolation;
+import jakarta.validation.ConstraintViolationException;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.UUID;
-import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -21,10 +22,17 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.validation.FieldError;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.NoHandlerFoundException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 /**
  * Global exception handler translating application errors into standardized RFC 7807 problem
@@ -34,28 +42,14 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 public class GlobalExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
-    private static final String SENSITIVE_MASK = "[PROTECTED]";
     private static final String SQLSTATE_UNIQUE_VIOLATION = "23505";
     private static final String SQLSTATE_NOT_NULL_VIOLATION = "23502";
     private static final String SQLSTATE_CHECK_VIOLATION = "23514";
-    private static final Pattern SAFE_TRACE_ID_PATTERN = Pattern.compile("^[a-zA-Z0-9_-]{1,64}$");
 
     private final ObjectProvider<Tracer> tracerProvider;
 
     public GlobalExceptionHandler(ObjectProvider<Tracer> tracerProvider) {
         this.tracerProvider = tracerProvider;
-    }
-
-    private static boolean isSensitiveField(String fieldName) {
-        if (fieldName == null) {
-            return false;
-        }
-        String lower = fieldName.toLowerCase(Locale.ROOT);
-        return lower.contains("password")
-                || lower.contains("secret")
-                || lower.contains("token")
-                || lower.contains("totp")
-                || lower.contains("backupcode");
     }
 
     /** Translates bean validation failures into HTTP 400 with masked sensitive credentials. */
@@ -64,10 +58,9 @@ public class GlobalExceptionHandler {
             MethodArgumentNotValidException ex, HttpServletRequest request) {
         List<ValidationError> errors = new ArrayList<>();
         for (FieldError fieldError : ex.getBindingResult().getFieldErrors()) {
-            Object rejectedValue = fieldError.getRejectedValue();
-            if (isSensitiveField(fieldError.getField())) {
-                rejectedValue = SENSITIVE_MASK;
-            }
+            Object rejectedValue =
+                    SensitiveFieldMasker.maskIfSensitive(
+                            fieldError.getField(), fieldError.getRejectedValue());
             errors.add(
                     new ValidationError(
                             fieldError.getField(), fieldError.getDefaultMessage(), rejectedValue));
@@ -81,6 +74,52 @@ public class GlobalExceptionHandler {
                 errors);
     }
 
+    /** Translates method-level constraint violations into HTTP 400 with masked credentials. */
+    @ExceptionHandler(ConstraintViolationException.class)
+    public ResponseEntity<ApiErrorResponse> handleConstraintViolation(
+            ConstraintViolationException ex, HttpServletRequest request) {
+        List<ValidationError> errors = new ArrayList<>();
+        for (ConstraintViolation<?> violation : ex.getConstraintViolations()) {
+            String field = violation.getPropertyPath().toString();
+            int lastDot = field.lastIndexOf('.');
+            if (lastDot >= 0 && lastDot + 1 < field.length()) {
+                field = field.substring(lastDot + 1);
+            }
+            Object rejectedValue =
+                    SensitiveFieldMasker.maskIfSensitive(field, violation.getInvalidValue());
+            errors.add(new ValidationError(field, violation.getMessage(), rejectedValue));
+        }
+
+        return buildErrorResponse(
+                HttpStatus.BAD_REQUEST,
+                ErrorCode.INVALID_INPUT,
+                "Validation failed",
+                request,
+                errors);
+    }
+
+    /** Translates missing required query parameters into HTTP 400. */
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    public ResponseEntity<ApiErrorResponse> handleMissingParameter(
+            MissingServletRequestParameterException ex, HttpServletRequest request) {
+        String message =
+                "Required query parameter '%s' is missing".formatted(ex.getParameterName());
+        return buildErrorResponse(
+                HttpStatus.BAD_REQUEST, ErrorCode.INVALID_INPUT, message, request, List.of());
+    }
+
+    /** Translates path variable or query parameter type mismatches into HTTP 400. */
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ApiErrorResponse> handleTypeMismatch(
+            MethodArgumentTypeMismatchException ex, HttpServletRequest request) {
+        return buildErrorResponse(
+                HttpStatus.BAD_REQUEST,
+                ErrorCode.INVALID_INPUT,
+                "Invalid parameter value for: " + ex.getName(),
+                request,
+                List.of());
+    }
+
     /** Translates unreadable HTTP message bodies into HTTP 400. */
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<ApiErrorResponse> handleUnreadableMessage(
@@ -89,6 +128,66 @@ public class GlobalExceptionHandler {
                 HttpStatus.BAD_REQUEST,
                 ErrorCode.INVALID_INPUT,
                 "Malformed or unreadable request body",
+                request,
+                List.of());
+    }
+
+    /** Translates illegal argument exceptions into HTTP 400. */
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseEntity<ApiErrorResponse> handleIllegalArgument(
+            IllegalArgumentException ex, HttpServletRequest request) {
+        return buildErrorResponse(
+                HttpStatus.BAD_REQUEST,
+                ErrorCode.INVALID_INPUT,
+                ex.getMessage(),
+                request,
+                List.of());
+    }
+
+    /** Translates method-level access denials into HTTP 403. */
+    @ExceptionHandler(AccessDeniedException.class)
+    public ResponseEntity<ApiErrorResponse> handleAccessDenied(
+            AccessDeniedException ex, HttpServletRequest request) {
+        return buildErrorResponse(
+                HttpStatus.FORBIDDEN,
+                ErrorCode.FORBIDDEN,
+                ErrorCode.FORBIDDEN.getDefaultMessage(),
+                request,
+                List.of());
+    }
+
+    /** Translates unknown routes and missing static resources into HTTP 404. */
+    @ExceptionHandler({NoResourceFoundException.class, NoHandlerFoundException.class})
+    public ResponseEntity<ApiErrorResponse> handleNotFound(
+            Exception ex, HttpServletRequest request) {
+        return buildErrorResponse(
+                HttpStatus.NOT_FOUND,
+                ErrorCode.RESOURCE_NOT_FOUND,
+                ErrorCode.RESOURCE_NOT_FOUND.getDefaultMessage(),
+                request,
+                List.of());
+    }
+
+    /** Translates unsupported HTTP methods into HTTP 405. */
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<ApiErrorResponse> handleMethodNotSupported(
+            HttpRequestMethodNotSupportedException ex, HttpServletRequest request) {
+        return buildErrorResponse(
+                HttpStatus.METHOD_NOT_ALLOWED,
+                ErrorCode.METHOD_NOT_ALLOWED,
+                ErrorCode.METHOD_NOT_ALLOWED.getDefaultMessage(),
+                request,
+                List.of());
+    }
+
+    /** Translates unsupported request media types into HTTP 415. */
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<ApiErrorResponse> handleMediaTypeNotSupported(
+            HttpMediaTypeNotSupportedException ex, HttpServletRequest request) {
+        return buildErrorResponse(
+                HttpStatus.UNSUPPORTED_MEDIA_TYPE,
+                ErrorCode.UNSUPPORTED_MEDIA_TYPE,
+                ErrorCode.UNSUPPORTED_MEDIA_TYPE.getDefaultMessage(),
                 request,
                 List.of());
     }
@@ -117,18 +216,18 @@ public class GlobalExceptionHandler {
                                 ? sqlEx.getMessage().toLowerCase(Locale.ROOT)
                                 : "";
                 String conflictMessage = "User with this email or username already exists";
+                ErrorCode code = ErrorCode.USER_ALREADY_EXISTS;
                 if (message.contains("users_email_key")) {
                     conflictMessage = "User with this email already exists";
                 } else if (message.contains("idx_users_username_lower")
                         || message.contains("users_username_key")) {
                     conflictMessage = "User with this username already exists";
+                } else if (!message.contains("users")) {
+                    code = ErrorCode.DUPLICATE_RESOURCE;
+                    conflictMessage = ErrorCode.DUPLICATE_RESOURCE.getDefaultMessage();
                 }
                 return buildErrorResponse(
-                        HttpStatus.CONFLICT,
-                        ErrorCode.USER_ALREADY_EXISTS,
-                        conflictMessage,
-                        request,
-                        List.of());
+                        HttpStatus.CONFLICT, code, conflictMessage, request, List.of());
             }
             if (SQLSTATE_CHECK_VIOLATION.equals(sqlState)
                     || SQLSTATE_NOT_NULL_VIOLATION.equals(sqlState)) {
@@ -167,7 +266,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiErrorResponse> handleGeneralException(
             Exception ex, HttpServletRequest request) {
-        String traceId = resolveTraceId(request);
+        String traceId = TraceIdResolver.resolveTraceId(request, tracerProvider);
         log.error(
                 "Unhandled exception processing request {} [traceId={}]",
                 request.getRequestURI(),
@@ -177,7 +276,7 @@ public class GlobalExceptionHandler {
         return buildErrorResponse(
                 HttpStatus.INTERNAL_SERVER_ERROR,
                 ErrorCode.INTERNAL_SERVER_ERROR,
-                "An internal server error occurred",
+                ErrorCode.INTERNAL_SERVER_ERROR.getDefaultMessage(),
                 request,
                 List.of());
     }
@@ -188,46 +287,17 @@ public class GlobalExceptionHandler {
             String message,
             HttpServletRequest request,
             List<ValidationError> errors) {
-        String traceId = resolveTraceId(request);
+        String traceId = TraceIdResolver.resolveTraceId(request, tracerProvider);
+        String resolvedMessage =
+                (message != null && !message.isBlank()) ? message : errorCode.getDefaultMessage();
         ApiErrorResponse body =
                 ApiErrorResponse.of(
                         status.value(),
                         errorCode.name(),
-                        message,
+                        resolvedMessage,
                         request.getRequestURI(),
                         traceId,
                         errors != null ? errors : List.of());
         return ResponseEntity.status(status).body(body);
-    }
-
-    private String resolveTraceId(HttpServletRequest request) {
-        String incomingTrace = request.getHeader(HeaderConstants.X_TRACE_ID);
-        if (incomingTrace != null && !incomingTrace.isBlank()) {
-            String trimmed = incomingTrace.trim();
-            if (SAFE_TRACE_ID_PATTERN.matcher(trimmed).matches()) {
-                return trimmed;
-            }
-        }
-        String spanTraceId = extractSpanTraceId();
-        if (spanTraceId != null) {
-            return spanTraceId;
-        }
-        String traceparent = request.getHeader(HeaderConstants.TRACEPARENT);
-        if (traceparent != null && traceparent.startsWith("00-") && traceparent.length() >= 35) {
-            return traceparent.substring(3, 35);
-        }
-        return UUID.randomUUID().toString().replace("-", "");
-    }
-
-    private String extractSpanTraceId() {
-        Tracer tracer = tracerProvider.getIfAvailable();
-        if (tracer == null) {
-            return null;
-        }
-        io.micrometer.tracing.Span currentSpan = tracer.currentSpan();
-        if (currentSpan == null) {
-            return null;
-        }
-        return currentSpan.context().traceId();
     }
 }

@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
+import com.cryptoexchange.common.constant.KafkaTopicConstants;
 import com.cryptoexchange.common.enums.CancellationReason;
 import com.cryptoexchange.common.enums.OrderSide;
 import com.cryptoexchange.common.enums.OrderStatus;
@@ -19,8 +20,10 @@ import com.cryptoexchange.wallet.service.SettlementService;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.UUID;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
@@ -118,11 +121,14 @@ class SettlementConsumerTest {
                         null);
 
         SettlementConsumer consumer = new SettlementConsumer(mapper, settlement);
-        consumer.onEvent(mapper.writeValueAsString(accepted));
+        consumer.onEvent(
+                record(KafkaTopicConstants.ORDER_EVENTS, mapper.writeValueAsBytes(accepted)));
         verifyNoInteractions(settlement);
-        consumer.onEvent(mapper.writeValueAsString(trade));
-        consumer.onEvent(mapper.writeValueAsString(cancel));
-        consumer.onEvent(mapper.writeValueAsString(expire));
+        consumer.onEvent(record(KafkaTopicConstants.TRADES, mapper.writeValueAsBytes(trade)));
+        consumer.onEvent(
+                record(KafkaTopicConstants.ORDER_EVENTS, mapper.writeValueAsBytes(cancel)));
+        consumer.onEvent(
+                record(KafkaTopicConstants.ORDER_EVENTS, mapper.writeValueAsBytes(expire)));
 
         verify(settlement).settle(trade);
         verify(settlement).terminate(cancel);
@@ -130,9 +136,36 @@ class SettlementConsumerTest {
     }
 
     @Test
-    void propagatesInvalidPayloadForKafkaRetry() {
+    void propagatesInvalidPayloadForImmediateDeadLetterRouting() {
         SettlementConsumer consumer = new SettlementConsumer(mapper, settlement);
-        assertThatThrownBy(() -> consumer.onEvent("{")).isInstanceOf(JsonProcessingException.class);
+        assertThatThrownBy(
+                        () ->
+                                consumer.onEvent(
+                                        record(
+                                                KafkaTopicConstants.TRADES,
+                                                "{".getBytes(StandardCharsets.UTF_8))))
+                .isInstanceOf(JsonProcessingException.class);
         verifyNoInteractions(settlement);
+    }
+
+    @Test
+    void rejectsNullPayloadAndNullJsonLiteral() {
+        SettlementConsumer consumer = new SettlementConsumer(mapper, settlement);
+        assertThatThrownBy(() -> consumer.onEvent(record(KafkaTopicConstants.TRADES, null)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Null payload");
+        assertThatThrownBy(
+                        () ->
+                                consumer.onEvent(
+                                        record(
+                                                KafkaTopicConstants.TRADES,
+                                                "null".getBytes(StandardCharsets.UTF_8))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Null event");
+        verifyNoInteractions(settlement);
+    }
+
+    private static ConsumerRecord<String, byte[]> record(String topic, byte[] value) {
+        return new ConsumerRecord<>(topic, 0, 0L, SYMBOL.value(), value);
     }
 }

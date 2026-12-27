@@ -352,7 +352,7 @@ market-data-service/src/main/java/com/cryptoexchange/marketdata/
 │   ├── ReferenceTicker.java
 │   └── ReferenceTrade.java
 ├── exception/
-│   ├── MarketDataExceptionHandler.java    # RFC 7807 problem details handler
+│   ├── GlobalExceptionHandler.java    # RFC 7807 problem details handler
 │   └── ServiceUnavailableException.java   # Cold start 503 exception
 ├── port/
 │   ├── CompositeMarketDataStreamListener.java # Fan-out multi-listener dispatcher

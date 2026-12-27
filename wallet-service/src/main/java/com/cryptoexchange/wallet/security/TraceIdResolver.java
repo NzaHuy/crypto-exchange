@@ -1,31 +1,20 @@
 package com.cryptoexchange.wallet.security;
 
 import com.cryptoexchange.common.constant.HeaderConstants;
+import com.cryptoexchange.common.util.TraceIdUtils;
 import io.micrometer.tracing.Span;
 import io.micrometer.tracing.Tracer;
 import jakarta.servlet.http.HttpServletRequest;
-import java.util.UUID;
-import java.util.regex.Pattern;
 import org.springframework.beans.factory.ObjectProvider;
 
 /** Utility for extracting or generating distributed trace identifiers across HTTP boundaries. */
 public final class TraceIdResolver {
 
-    private static final Pattern SAFE_TRACE_ID_PATTERN = Pattern.compile("^[a-zA-Z0-9_-]{1,64}$");
-
     private TraceIdResolver() {}
 
     /**
-     * Resolves the distributed trace ID for an incoming HTTP request.
-     *
-     * <p>Resolution precedence:
-     *
-     * <ol>
-     *   <li>X-Trace-Id header (if alphanumeric and within length limits)
-     *   <li>Active Micrometer Tracer current span context
-     *   <li>W3C traceparent header (extracting the 32-hex trace ID)
-     *   <li>Random UUID fallback (without hyphens)
-     * </ol>
+     * Resolves the distributed trace ID for an incoming HTTP request, caching the resolved value as
+     * a request attribute so logs and response bodies share the same identifier.
      *
      * @param request current HTTP request
      * @param tracerProvider provider for distributed tracer
@@ -33,26 +22,38 @@ public final class TraceIdResolver {
      */
     public static String resolveTraceId(
             HttpServletRequest request, ObjectProvider<Tracer> tracerProvider) {
-        String incomingTrace = request.getHeader(HeaderConstants.X_TRACE_ID);
-        if (incomingTrace != null && !incomingTrace.isBlank()) {
-            String trimmed = incomingTrace.trim();
-            if (SAFE_TRACE_ID_PATTERN.matcher(trimmed).matches()) {
-                return trimmed;
-            }
+        Object cached = request.getAttribute(HeaderConstants.X_TRACE_ID);
+        if (cached instanceof String s && !s.isBlank()) {
+            return s;
         }
-        if (tracerProvider != null) {
-            Tracer tracer = tracerProvider.getIfAvailable();
-            if (tracer != null) {
-                Span currentSpan = tracer.currentSpan();
-                if (currentSpan != null) {
-                    return currentSpan.context().traceId();
-                }
-            }
+        String resolved = TraceIdUtils.sanitize(request.getHeader(HeaderConstants.X_TRACE_ID));
+        if (resolved == null) {
+            resolved = extractSpanTraceId(tracerProvider);
         }
-        String traceparent = request.getHeader(HeaderConstants.TRACEPARENT);
-        if (traceparent != null && traceparent.startsWith("00-") && traceparent.length() >= 35) {
-            return traceparent.substring(3, 35);
+        if (resolved == null) {
+            resolved =
+                    TraceIdUtils.extractFromTraceparent(
+                            request.getHeader(HeaderConstants.TRACEPARENT));
         }
-        return UUID.randomUUID().toString().replace("-", "");
+        if (resolved == null) {
+            resolved = TraceIdUtils.randomTraceId();
+        }
+        request.setAttribute(HeaderConstants.X_TRACE_ID, resolved);
+        return resolved;
+    }
+
+    private static String extractSpanTraceId(ObjectProvider<Tracer> tracerProvider) {
+        if (tracerProvider == null) {
+            return null;
+        }
+        Tracer tracer = tracerProvider.getIfAvailable();
+        if (tracer == null) {
+            return null;
+        }
+        Span currentSpan = tracer.currentSpan();
+        if (currentSpan == null) {
+            return null;
+        }
+        return currentSpan.context().traceId();
     }
 }
