@@ -19,7 +19,7 @@ import com.cryptoexchange.common.event.DomainEvent;
 import com.cryptoexchange.common.event.OrderCancelledEvent;
 import com.cryptoexchange.common.model.Symbol;
 import com.cryptoexchange.common.response.ApiResponse;
-import com.cryptoexchange.trading.engine.EngineLifecycleState;
+import com.cryptoexchange.trading.kafka.KafkaListenerTestSupport;
 import com.cryptoexchange.trading.kafka.OrderCommandConsumer;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
@@ -55,6 +55,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -81,6 +82,7 @@ class OrderCancellationIT extends AbstractTradingIT {
     @Autowired private ObjectMapper objectMapper;
     @Autowired private StringRedisTemplate stringRedisTemplate;
     @Autowired private OrderCommandConsumer orderCommandConsumer;
+    @Autowired private KafkaListenerEndpointRegistry listenerEndpointRegistry;
 
     private final List<UUID> createdUsers = new ArrayList<>();
 
@@ -146,11 +148,9 @@ class OrderCancellationIT extends AbstractTradingIT {
     void setUp() {
         createdUsers.clear();
         seedTickerReferencePrice("BTC_USDT", "50000.00", Instant.now().toEpochMilli());
-        await().atMost(Duration.ofSeconds(15))
-                .untilAsserted(
-                        () ->
-                                assertThat(orderCommandConsumer.getState())
-                                        .isEqualTo(EngineLifecycleState.ACTIVE));
+        KafkaListenerTestSupport.awaitMatchingEngineReady(
+                listenerEndpointRegistry, orderCommandConsumer, PARTITION_COUNT);
+        KafkaListenerTestSupport.awaitDbSyncReady(listenerEndpointRegistry, 2, PARTITION_COUNT);
     }
 
     @AfterEach
