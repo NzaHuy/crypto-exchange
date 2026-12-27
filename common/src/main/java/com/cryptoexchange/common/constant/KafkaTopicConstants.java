@@ -15,6 +15,9 @@ public final class KafkaTopicConstants {
     /** Market data ticks including real-time ticker and candlestick updates. */
     public static final String MARKET_DATA_TICKS = "marketdata.ticks";
 
+    /** Authoritative post-commit balance update events emitted by wallet service. */
+    public static final String BALANCE_EVENTS = "wallet.balance-events";
+
     /** Standard suffix appended to topic names for Dead Letter Topics (DLT/DLQ). */
     public static final String DLT_SUFFIX = ".DLT";
 

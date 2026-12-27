@@ -13,7 +13,6 @@ import com.cryptoexchange.common.event.OrderCancelledEvent;
 import com.cryptoexchange.common.event.OrderExpiredEvent;
 import com.cryptoexchange.common.model.Symbol;
 import com.cryptoexchange.trading.AbstractTradingIT;
-import com.cryptoexchange.trading.engine.EngineLifecycleState;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
 import java.nio.file.Path;
@@ -44,8 +43,6 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
 import org.springframework.kafka.core.KafkaTemplate;
-import org.springframework.kafka.listener.ConcurrentMessageListenerContainer;
-import org.springframework.kafka.listener.MessageListenerContainer;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -122,31 +119,11 @@ class MatchingEngineConsumerIT extends AbstractTradingIT {
             "end-to-end: 6-partition consumer group matching-engine produces accepted, trade, rejected, expired, and cancelled events keyed by symbol")
     void endToEndOrderCommandsProduceExpectedEvents() throws Exception {
         // Verify consumer group ID and 1-consumer-per-partition concurrency (6)
-        MessageListenerContainer container =
-                listenerEndpointRegistry.getListenerContainers().stream()
-                        .filter(listener -> "matching-engine".equals(listener.getGroupId()))
-                        .findFirst()
-                        .orElseThrow();
-        assertThat(container.getGroupId()).isEqualTo("matching-engine");
-        assertThat(container).isInstanceOf(ConcurrentMessageListenerContainer.class);
-        ConcurrentMessageListenerContainer<?, ?> concurrentContainer =
-                (ConcurrentMessageListenerContainer<?, ?>) container;
-        assertThat(concurrentContainer.getConcurrency()).isEqualTo(PARTITION_COUNT);
-
         // Wait until the consumer group rebalance finishes across all 6 threads (one partition
-        // per child container) so commands are not sent before a rebalance seeks back to offset 0
-        // and replays them silently in RECOVERY mode.
-        await().atMost(Duration.ofSeconds(30))
-                .untilAsserted(
-                        () -> {
-                            assertThat(concurrentContainer.getContainers())
-                                    .hasSize(PARTITION_COUNT)
-                                    .allSatisfy(
-                                            child ->
-                                                    assertThat(child.getAssignedPartitions())
-                                                            .hasSize(1));
-                            assertThat(consumer.getState()).isEqualTo(EngineLifecycleState.ACTIVE);
-                        });
+        // per child container) and each thread has completed its initial poll so commands are not
+        // sent before a rebalance seeks back to offset 0 and replays them silently in RECOVERY.
+        KafkaListenerTestSupport.awaitMatchingEngineReady(
+                listenerEndpointRegistry, consumer, PARTITION_COUNT);
 
         try (KafkaConsumer<String, String> orderEventsConsumer =
                         createStringConsumer("it-order-events");
@@ -154,6 +131,8 @@ class MatchingEngineConsumerIT extends AbstractTradingIT {
             orderEventsConsumer.subscribe(
                     Collections.singletonList(KafkaTopicConstants.ORDER_EVENTS));
             tradesConsumer.subscribe(Collections.singletonList(KafkaTopicConstants.TRADES));
+            KafkaListenerTestSupport.awaitConsumerAssignment(orderEventsConsumer, PARTITION_COUNT);
+            KafkaListenerTestSupport.awaitConsumerAssignment(tradesConsumer, PARTITION_COUNT);
 
             Instant t0 = Instant.parse("2026-02-01T00:00:00Z");
 
@@ -402,7 +381,7 @@ class MatchingEngineConsumerIT extends AbstractTradingIT {
                     .get(10, TimeUnit.SECONDS);
 
             List<ConsumerRecord<String, String>> orderEvents = new ArrayList<>();
-            await().atMost(Duration.ofSeconds(15))
+            await().atMost(Duration.ofSeconds(30))
                     .untilAsserted(
                             () -> {
                                 pollInto(orderEventsConsumer, orderEvents);

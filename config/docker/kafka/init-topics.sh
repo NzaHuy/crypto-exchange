@@ -41,6 +41,7 @@ EDA_TOPICS=(
     "trading.order-events"
     "trading.trades"
     "marketdata.ticks"
+    "wallet.balance-events"
 )
 
 for topic in "${EDA_TOPICS[@]}"; do
@@ -48,4 +49,4 @@ for topic in "${EDA_TOPICS[@]}"; do
     create_topic "${topic}.DLT"
 done
 
-echo "==> All 7 Kafka domain and DLT topics initialized successfully."
+echo "==> All 9 Kafka domain and DLT topics initialized successfully."

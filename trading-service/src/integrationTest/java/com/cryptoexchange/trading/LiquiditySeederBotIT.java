@@ -12,7 +12,7 @@ import com.cryptoexchange.common.response.ApiResponse;
 import com.cryptoexchange.common.util.FixedPoint;
 import com.cryptoexchange.trading.config.LiquidityBotProperties;
 import com.cryptoexchange.trading.domain.OrderEntity;
-import com.cryptoexchange.trading.engine.EngineLifecycleState;
+import com.cryptoexchange.trading.kafka.KafkaListenerTestSupport;
 import com.cryptoexchange.trading.kafka.OrderCommandConsumer;
 import com.cryptoexchange.trading.orderbook.OrderBookDepth;
 import com.cryptoexchange.trading.repository.OrderRepository;
@@ -50,6 +50,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -79,6 +80,7 @@ class LiquiditySeederBotIT {
 
     @Autowired private LiquidityBotProperties botProperties;
     @Autowired private OrderCommandConsumer orderCommandConsumer;
+    @Autowired private KafkaListenerEndpointRegistry listenerEndpointRegistry;
     @Autowired private OrderRepository orderRepository;
     @Autowired private StringRedisTemplate stringRedisTemplate;
     @Autowired private JdbcTemplate jdbcTemplate;
@@ -236,8 +238,8 @@ class LiquiditySeederBotIT {
 
     @BeforeEach
     void waitForEngineReady() {
-        await().atMost(Duration.ofSeconds(15))
-                .until(() -> orderCommandConsumer.getState() == EngineLifecycleState.ACTIVE);
+        KafkaListenerTestSupport.awaitMatchingEngineReady(
+                listenerEndpointRegistry, orderCommandConsumer, PARTITION_COUNT);
     }
 
     @AfterEach

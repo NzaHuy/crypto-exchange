@@ -1,6 +1,7 @@
 package com.cryptoexchange.gateway.websocket.broadcast;
 
 import com.cryptoexchange.common.constant.KafkaTopicConstants;
+import com.cryptoexchange.common.event.BalanceUpdatedEvent;
 import com.cryptoexchange.common.event.CandleUpdateEvent;
 import com.cryptoexchange.common.event.DepthUpdateEvent;
 import com.cryptoexchange.common.event.DomainEvent;
@@ -11,12 +12,15 @@ import com.cryptoexchange.common.event.OrderRejectedEvent;
 import com.cryptoexchange.common.event.OrderTriggeredEvent;
 import com.cryptoexchange.common.event.TickerUpdateEvent;
 import com.cryptoexchange.common.event.TradeExecutedEvent;
+import com.cryptoexchange.common.event.TradeParticipant;
 import com.cryptoexchange.common.model.Symbol;
+import com.cryptoexchange.gateway.websocket.model.PrivateOrderPayload;
 import com.cryptoexchange.gateway.websocket.registry.WebSocketSubscriptionRegistry;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
@@ -60,9 +64,77 @@ public class WebSocketBroadcastConsumer {
             broadcastToSubscribers(
                     BinancePayloadMapper.toTradeStreams(trade.symbol()),
                     () -> BinancePayloadMapper.toTradePayload(trade));
+            broadcastTradeParticipant(trade, trade.maker(), true);
+            broadcastTradeParticipant(trade, trade.taker(), false);
         } else if (event != null) {
             logUnexpectedEvent(topic, event);
         }
+    }
+
+    /**
+     * Consumes order lifecycle events from Kafka topic {@code trading.order-events} and pushes
+     * user-scoped updates to authenticated sessions subscribed to {@code account@order}.
+     *
+     * @param payload raw JSON payload from Kafka
+     */
+    @KafkaListener(topics = KafkaTopicConstants.ORDER_EVENTS)
+    public void consumeOrderEvent(String payload) {
+        String topic = KafkaTopicConstants.ORDER_EVENTS;
+        switch (parseDomainEvent(topic, payload)) {
+            case null -> {}
+            case OrderAcceptedEvent accepted ->
+                    broadcastOrder(
+                            accepted.userId(), PrivatePayloadMapper.toOrderPayload(accepted));
+            case OrderTriggeredEvent triggered ->
+                    broadcastOrder(
+                            triggered.userId(), PrivatePayloadMapper.toOrderPayload(triggered));
+            case OrderCancelledEvent cancelled ->
+                    broadcastOrder(
+                            cancelled.userId(), PrivatePayloadMapper.toOrderPayload(cancelled));
+            case OrderExpiredEvent expired ->
+                    broadcastOrder(expired.userId(), PrivatePayloadMapper.toOrderPayload(expired));
+            case OrderRejectedEvent rejected ->
+                    broadcastOrder(
+                            rejected.userId(), PrivatePayloadMapper.toOrderPayload(rejected));
+            case TradeExecutedEvent e -> logUnexpectedEvent(topic, e);
+            case TickerUpdateEvent e -> logUnexpectedEvent(topic, e);
+            case CandleUpdateEvent e -> logUnexpectedEvent(topic, e);
+            case DepthUpdateEvent e -> logUnexpectedEvent(topic, e);
+            case BalanceUpdatedEvent e -> logUnexpectedEvent(topic, e);
+        }
+    }
+
+    /**
+     * Consumes authoritative post-commit balance updates from Kafka topic {@code
+     * wallet.balance-events} and pushes user-scoped snapshots to authenticated sessions subscribed
+     * to {@code account@balance}.
+     *
+     * @param payload raw JSON payload from Kafka
+     */
+    @KafkaListener(topics = KafkaTopicConstants.BALANCE_EVENTS)
+    public void consumeBalanceEvent(String payload) {
+        String topic = KafkaTopicConstants.BALANCE_EVENTS;
+        DomainEvent event = parseDomainEvent(topic, payload);
+        if (event instanceof BalanceUpdatedEvent balance) {
+            subscriptionRegistry.broadcastUser(
+                    balance.userId().toString(),
+                    PrivatePayloadMapper.ACCOUNT_BALANCE_STREAM,
+                    PrivatePayloadMapper.toBalancePayload(balance));
+        } else if (event != null) {
+            logUnexpectedEvent(topic, event);
+        }
+    }
+
+    private void broadcastTradeParticipant(
+            TradeExecutedEvent trade, TradeParticipant participant, boolean isMaker) {
+        broadcastOrder(
+                participant.userId(),
+                PrivatePayloadMapper.toOrderPayload(trade, participant, isMaker));
+    }
+
+    private void broadcastOrder(UUID userId, PrivateOrderPayload payload) {
+        subscriptionRegistry.broadcastUser(
+                userId.toString(), PrivatePayloadMapper.ACCOUNT_ORDER_STREAM, payload);
     }
 
     /**
@@ -90,6 +162,7 @@ public class WebSocketBroadcastConsumer {
             case OrderRejectedEvent e -> logUnexpectedEvent(topic, e);
             case OrderExpiredEvent e -> logUnexpectedEvent(topic, e);
             case OrderTriggeredEvent e -> logUnexpectedEvent(topic, e);
+            case BalanceUpdatedEvent e -> logUnexpectedEvent(topic, e);
         }
     }
 

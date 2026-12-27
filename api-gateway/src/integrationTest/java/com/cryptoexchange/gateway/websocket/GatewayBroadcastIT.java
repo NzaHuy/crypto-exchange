@@ -3,12 +3,23 @@ package com.cryptoexchange.gateway.websocket;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.cryptoexchange.common.constant.KafkaTopicConstants;
+import com.cryptoexchange.common.enums.BalanceUpdateReason;
+import com.cryptoexchange.common.enums.CancellationReason;
 import com.cryptoexchange.common.enums.CandleInterval;
+import com.cryptoexchange.common.enums.ErrorCode;
 import com.cryptoexchange.common.enums.OrderSide;
 import com.cryptoexchange.common.enums.OrderStatus;
+import com.cryptoexchange.common.enums.OrderType;
+import com.cryptoexchange.common.enums.TimeInForce;
+import com.cryptoexchange.common.event.BalanceUpdatedEvent;
 import com.cryptoexchange.common.event.CandleUpdateEvent;
 import com.cryptoexchange.common.event.DepthUpdateEvent;
 import com.cryptoexchange.common.event.DomainEvent;
+import com.cryptoexchange.common.event.OrderAcceptedEvent;
+import com.cryptoexchange.common.event.OrderCancelledEvent;
+import com.cryptoexchange.common.event.OrderExpiredEvent;
+import com.cryptoexchange.common.event.OrderRejectedEvent;
+import com.cryptoexchange.common.event.OrderTriggeredEvent;
 import com.cryptoexchange.common.event.TickerUpdateEvent;
 import com.cryptoexchange.common.event.TradeExecutedEvent;
 import com.cryptoexchange.common.event.TradeParticipant;
@@ -23,6 +34,7 @@ import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
@@ -80,6 +92,22 @@ class GatewayBroadcastIT {
         @Bean
         NewTopic marketDataTicksTopic() {
             return TopicBuilder.name(KafkaTopicConstants.MARKET_DATA_TICKS)
+                    .partitions(1)
+                    .replicas(1)
+                    .build();
+        }
+
+        @Bean
+        NewTopic orderEventsTopic() {
+            return TopicBuilder.name(KafkaTopicConstants.ORDER_EVENTS)
+                    .partitions(1)
+                    .replicas(1)
+                    .build();
+        }
+
+        @Bean
+        NewTopic balanceEventsTopic() {
+            return TopicBuilder.name(KafkaTopicConstants.BALANCE_EVENTS)
                     .partitions(1)
                     .replicas(1)
                     .build();
@@ -324,6 +352,298 @@ class GatewayBroadcastIT {
         }
     }
 
+    @Test
+    @DisplayName(
+            "Should isolate account@order and account@balance updates to the authenticated owner"
+                    + " and cover full order lifecycle")
+    void privateStreams_shouldDeliverOnlyAuthenticatedUsersOwnOrderAndBalanceUpdates()
+            throws Exception {
+        UUID userA = UUID.randomUUID();
+        UUID userB = UUID.randomUUID();
+        Instant expiry = Instant.now().plusSeconds(300);
+        String tokenA =
+                TestJwtUtils.createToken(
+                        testKeyPair.getPrivate(),
+                        userA.toString(),
+                        "ROLE_USER",
+                        "crypto-exchange",
+                        expiry);
+        String tokenB =
+                TestJwtUtils.createToken(
+                        testKeyPair.getPrivate(),
+                        userB.toString(),
+                        "ROLE_USER",
+                        "crypto-exchange",
+                        expiry);
+
+        try (TestWebSocketClientSession wsA = new TestWebSocketClientSession(client, wsUri);
+                TestWebSocketClientSession wsB = new TestWebSocketClientSession(client, wsUri);
+                TestWebSocketClientSession wsAnon = new TestWebSocketClientSession(client, wsUri)) {
+            authenticate(wsA, tokenA, 1);
+            authenticate(wsB, tokenB, 2);
+
+            subscribePrivate(wsA, 3);
+            subscribePrivate(wsB, 4);
+
+            // Unauthenticated client cannot subscribe to private streams
+            wsAnon.send(
+                    """
+                    {"method":"SUBSCRIBE","params":["account@order","account@balance"],"id":5}
+                    """);
+            JsonNode anonErr = objectMapper.readTree(wsAnon.receive(5));
+            assertThat(anonErr.get("error").get("code").asInt()).isEqualTo(-32001);
+
+            UUID orderA = UUID.randomUUID();
+            UUID orderB = UUID.randomUUID();
+            Instant now = Instant.ofEpochMilli(1700000500000L);
+
+            publishEvent(
+                    KafkaTopicConstants.ORDER_EVENTS,
+                    "BTC_USDT",
+                    new OrderAcceptedEvent(
+                            UUID.randomUUID(),
+                            now,
+                            "trace-a",
+                            orderA,
+                            userA,
+                            "cid-a",
+                            Symbol.of("BTC_USDT"),
+                            OrderSide.BUY,
+                            OrderType.LIMIT,
+                            new BigDecimal("65000.00"),
+                            new BigDecimal("0.20"),
+                            TimeInForce.GTC,
+                            null,
+                            OrderStatus.NEW));
+
+            publishEvent(
+                    KafkaTopicConstants.ORDER_EVENTS,
+                    "BTC_USDT",
+                    new OrderTriggeredEvent(
+                            UUID.randomUUID(),
+                            now,
+                            "trace-a-trg",
+                            orderA,
+                            userA,
+                            "cid-a",
+                            Symbol.of("BTC_USDT"),
+                            OrderSide.BUY,
+                            new BigDecimal("65000.00"),
+                            new BigDecimal("0.20"),
+                            TimeInForce.GTC,
+                            new BigDecimal("64800.00"),
+                            OrderStatus.TRIGGERED));
+
+            publishEvent(
+                    KafkaTopicConstants.TRADES,
+                    "BTC_USDT",
+                    new TradeExecutedEvent(
+                            UUID.randomUUID(),
+                            now,
+                            "trace-trade",
+                            UUID.randomUUID(),
+                            "BTC_USDT",
+                            new BigDecimal("65000.00"),
+                            new BigDecimal("0.20"),
+                            101L,
+                            new TradeParticipant(
+                                    orderA,
+                                    userA,
+                                    OrderSide.BUY,
+                                    new BigDecimal("0.00020000"),
+                                    "BTC",
+                                    OrderStatus.FILLED,
+                                    new BigDecimal("0.20"),
+                                    new BigDecimal("65000.00"),
+                                    BigDecimal.ZERO),
+                            new TradeParticipant(
+                                    orderB,
+                                    userB,
+                                    OrderSide.SELL,
+                                    new BigDecimal("13.00000000"),
+                                    "USDT",
+                                    OrderStatus.FILLED,
+                                    new BigDecimal("0.20"),
+                                    new BigDecimal("65000.00"),
+                                    BigDecimal.ZERO)));
+
+            publishEvent(
+                    KafkaTopicConstants.ORDER_EVENTS,
+                    "BTC_USDT",
+                    new OrderCancelledEvent(
+                            UUID.randomUUID(),
+                            now,
+                            null,
+                            orderA,
+                            userA,
+                            Symbol.of("BTC_USDT"),
+                            OrderSide.BUY,
+                            new BigDecimal("65000.00"),
+                            new BigDecimal("0.10"),
+                            new BigDecimal("6500.00"),
+                            CancellationReason.USER_REQUESTED,
+                            new BigDecimal("0.10")));
+
+            publishEvent(
+                    KafkaTopicConstants.ORDER_EVENTS,
+                    "BTC_USDT",
+                    new OrderExpiredEvent(
+                            UUID.randomUUID(),
+                            now,
+                            null,
+                            orderA,
+                            userA,
+                            Symbol.of("BTC_USDT"),
+                            OrderSide.BUY,
+                            null,
+                            new BigDecimal("0.05"),
+                            null,
+                            new BigDecimal("0.15")));
+
+            publishEvent(
+                    KafkaTopicConstants.ORDER_EVENTS,
+                    "BTC_USDT",
+                    new OrderRejectedEvent(
+                            UUID.randomUUID(),
+                            now,
+                            null,
+                            orderA,
+                            userA,
+                            "BTC_USDT",
+                            OrderSide.BUY,
+                            new BigDecimal("65000.00"),
+                            new BigDecimal("0.20"),
+                            new BigDecimal("13000.00"),
+                            ErrorCode.INVALID_INPUT,
+                            "FOK rejected"));
+
+            publishEvent(
+                    KafkaTopicConstants.BALANCE_EVENTS,
+                    userA.toString(),
+                    new BalanceUpdatedEvent(
+                            UUID.randomUUID(),
+                            now,
+                            "trace-bal-a",
+                            userA,
+                            BalanceUpdateReason.TRADE_SETTLEMENT,
+                            "trade-101",
+                            List.of(
+                                    BalanceUpdatedEvent.BalanceSnapshot.of(
+                                            "USDT",
+                                            new BigDecimal("9500.00000000"),
+                                            BigDecimal.ZERO),
+                                    BalanceUpdatedEvent.BalanceSnapshot.of(
+                                            "BTC",
+                                            new BigDecimal("0.19980000"),
+                                            BigDecimal.ZERO))));
+
+            // User A receives all 6 order lifecycle updates + 1 balance update
+            List<String> receivedOrderTypesA = new ArrayList<>();
+            JsonNode balanceMsgA = null;
+            for (int i = 0; i < 7; i++) {
+                JsonNode msg = objectMapper.readTree(wsA.receive(10));
+                String stream = msg.get("stream").asText();
+                JsonNode data = msg.get("data");
+                assertThat(data.has("userId")).isFalse();
+                assertThat(data.toString()).doesNotContain(userB.toString());
+                assertThat(data.toString()).doesNotContain(orderB.toString());
+                if ("account@order".equals(stream)) {
+                    receivedOrderTypesA.add(data.get("eventType").asText());
+                    assertThat(data.get("orderId").asText()).isEqualTo(orderA.toString());
+                } else {
+                    assertThat(stream).isEqualTo("account@balance");
+                    balanceMsgA = data;
+                }
+            }
+            assertThat(receivedOrderTypesA)
+                    .containsExactlyInAnyOrder(
+                            "ORDER_ACCEPTED",
+                            "ORDER_TRIGGERED",
+                            "ORDER_TRADE",
+                            "ORDER_CANCELLED",
+                            "ORDER_EXPIRED",
+                            "ORDER_REJECTED");
+            assertThat(balanceMsgA).isNotNull();
+            assertThat(balanceMsgA.get("reason").asText()).isEqualTo("TRADE_SETTLEMENT");
+            assertThat(balanceMsgA.get("balances")).hasSize(2);
+
+            // User B receives ONLY its own ORDER_TRADE message (isMaker=false) and nothing else
+            JsonNode msgB = objectMapper.readTree(wsB.receive(10));
+            assertThat(msgB.get("stream").asText()).isEqualTo("account@order");
+            JsonNode dataB = msgB.get("data");
+            assertThat(dataB.get("eventType").asText()).isEqualTo("ORDER_TRADE");
+            assertThat(dataB.get("orderId").asText()).isEqualTo(orderB.toString());
+            assertThat(dataB.get("isMaker").asBoolean()).isFalse();
+            assertThat(dataB.toString()).doesNotContain(userA.toString());
+            assertThat(dataB.toString()).doesNotContain(orderA.toString());
+            assertThat(wsB.receive(1)).isNull();
+            assertThat(wsAnon.receive(1)).isNull();
+        }
+    }
+
+    @Test
+    @DisplayName("Should stop delivering private updates and emit SESSION_EXPIRED once JWT expires")
+    void expiredSession_shouldNotReceivePrivateUpdatesAndEmitSessionExpired() throws Exception {
+        UUID user = UUID.randomUUID();
+        Instant shortExpiry = Instant.now().plusSeconds(2);
+        String token =
+                TestJwtUtils.createToken(
+                        testKeyPair.getPrivate(),
+                        user.toString(),
+                        "ROLE_USER",
+                        "crypto-exchange",
+                        shortExpiry);
+
+        try (TestWebSocketClientSession ws = new TestWebSocketClientSession(client, wsUri)) {
+            authenticate(ws, token, 1);
+            subscribePrivate(ws, 2);
+
+            Thread.sleep(2300);
+
+            publishEvent(
+                    KafkaTopicConstants.BALANCE_EVENTS,
+                    user.toString(),
+                    new BalanceUpdatedEvent(
+                            UUID.randomUUID(),
+                            Instant.now(),
+                            "trace-exp",
+                            user,
+                            BalanceUpdateReason.DEPOSIT,
+                            "tx-exp",
+                            List.of(
+                                    BalanceUpdatedEvent.BalanceSnapshot.of(
+                                            "USDT",
+                                            new BigDecimal("500.00000000"),
+                                            BigDecimal.ZERO))));
+
+            JsonNode expiredMsg = objectMapper.readTree(ws.receive(10));
+            assertThat(expiredMsg.get("stream").asText()).isEqualTo("account@auth");
+            assertThat(expiredMsg.get("data").get("event").asText()).isEqualTo("SESSION_EXPIRED");
+            assertThat(ws.receive(1)).isNull();
+        }
+    }
+
+    private void authenticate(TestWebSocketClientSession ws, String jwt, int id) throws Exception {
+        ws.send(String.format("{\"method\":\"AUTH\",\"params\":[\"%s\"],\"id\":%d}", jwt, id));
+        JsonNode ack = objectMapper.readTree(ws.receive(5));
+        assertThat(ack.get("result").get("authenticated").asBoolean()).isTrue();
+    }
+
+    private void subscribePrivate(TestWebSocketClientSession ws, int id) throws Exception {
+        ws.send(
+                String.format(
+                        "{\"method\":\"SUBSCRIBE\",\"params\":[\"account@order\",\"account@balance\"],\"id\":%d}",
+                        id));
+        JsonNode ack = objectMapper.readTree(ws.receive(5));
+        assertThat(ack.get("result").isNull()).isTrue();
+    }
+
+    private void publishEvent(String topic, String key, DomainEvent event) throws Exception {
+        kafkaTemplate
+                .send(topic, key, objectMapper.writeValueAsString(event))
+                .get(10, TimeUnit.SECONDS);
+    }
+
     private void assertDepthUpdate(String message, long expectedUpdateId) throws Exception {
         assertThat(message).isNotNull();
         JsonNode root = objectMapper.readTree(message);
@@ -400,7 +720,7 @@ class GatewayBroadcastIT {
     private static void awaitKafkaConsumersReady(KafkaListenerEndpointRegistry registry)
             throws InterruptedException {
         Collection<MessageListenerContainer> containers = registry.getListenerContainers();
-        assertThat(containers).hasSize(2);
+        assertThat(containers).hasSize(4);
         assertThat(containers)
                 .extracting(MessageListenerContainer::getGroupId)
                 .containsOnly(containers.iterator().next().getGroupId());

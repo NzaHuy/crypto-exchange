@@ -9,6 +9,7 @@ import static com.cryptoexchange.wallet.domain.LedgerEntryType.HOLD_RELEASE;
 import static com.cryptoexchange.wallet.domain.LedgerEntryType.TRADE_CREDIT;
 import static java.math.BigDecimal.ZERO;
 
+import com.cryptoexchange.common.enums.BalanceUpdateReason;
 import com.cryptoexchange.common.enums.OrderSide;
 import com.cryptoexchange.common.enums.OrderStatus;
 import com.cryptoexchange.common.event.OrderCancelledEvent;
@@ -26,11 +27,13 @@ import com.cryptoexchange.wallet.domain.LedgerEntry;
 import com.cryptoexchange.wallet.domain.LedgerEntryType;
 import com.cryptoexchange.wallet.domain.LedgerSourceType;
 import com.cryptoexchange.wallet.domain.OrderSettlement;
+import com.cryptoexchange.wallet.kafka.BalanceEventPublisher;
 import com.cryptoexchange.wallet.repository.WalletRepository;
 import com.github.f4b6a3.uuid.UuidCreator;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -53,9 +56,12 @@ public class SettlementService {
             Comparator.comparing(BalanceAccount::userId).thenComparing(BalanceAccount::asset);
 
     private final WalletRepository repository;
+    private final BalanceEventPublisher balanceEventPublisher;
 
-    public SettlementService(WalletRepository repository) {
+    public SettlementService(
+            WalletRepository repository, BalanceEventPublisher balanceEventPublisher) {
         this.repository = repository;
+        this.balanceEventPublisher = balanceEventPublisher;
     }
 
     @Transactional
@@ -102,6 +108,7 @@ public class SettlementService {
         Journal journal = new Journal(ids, trade.tradeId());
         applyFill(journal, buyOrder, buyer, buyerReceive, quantity, notional, quantity);
         applyFill(journal, sellOrder, seller, sellerReceive, quantity, quantity, notional);
+        journal.publish(BalanceUpdateReason.TRADE_SETTLEMENT, trade.tradeId().toString());
     }
 
     @Transactional
@@ -147,6 +154,8 @@ public class SettlementService {
                         order.id(),
                         new OrderSettlement(
                                 progress.filledQuantity(), progress.holdDebited(), null, true));
+                journal.publish(
+                        BalanceUpdateReason.ORDER_TERMINATION_RELEASE, order.id().toString());
             }
             return;
         }
@@ -168,6 +177,7 @@ public class SettlementService {
         repository.saveOrderSettlement(
                 order.id(),
                 new OrderSettlement(progress.filledQuantity(), progress.holdDebited(), target));
+        journal.publish(BalanceUpdateReason.ORDER_TERMINATION_RELEASE, order.id().toString());
     }
 
     private void applyFill(
@@ -349,6 +359,7 @@ public class SettlementService {
         private final Map<BalanceAccount, UUID> ids;
         private final UUID tradeId;
         private final Instant postedAt = Instant.now();
+        private final List<Balance> updatedBalances = new ArrayList<>();
 
         private Journal(Map<BalanceAccount, UUID> ids, UUID tradeId) {
             this.ids = ids;
@@ -399,6 +410,7 @@ public class SettlementService {
             }
             Balance balance =
                     repository.adjustLockedAccount(ids.get(account), availableDelta, lockedDelta);
+            updatedBalances.add(balance);
             repository.insertLedgerEntry(
                     new LedgerEntry(
                             UuidCreator.getTimeOrderedEpoch(),
@@ -413,6 +425,11 @@ public class SettlementService {
                             sourceId.toString(),
                             null,
                             postedAt));
+        }
+
+        private void publish(BalanceUpdateReason reason, String referenceId) {
+            balanceEventPublisher.publishGroupedAfterCommit(
+                    reason, referenceId, updatedBalances, postedAt);
         }
     }
 }
