@@ -23,6 +23,8 @@ mockwebserver = "4.12.0"
 uuidCreator = "5.3.7"
 springdoc = "2.6.0"
 swaggerAnnotations = "2.2.22"
+# Pinned strictly to 0.10.0 (last Spring Boot 3.x release; 0.10.1+ targets Spring Boot 4.2.0)
+scalar = "0.10.0"
 
 [libraries]
 uuid-creator = { module = "com.github.f4b6a3:uuid-creator", version.ref = "uuidCreator" }
@@ -69,6 +71,7 @@ micrometer-context-propagation = { module = "io.micrometer:context-propagation" 
 wiremock = { module = "org.wiremock:wiremock-standalone", version.ref = "wiremock" }
 springdoc-openapi-starter-webmvc-api = { module = "org.springdoc:springdoc-openapi-starter-webmvc-api", version.ref = "springdoc" }
 swagger-annotations-jakarta = { module = "io.swagger.core.v3:swagger-annotations-jakarta", version.ref = "swaggerAnnotations" }
+scalar-webflux = { module = "com.scalar.maven:scalar-webflux", version.ref = "scalar" }
 
 [bundles]
 testing = ["assertj-core", "junit-jupiter"]

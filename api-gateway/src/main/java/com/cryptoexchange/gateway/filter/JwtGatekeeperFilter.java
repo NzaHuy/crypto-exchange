@@ -2,6 +2,8 @@ package com.cryptoexchange.gateway.filter;
 
 import com.cryptoexchange.common.constant.HeaderConstants;
 import com.cryptoexchange.common.enums.ErrorCode;
+import com.cryptoexchange.gateway.config.ApiDocsPaths;
+import com.cryptoexchange.gateway.config.GatewayApiDocsProperties;
 import com.cryptoexchange.gateway.config.GatewaySecurityProperties;
 import com.cryptoexchange.gateway.error.ErrorResponseRenderer;
 import com.cryptoexchange.gateway.security.GatewayJwtClaims;
@@ -38,13 +40,16 @@ public class JwtGatekeeperFilter implements WebFilter, Ordered {
 
     private final GatewayJwtValidator jwtValidator;
     private final List<PathPattern> publicPathPatterns;
+    private final boolean apiDocsEnabled;
     private final ErrorResponseRenderer errorResponseRenderer;
 
     public JwtGatekeeperFilter(
             GatewayJwtValidator jwtValidator,
             GatewaySecurityProperties securityProperties,
+            GatewayApiDocsProperties apiDocsProperties,
             ErrorResponseRenderer errorResponseRenderer) {
         this.jwtValidator = jwtValidator;
+        this.apiDocsEnabled = apiDocsProperties != null && apiDocsProperties.enabled();
         this.errorResponseRenderer = errorResponseRenderer;
         List<String> endpoints =
                 securityProperties != null && securityProperties.publicEndpoints() != null
@@ -75,6 +80,13 @@ public class JwtGatekeeperFilter implements WebFilter, Ordered {
             if (pattern.matches(pathContainer)) {
                 return chain.filter(exchange);
             }
+        }
+
+        // 3b. Bypass exact GET API documentation endpoints only when API docs are enabled
+        if (apiDocsEnabled
+                && HttpMethod.GET.equals(exchange.getRequest().getMethod())
+                && ApiDocsPaths.PUBLIC_GET_PATHS.contains(canonicalPath)) {
+            return chain.filter(exchange);
         }
 
         // 4. Verify Authorization header format

@@ -11,6 +11,7 @@ dependencies {
     implementation(libs.findLibrary("micrometer-context-propagation").get())
     implementation(libs.findBundle("jjwt").get())
     implementation(libs.findLibrary("spring-kafka").get())
+    implementation(libs.findLibrary("scalar-webflux").get())
     testImplementation(libs.findLibrary("wiremock").get())
     testImplementation(libs.findLibrary("testcontainers").get())
     testImplementation(libs.findLibrary("testcontainers-junit-jupiter").get())

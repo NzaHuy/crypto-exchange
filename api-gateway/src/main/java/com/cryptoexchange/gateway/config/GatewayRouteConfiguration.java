@@ -16,6 +16,7 @@ import org.springframework.http.HttpMethod;
 /** Spring Cloud Gateway route definitions using RouteLocatorBuilder Java DSL. */
 @Configuration
 @EnableConfigurationProperties({
+    GatewayApiDocsProperties.class,
     GatewayRoutesProperties.class,
     GatewaySecurityProperties.class,
     GatewayRateLimitProperties.class

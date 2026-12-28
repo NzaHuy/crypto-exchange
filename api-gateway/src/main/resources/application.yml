@@ -72,6 +72,8 @@ management:
       endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:http://localhost:4318/v1/traces}
 
 gateway:
+  api-docs:
+    enabled: ${API_DOCS_ENABLED:false}
   routes:
     auth-service-url: ${AUTH_SERVICE_URL:http://auth-service:8081}
     trading-service-url: ${TRADING_SERVICE_URL:http://trading-service:8082}
@@ -125,3 +127,26 @@ jwt:
 
   public-key: ${AUTH_JWT_PUBLIC_KEY:}
   issuer: ${JWT_ISSUER:crypto-exchange}
+
+scalar:
+  enabled: ${gateway.api-docs.enabled:false}
+  actuator-enabled: false
+  path: /docs
+  page-title: Crypto Exchange API Documentation
+  with-default-fonts: false
+  telemetry: false
+  persist-auth: true
+  sources:
+    - title: Auth Service
+      slug: auth
+      url: /v3/api-docs/auth
+      default: true
+    - title: Trading Service
+      slug: trading
+      url: /v3/api-docs/trading
+    - title: Wallet Service
+      slug: wallet
+      url: /v3/api-docs/wallet
+    - title: Market Data Service
+      slug: market-data
+      url: /v3/api-docs/market-data
