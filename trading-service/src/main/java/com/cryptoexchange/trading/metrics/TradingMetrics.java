@@ -1,11 +1,12 @@
 package com.cryptoexchange.trading.metrics;
 
 import com.cryptoexchange.common.enums.OrderSide;
+import com.cryptoexchange.common.enums.OrderStatus;
 import com.cryptoexchange.common.enums.OrderType;
 import com.cryptoexchange.common.event.TradeExecutedEvent;
 import com.cryptoexchange.common.model.Symbol;
 import com.cryptoexchange.common.util.FixedPoint;
-import com.cryptoexchange.trading.orderbook.OrderBook;
+import com.cryptoexchange.trading.orderbook.OrderBookStats;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -24,8 +25,8 @@ import org.springframework.stereotype.Component;
  * <p>Exposes custom counters, timers, and lock-free order book gauges at {@code
  * /actuator/prometheus}. Counter names omit the {@code .total} suffix to match service conventions
  * while Prometheus automatically exports them with {@code _total}. Order book gauges read from an
- * immutable {@code volatile} snapshot updated on the matching engine thread so concurrent scrapes
- * never touch the non-thread-safe {@link OrderBook} structures.
+ * snapshots updated on the matching engine thread so concurrent scrapes never touch non-thread-safe
+ * order book structures.
  */
 @Component
 public class TradingMetrics {
@@ -43,7 +44,24 @@ public class TradingMetrics {
     public static final String TAG_MAKER_SIDE = "maker_side";
     public static final String TAG_RESULT = "result";
 
-    public static final String RESULT_ERROR = "ERROR";
+    /** Bounded set of {@code result} tag values for {@code trading.order.matching.duration}. */
+    public enum MatchOutcome {
+        PENDING_NEW,
+        NEW,
+        PARTIALLY_FILLED,
+        FILLED,
+        CANCELLED,
+        EXPIRED,
+        REJECTED,
+        UNTRIGGERED,
+        TRIGGERED,
+        ERROR;
+
+        public static MatchOutcome fromStatus(OrderStatus status) {
+            Objects.requireNonNull(status, "status must not be null");
+            return MatchOutcome.valueOf(status.name());
+        }
+    }
 
     private static final Duration[] MATCHING_DURATION_SLOS = {
         Duration.ofNanos(50_000L),
@@ -140,12 +158,12 @@ public class TradingMetrics {
     }
 
     /** Records pure in-memory order matching latency for a processed order command. */
-    public void recordMatchingDuration(Symbol symbol, String result, long durationNanos) {
-        if (meterRegistry == null || symbol == null || result == null) {
+    public void recordMatchingDuration(Symbol symbol, MatchOutcome outcome, long durationNanos) {
+        if (meterRegistry == null || symbol == null || outcome == null) {
             return;
         }
         long safeNanos = Math.max(0L, durationNanos);
-        MatchingDurationKey key = new MatchingDurationKey(symbol.value(), result);
+        MatchingDurationKey key = new MatchingDurationKey(symbol.value(), outcome.name());
         Timer timer =
                 matchingDurationTimers.computeIfAbsent(
                         key,
@@ -160,37 +178,22 @@ public class TradingMetrics {
     }
 
     /**
-     * Publishes an immutable lock-free snapshot of the order book's resting price-level depth and
-     * quote-asset bid-ask spread, lazily registering gauges for the symbol.
-     */
-    public void updateOrderBookMetrics(Symbol symbol, OrderBook orderBook) {
-        if (orderBook == null) {
-            return;
-        }
-        updateOrderBookMetrics(
-                symbol,
-                orderBook.bidLevelsCount(),
-                orderBook.askLevelsCount(),
-                orderBook.getBestBid(),
-                orderBook.getBestAsk());
-    }
-
-    /**
      * Publishes an immutable lock-free snapshot of resting price-level depth and quote-asset
-     * bid-ask spread using fixed-point 10^8 best bid/ask prices, lazily registering gauges for the
-     * symbol.
+     * bid-ask spread, lazily registering gauges for the symbol.
      */
-    public void updateOrderBookMetrics(
-            Symbol symbol, int bidLevels, int askLevels, long bestBid, long bestAsk) {
-        if (meterRegistry == null || symbol == null) {
+    public void updateOrderBookMetrics(Symbol symbol, OrderBookStats stats) {
+        if (meterRegistry == null || symbol == null || stats == null) {
             return;
         }
+        long bestBid = stats.bestBid();
+        long bestAsk = stats.bestAsk();
         double spread =
                 (bestBid > 0L && bestAsk > 0L && bestAsk >= bestBid)
                         ? ((double) (bestAsk - bestBid)) / FixedPoint.SCALE
                         : Double.NaN;
 
-        BookMetricsSnapshot snapshot = new BookMetricsSnapshot(bidLevels, askLevels, spread);
+        BookMetricsSnapshot snapshot =
+                new BookMetricsSnapshot(stats.bidLevels(), stats.askLevels(), spread);
         OrderBookGaugeState state =
                 orderBookGauges.computeIfAbsent(symbol, this::registerOrderBookGauges);
         state.update(snapshot);

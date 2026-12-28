@@ -103,9 +103,10 @@ class TradingMetricsTest {
         SimpleMeterRegistry registry = new SimpleMeterRegistry();
         TradingMetrics metrics = new TradingMetrics(Optional.of(registry));
 
-        metrics.recordMatchingDuration(BTC_USDT, OrderStatus.FILLED.name(), 250_000L);
-        metrics.recordMatchingDuration(BTC_USDT, OrderStatus.FILLED.name(), 750_000L);
-        metrics.recordMatchingDuration(BTC_USDT, TradingMetrics.RESULT_ERROR, -100L);
+        metrics.recordMatchingDuration(
+                BTC_USDT, TradingMetrics.MatchOutcome.fromStatus(OrderStatus.FILLED), 250_000L);
+        metrics.recordMatchingDuration(BTC_USDT, TradingMetrics.MatchOutcome.FILLED, 750_000L);
+        metrics.recordMatchingDuration(BTC_USDT, TradingMetrics.MatchOutcome.ERROR, -100L);
 
         Timer filledTimer =
                 registry.find(TradingMetrics.METRIC_MATCHING_DURATION)
@@ -134,7 +135,7 @@ class TradingMetricsTest {
         OrderBook book = new OrderBook(BTC_USDT);
 
         // Empty book: depth 0, spread NaN
-        metrics.updateOrderBookMetrics(BTC_USDT, book);
+        metrics.updateOrderBookMetrics(BTC_USDT, book.getStats());
 
         Gauge buyDepth =
                 registry.find(TradingMetrics.METRIC_ORDERBOOK_DEPTH)
@@ -162,7 +163,7 @@ class TradingMetricsTest {
         book.addRestingOrder(restingLimitOrder(1L, OrderSide.BUY, "49999.50", "1.0"));
         book.addRestingOrder(restingLimitOrder(2L, OrderSide.BUY, "49999.50", "2.0"));
         book.addRestingOrder(restingLimitOrder(3L, OrderSide.BUY, "49990.00", "0.5"));
-        metrics.updateOrderBookMetrics(BTC_USDT, book);
+        metrics.updateOrderBookMetrics(BTC_USDT, book.getStats());
 
         assertThat(buyDepth.value()).isEqualTo(2.0);
         assertThat(sellDepth.value()).isEqualTo(0.0);
@@ -170,7 +171,7 @@ class TradingMetricsTest {
 
         // Both sides populated: spread = 50000.25 - 49999.50 = 0.75
         book.addRestingOrder(restingLimitOrder(4L, OrderSide.SELL, "50000.25", "1.0"));
-        metrics.updateOrderBookMetrics(BTC_USDT, book);
+        metrics.updateOrderBookMetrics(BTC_USDT, book.getStats());
 
         assertThat(buyDepth.value()).isEqualTo(2.0);
         assertThat(sellDepth.value()).isEqualTo(1.0);
@@ -186,7 +187,7 @@ class TradingMetricsTest {
         book.addRestingOrder(restingLimitOrder(1L, ETH_USDT, OrderSide.BUY, "3000.00", "1.0"));
         book.addRestingOrder(restingLimitOrder(2L, ETH_USDT, OrderSide.SELL, "3001.50", "1.0"));
 
-        metrics.updateOrderBookMetrics(ETH_USDT, book);
+        metrics.updateOrderBookMetrics(ETH_USDT, book.getStats());
         assertThat(
                         registry.find(TradingMetrics.METRIC_ORDERBOOK_SPREAD)
                                 .tag("symbol", "ETH_USDT")
@@ -223,12 +224,12 @@ class TradingMetricsTest {
         metrics.recordOrderCreated(BTC_USDT, OrderSide.BUY, OrderType.LIMIT);
         metrics.recordTrade(
                 createTrade(BTC_USDT, "60000.00", "0.1", OrderSide.SELL, OrderSide.BUY));
-        metrics.recordMatchingDuration(BTC_USDT, OrderStatus.FILLED.name(), 200_000L);
+        metrics.recordMatchingDuration(BTC_USDT, TradingMetrics.MatchOutcome.FILLED, 200_000L);
 
         OrderBook book = new OrderBook(BTC_USDT);
         book.addRestingOrder(restingLimitOrder(1L, OrderSide.BUY, "59999.00", "1.0"));
         book.addRestingOrder(restingLimitOrder(2L, OrderSide.SELL, "60001.00", "1.0"));
-        metrics.updateOrderBookMetrics(BTC_USDT, book);
+        metrics.updateOrderBookMetrics(BTC_USDT, book.getStats());
 
         String scrape = registry.scrape();
 
@@ -256,8 +257,8 @@ class TradingMetricsTest {
         metrics.recordOrderCreated(BTC_USDT, OrderSide.BUY, OrderType.LIMIT);
         metrics.recordTrades(
                 List.of(createTrade(BTC_USDT, "50000.00", "0.1", OrderSide.SELL, OrderSide.BUY)));
-        metrics.recordMatchingDuration(BTC_USDT, OrderStatus.FILLED.name(), 100_000L);
-        metrics.updateOrderBookMetrics(BTC_USDT, book);
+        metrics.recordMatchingDuration(BTC_USDT, TradingMetrics.MatchOutcome.FILLED, 100_000L);
+        metrics.updateOrderBookMetrics(BTC_USDT, book.getStats());
         metrics.removeOrderBookMetrics(BTC_USDT);
     }
 

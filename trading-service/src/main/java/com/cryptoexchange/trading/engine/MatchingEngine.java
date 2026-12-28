@@ -12,6 +12,7 @@ import com.cryptoexchange.common.util.FixedPoint;
 import com.cryptoexchange.trading.orderbook.Order;
 import com.cryptoexchange.trading.orderbook.OrderBook;
 import com.cryptoexchange.trading.orderbook.OrderBookDepth;
+import com.cryptoexchange.trading.orderbook.OrderBookStats;
 import com.cryptoexchange.trading.orderbook.StopOrderBook;
 import com.cryptoexchange.trading.snapshot.MatchingEngineSnapshot;
 import com.cryptoexchange.trading.snapshot.RestingOrderDto;
@@ -234,24 +235,9 @@ public final class MatchingEngine {
         return orderBook.getDepth(maxLevels);
     }
 
-    /** Number of discrete resting bid price levels in the active order book. */
-    public int getBidLevelsCount() {
-        return orderBook.bidLevelsCount();
-    }
-
-    /** Number of discrete resting ask price levels in the active order book. */
-    public int getAskLevelsCount() {
-        return orderBook.askLevelsCount();
-    }
-
-    /** Best resting bid price in fixed-point 10^8 scale, or 0 if no bids rest on the book. */
-    public long getBestBid() {
-        return orderBook.getBestBid();
-    }
-
-    /** Best resting ask price in fixed-point 10^8 scale, or 0 if no asks rest on the book. */
-    public long getBestAsk() {
-        return orderBook.getBestAsk();
+    /** Captures an immutable summary of resting depth and top-of-book prices for metrics. */
+    public OrderBookStats getOrderBookStats() {
+        return orderBook.getStats();
     }
 
     StopOrderBook getStopOrderBook() {

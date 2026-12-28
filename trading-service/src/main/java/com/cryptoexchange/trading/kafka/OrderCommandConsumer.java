@@ -640,7 +640,7 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
                     if (buildEvents) {
                         tradingMetrics.recordMatchingDuration(
                                 placeCmd.symbol(),
-                                OrderStatus.REJECTED.name(),
+                                TradingMetrics.MatchOutcome.REJECTED,
                                 System.nanoTime() - startNanos);
                     }
                     log.info(
@@ -658,7 +658,7 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
                 if (buildEvents) {
                     tradingMetrics.recordMatchingDuration(
                             placeCmd.symbol(),
-                            TradingMetrics.RESULT_ERROR,
+                            TradingMetrics.MatchOutcome.ERROR,
                             System.nanoTime() - startNanos);
                 }
                 throw ex;
@@ -671,7 +671,9 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
                 return List.of();
             }
             tradingMetrics.recordMatchingDuration(
-                    placeCmd.symbol(), result.takerOrder().getStatus().name(), elapsedNanos);
+                    placeCmd.symbol(),
+                    TradingMetrics.MatchOutcome.fromStatus(result.takerOrder().getStatus()),
+                    elapsedNanos);
             tradingMetrics.recordTrades(result.trades());
             return buildPlaceOrderEvents(placeCmd, result);
         }
@@ -714,12 +716,7 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
     }
 
     private void publishOrderBookMetrics(Symbol symbol, MatchingEngine engine) {
-        tradingMetrics.updateOrderBookMetrics(
-                symbol,
-                engine.getBidLevelsCount(),
-                engine.getAskLevelsCount(),
-                engine.getBestBid(),
-                engine.getBestAsk());
+        tradingMetrics.updateOrderBookMetrics(symbol, engine.getOrderBookStats());
     }
 
     private static Order toOrder(PlaceOrderCommand placeCmd, long internalOrderId) {
