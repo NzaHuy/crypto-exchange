@@ -3,7 +3,8 @@ package com.cryptoexchange.gateway.filter;
 import com.cryptoexchange.gateway.config.ApiDocsPaths;
 import org.springframework.core.Ordered;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.http.server.reactive.ServerHttpResponse;
 import org.springframework.web.server.ServerWebExchange;
 import org.springframework.web.server.WebFilter;
 import org.springframework.web.server.WebFilterChain;
@@ -28,39 +29,40 @@ public class ApiDocsSecurityHeadersFilter implements WebFilter, Ordered {
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
-        if (!HttpMethod.GET.equals(exchange.getRequest().getMethod())) {
-            return chain.filter(exchange);
-        }
-
+        String rawPath = exchange.getRequest().getURI().getRawPath();
         String canonicalPath =
                 PathCanonicalizer.canonicalize(exchange.getRequest().getPath().value());
-        if (!ApiDocsPaths.PUBLIC_GET_PATHS.contains(canonicalPath)) {
+        if (!ApiDocsPaths.isExactPublicGetRequest(
+                exchange.getRequest().getMethod(), rawPath, canonicalPath)) {
             return chain.filter(exchange);
         }
 
         exchange.getResponse()
                 .beforeCommit(
                         () -> {
-                            applyHeaders(exchange.getResponse().getHeaders(), canonicalPath);
+                            applyHeaders(exchange.getResponse(), canonicalPath);
                             return Mono.empty();
                         });
 
         return chain.filter(exchange);
     }
 
-    private void applyHeaders(HttpHeaders headers, String canonicalPath) {
+    private void applyHeaders(ServerHttpResponse response, String canonicalPath) {
+        HttpHeaders headers = response.getHeaders();
         headers.set(HEADER_X_CONTENT_TYPE_OPTIONS, VALUE_NOSNIFF);
         headers.set(HEADER_X_FRAME_OPTIONS, VALUE_DENY);
         headers.set(HEADER_REFERRER_POLICY, VALUE_NO_REFERRER);
-        String cacheControl =
+        HttpStatusCode status = response.getStatusCode();
+        boolean cacheableScalarJs =
                 ApiDocsPaths.SCALAR_JS_PATH.equals(canonicalPath)
-                        ? CACHE_SCALAR_JS
-                        : CACHE_NO_STORE;
-        headers.set(HttpHeaders.CACHE_CONTROL, cacheControl);
+                        && status != null
+                        && status.is2xxSuccessful();
+        headers.set(
+                HttpHeaders.CACHE_CONTROL, cacheableScalarJs ? CACHE_SCALAR_JS : CACHE_NO_STORE);
     }
 
     @Override
     public int getOrder() {
-        return Ordered.HIGHEST_PRECEDENCE + 4;
+        return Ordered.HIGHEST_PRECEDENCE + 5;
     }
 }

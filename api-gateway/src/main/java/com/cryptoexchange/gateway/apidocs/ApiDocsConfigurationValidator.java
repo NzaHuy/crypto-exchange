@@ -14,10 +14,7 @@ public final class ApiDocsConfigurationValidator {
     public ApiDocsConfigurationValidator(
             GatewayApiDocsProperties apiDocsProperties, Environment environment) {
         boolean gatewayDocsEnabled = apiDocsProperties.enabled();
-        // Match ScalarWebFluxAutoConfiguration's matchIfMissing=true semantics so an absent
-        // scalar.enabled property is treated as enabled when checking for split-brain states.
-        boolean scalarEnabled =
-                environment.getProperty("scalar.enabled", Boolean.class, Boolean.TRUE);
+        boolean scalarEnabled = isScalarAutoConfigEnabled(environment);
         if (gatewayDocsEnabled != scalarEnabled) {
             throw new IllegalStateException(
                     "Inconsistent API docs configuration: gateway.api-docs.enabled="
@@ -26,5 +23,19 @@ public final class ApiDocsConfigurationValidator {
                             + scalarEnabled
                             + ". Configure both via API_DOCS_ENABLED or keep them aligned.");
         }
+    }
+
+    /**
+     * Mirrors {@code ScalarWebFluxAutoConfiguration}'s {@code @ConditionalOnProperty(prefix =
+     * "scalar", name = "enabled", havingValue = "true", matchIfMissing = true)} semantics exactly:
+     * absent property resolves to {@code true}; any present value matches only if equal to {@code
+     * "true"} (case-insensitive).
+     */
+    private static boolean isScalarAutoConfigEnabled(Environment environment) {
+        String rawValue = environment.getProperty("scalar.enabled");
+        if (rawValue == null) {
+            return true;
+        }
+        return "true".equalsIgnoreCase(rawValue);
     }
 }

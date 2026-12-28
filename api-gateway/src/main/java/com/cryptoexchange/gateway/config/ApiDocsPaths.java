@@ -1,6 +1,7 @@
 package com.cryptoexchange.gateway.config;
 
 import java.util.Set;
+import org.springframework.http.HttpMethod;
 
 /**
  * Canonical exact-match paths for the self-hosted Scalar UI and downstream OpenAPI spec proxy
@@ -31,5 +32,18 @@ public final class ApiDocsPaths {
 
     private ApiDocsPaths() {
         // Constants utility class
+    }
+
+    /**
+     * Returns {@code true} only for exact canonical {@code GET} requests targeting one of the
+     * whitelisted API documentation paths (rejecting non-GET methods, matrix parameters, duplicate
+     * slashes, dot segments, and encoded path variants).
+     */
+    public static boolean isExactPublicGetRequest(
+            HttpMethod method, String rawPath, String canonicalPath) {
+        return HttpMethod.GET.equals(method)
+                && rawPath != null
+                && rawPath.equals(canonicalPath)
+                && PUBLIC_GET_PATHS.contains(canonicalPath);
     }
 }

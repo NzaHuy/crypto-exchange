@@ -20,6 +20,8 @@ dependencies {
 tasks.withType<Test>().configureEach {
     // Disable Kafka listener auto-startup across tests by default; GatewayBroadcastIT opts in.
     systemProperty("spring.kafka.listener.auto-startup", "false")
+    // Prevent host shell API_DOCS_ENABLED exports from leaking into deterministic fail-closed tests.
+    environment.remove("API_DOCS_ENABLED")
 }
 
 spotbugs {

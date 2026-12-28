@@ -16,6 +16,7 @@ import com.cryptoexchange.gateway.security.GatewayJwtValidator;
 import com.cryptoexchange.gateway.websocket.config.GatewayJwtProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.jsonwebtoken.Jwts;
+import java.net.URI;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.PublicKey;
@@ -409,12 +410,18 @@ class JwtGatekeeperFilterTest {
                 "/v3/api-docs/auth/",
                 "/v3/api-docs/auth/extra",
                 "/docs/../api/v1/wallet/balances",
-                "/v3/api-docs/auth/../../api/v1/wallet/balances"
+                "/v3/api-docs/auth/../../api/v1/wallet/balances",
+                "/v3/api-docs/auth;x=1",
+                "/docs;x=1",
+                "/v3/api-docs//auth",
+                "/docs/./scalar.js",
+                "/docs/%73calar.js"
             })
     @DisplayName(
-            "Should reject non-exact subpaths and traversal attempts on API docs even when enabled")
+            "Should reject non-exact subpaths, non-canonical variants, and traversal attempts on API docs even when enabled")
     void shouldRejectNonExactAndTraversalApiDocsPathsWhenEnabled(String path) {
-        MockServerHttpRequest request = MockServerHttpRequest.get(path).build();
+        MockServerHttpRequest request =
+                MockServerHttpRequest.method(HttpMethod.GET, URI.create(path)).build();
         MockServerWebExchange exchange = MockServerWebExchange.from(request);
 
         apiDocsEnabledFilter.filter(exchange, chain).block();

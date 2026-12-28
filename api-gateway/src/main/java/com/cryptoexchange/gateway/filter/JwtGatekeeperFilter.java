@@ -82,10 +82,11 @@ public class JwtGatekeeperFilter implements WebFilter, Ordered {
             }
         }
 
-        // 3b. Bypass exact GET API documentation endpoints only when API docs are enabled
+        // 3b. Bypass exact canonical GET API documentation endpoints only when API docs are enabled
+        String uriRawPath = exchange.getRequest().getURI().getRawPath();
         if (apiDocsEnabled
-                && HttpMethod.GET.equals(exchange.getRequest().getMethod())
-                && ApiDocsPaths.PUBLIC_GET_PATHS.contains(canonicalPath)) {
+                && ApiDocsPaths.isExactPublicGetRequest(
+                        exchange.getRequest().getMethod(), uriRawPath, canonicalPath)) {
             return chain.filter(exchange);
         }
 

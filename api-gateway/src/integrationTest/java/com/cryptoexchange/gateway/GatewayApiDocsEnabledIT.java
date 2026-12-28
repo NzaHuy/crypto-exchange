@@ -11,10 +11,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.cryptoexchange.common.response.ApiErrorResponse;
 import com.cryptoexchange.gateway.websocket.TestJwtUtils;
 import com.github.tomakehurst.wiremock.WireMockServer;
+import com.scalar.maven.webflux.ScalarWebFluxActuatorEndpoint;
+import java.io.IOException;
+import java.net.ServerSocket;
+import java.net.URI;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -28,6 +33,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.cloud.gateway.route.Route;
 import org.springframework.cloud.gateway.route.RouteLocator;
+import org.springframework.context.ApplicationContext;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
@@ -42,6 +48,13 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class GatewayApiDocsEnabledIT {
 
+    private static final Set<String> API_DOCS_ROUTE_IDS =
+            Set.of(
+                    "api-docs-auth-route",
+                    "api-docs-trading-route",
+                    "api-docs-wallet-route",
+                    "api-docs-market-data-route");
+
     private static WireMockServer authWireMock;
     private static WireMockServer tradingWireMock;
     private static WireMockServer walletWireMock;
@@ -51,6 +64,7 @@ class GatewayApiDocsEnabledIT {
     @LocalServerPort private int port;
 
     @Autowired private RouteLocator routeLocator;
+    @Autowired private ApplicationContext applicationContext;
 
     private WebTestClient webTestClient;
 
@@ -59,7 +73,9 @@ class GatewayApiDocsEnabledIT {
         authWireMock = new WireMockServer(wireMockConfig().dynamicPort());
         tradingWireMock = new WireMockServer(wireMockConfig().dynamicPort());
         walletWireMock = new WireMockServer(wireMockConfig().dynamicPort());
-        marketDataWireMock = new WireMockServer(wireMockConfig().dynamicPort());
+        // Bind marketDataWireMock to an explicit port so stop()/start() in the 503 test always
+        // rebinds the exact port registered in GatewayRoutesProperties regardless of test order.
+        marketDataWireMock = new WireMockServer(wireMockConfig().port(findFreePort()));
 
         authWireMock.start();
         tradingWireMock.start();
@@ -69,6 +85,13 @@ class GatewayApiDocsEnabledIT {
         KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
         kpg.initialize(2048);
         testKeyPair = kpg.generateKeyPair();
+    }
+
+    private static int findFreePort() throws IOException {
+        try (ServerSocket socket = new ServerSocket(0)) {
+            socket.setReuseAddress(true);
+            return socket.getLocalPort();
+        }
     }
 
     @AfterAll
@@ -123,6 +146,18 @@ class GatewayApiDocsEnabledIT {
                 Instant.now().plusSeconds(900));
     }
 
+    private static WebTestClient.ResponseSpec expectDefensiveHeaders(
+            WebTestClient.ResponseSpec spec, String expectedCacheControl) {
+        return spec.expectHeader()
+                .valueEquals("X-Content-Type-Options", "nosniff")
+                .expectHeader()
+                .valueEquals("X-Frame-Options", "DENY")
+                .expectHeader()
+                .valueEquals("Referrer-Policy", "no-referrer")
+                .expectHeader()
+                .valueEquals(HttpHeaders.CACHE_CONTROL, expectedCacheControl);
+    }
+
     private void assertZeroDownstreamCalls() {
         assertThat(authWireMock.getAllServeEvents()).isEmpty();
         assertThat(tradingWireMock.getAllServeEvents()).isEmpty();
@@ -134,7 +169,7 @@ class GatewayApiDocsEnabledIT {
     @DisplayName(
             "Should serve self-hosted Scalar HTML at GET /docs with all four service sources and offline defaults")
     void shouldServeScalarHtmlWithAllFourSourcesAndSecurityHeaders() {
-        String html =
+        WebTestClient.ResponseSpec response =
                 webTestClient
                         .get()
                         .uri("/docs")
@@ -142,15 +177,10 @@ class GatewayApiDocsEnabledIT {
                         .expectStatus()
                         .isOk()
                         .expectHeader()
-                        .contentTypeCompatibleWith(MediaType.TEXT_HTML)
-                        .expectHeader()
-                        .valueEquals("X-Content-Type-Options", "nosniff")
-                        .expectHeader()
-                        .valueEquals("X-Frame-Options", "DENY")
-                        .expectHeader()
-                        .valueEquals("Referrer-Policy", "no-referrer")
-                        .expectHeader()
-                        .valueEquals(HttpHeaders.CACHE_CONTROL, "no-store")
+                        .contentTypeCompatibleWith(MediaType.TEXT_HTML);
+
+        String html =
+                expectDefensiveHeaders(response, "no-store")
                         .expectBody(String.class)
                         .returnResult()
                         .getResponseBody();
@@ -175,28 +205,23 @@ class GatewayApiDocsEnabledIT {
     @Test
     @DisplayName("Should redirect GET /docs/ to /docs with defensive security headers")
     void shouldRedirectDocsTrailingSlashToCanonicalDocsPath() {
-        webTestClient
-                .get()
-                .uri("/docs/")
-                .exchange()
-                .expectStatus()
-                .isFound()
-                .expectHeader()
-                .valueEquals(HttpHeaders.LOCATION, "/docs")
-                .expectHeader()
-                .valueEquals("X-Content-Type-Options", "nosniff")
-                .expectHeader()
-                .valueEquals("X-Frame-Options", "DENY")
-                .expectHeader()
-                .valueEquals("Referrer-Policy", "no-referrer")
-                .expectHeader()
-                .valueEquals(HttpHeaders.CACHE_CONTROL, "no-store");
+        WebTestClient.ResponseSpec response =
+                webTestClient
+                        .get()
+                        .uri("/docs/")
+                        .exchange()
+                        .expectStatus()
+                        .isFound()
+                        .expectHeader()
+                        .valueEquals(HttpHeaders.LOCATION, "/docs");
+
+        expectDefensiveHeaders(response, "no-store");
     }
 
     @Test
     @DisplayName("Should serve self-hosted scalar.js bundle with cache and security headers")
     void shouldServeSelfHostedScalarJsBundle() {
-        byte[] jsBytes =
+        WebTestClient.ResponseSpec response =
                 webTestClient
                         .get()
                         .uri("/docs/scalar.js")
@@ -204,15 +229,10 @@ class GatewayApiDocsEnabledIT {
                         .expectStatus()
                         .isOk()
                         .expectHeader()
-                        .contentTypeCompatibleWith("application/javascript")
-                        .expectHeader()
-                        .valueEquals("X-Content-Type-Options", "nosniff")
-                        .expectHeader()
-                        .valueEquals("X-Frame-Options", "DENY")
-                        .expectHeader()
-                        .valueEquals("Referrer-Policy", "no-referrer")
-                        .expectHeader()
-                        .valueEquals(HttpHeaders.CACHE_CONTROL, "public, max-age=3600")
+                        .contentTypeCompatibleWith("application/javascript");
+
+        byte[] jsBytes =
+                expectDefensiveHeaders(response, "public, max-age=3600")
                         .expectBody()
                         .returnResult()
                         .getResponseBody();
@@ -241,26 +261,21 @@ class GatewayApiDocsEnabledIT {
                                                 + expectedTitle
                                                 + "\"}}")));
 
-        webTestClient
-                .get()
-                .uri(gatewayPath)
-                .header(HttpHeaders.AUTHORIZATION, "Bearer expired-or-irrelevant-token")
-                .header(HttpHeaders.COOKIE, "session=sensitive-cookie")
-                .exchange()
-                .expectStatus()
-                .isOk()
-                .expectHeader()
-                .contentTypeCompatibleWith(MediaType.APPLICATION_JSON)
-                .expectHeader()
-                .valueEquals("X-Content-Type-Options", "nosniff")
-                .expectHeader()
-                .valueEquals("X-Frame-Options", "DENY")
-                .expectHeader()
-                .valueEquals("Referrer-Policy", "no-referrer")
-                .expectHeader()
-                .valueEquals(HttpHeaders.CACHE_CONTROL, "no-store")
-                .expectHeader()
-                .doesNotExist("X-RateLimit-Limit")
+        WebTestClient.ResponseSpec response =
+                webTestClient
+                        .get()
+                        .uri(gatewayPath)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer expired-or-irrelevant-token")
+                        .header(HttpHeaders.COOKIE, "session=sensitive-cookie")
+                        .exchange()
+                        .expectStatus()
+                        .isOk()
+                        .expectHeader()
+                        .contentTypeCompatibleWith(MediaType.APPLICATION_JSON)
+                        .expectHeader()
+                        .doesNotExist("X-RateLimit-Limit");
+
+        expectDefensiveHeaders(response, "no-store")
                 .expectBody()
                 .jsonPath("$.info.title")
                 .isEqualTo(expectedTitle);
@@ -294,29 +309,19 @@ class GatewayApiDocsEnabledIT {
                                                 MediaType.APPLICATION_JSON_VALUE)
                                         .withBody("{\"status\":404,\"code\":\"NOT_FOUND\"}")));
 
-        webTestClient
-                .get()
-                .uri("/v3/api-docs/auth")
-                .exchange()
-                .expectStatus()
-                .isNotFound()
-                .expectHeader()
-                .valueEquals("X-Content-Type-Options", "nosniff")
-                .expectHeader()
-                .valueEquals("X-Frame-Options", "DENY")
-                .expectHeader()
-                .valueEquals("Referrer-Policy", "no-referrer")
-                .expectHeader()
-                .valueEquals(HttpHeaders.CACHE_CONTROL, "no-store");
+        WebTestClient.ResponseSpec response =
+                webTestClient.get().uri("/v3/api-docs/auth").exchange().expectStatus().isNotFound();
+
+        expectDefensiveHeaders(response, "no-store");
     }
 
     @Test
     @DisplayName(
-            "Should return 503 SERVICE_UNAVAILABLE ApiErrorResponse when downstream spec service is unreachable")
+            "Should return 503 SERVICE_UNAVAILABLE ApiErrorResponse with defensive headers when downstream spec service is unreachable")
     void shouldReturn503WhenDownstreamSpecServiceIsUnreachable() {
         marketDataWireMock.stop();
         try {
-            ApiErrorResponse response =
+            WebTestClient.ResponseSpec spec =
                     webTestClient
                             .get()
                             .uri("/v3/api-docs/market-data")
@@ -324,7 +329,10 @@ class GatewayApiDocsEnabledIT {
                             .expectStatus()
                             .isEqualTo(503)
                             .expectHeader()
-                            .contentType(MediaType.APPLICATION_JSON)
+                            .contentType(MediaType.APPLICATION_JSON);
+
+            ApiErrorResponse response =
+                    expectDefensiveHeaders(spec, "no-store")
                             .expectBody(ApiErrorResponse.class)
                             .returnResult()
                             .getResponseBody();
@@ -394,6 +402,27 @@ class GatewayApiDocsEnabledIT {
     }
 
     @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "/v3/api-docs/auth;x=1",
+                "/docs;x=1",
+                "/v3/api-docs//auth",
+                "/docs/./scalar.js"
+            })
+    @DisplayName(
+            "Should reject non-canonical path variants (matrix params, duplicate slashes, dot segments) unauthenticated with 401")
+    void shouldRejectNonCanonicalDocsPathVariantsUnauthenticated(String nonCanonicalPath) {
+        webTestClient
+                .get()
+                .uri(URI.create("http://localhost:" + port + nonCanonicalPath))
+                .exchange()
+                .expectStatus()
+                .isUnauthorized();
+
+        assertZeroDownstreamCalls();
+    }
+
+    @ParameterizedTest
     @CsvSource({
         "POST, /v3/api-docs/auth, 404",
         "PUT, /v3/api-docs/trading, 404",
@@ -422,23 +451,26 @@ class GatewayApiDocsEnabledIT {
     }
 
     @Test
-    @DisplayName("Should not expose Scalar via Actuator endpoint")
+    @DisplayName("Should not register or expose Scalar Actuator endpoint")
     void shouldNotExposeScalarActuatorEndpoint() {
+        assertThat(applicationContext.getBeansOfType(ScalarWebFluxActuatorEndpoint.class))
+                .isEmpty();
         webTestClient.get().uri("/actuator/scalar").exchange().expectStatus().isNotFound();
     }
 
     @Test
-    @DisplayName("Should register all four exact-match API docs proxy routes in RouteLocator")
+    @DisplayName(
+            "Should register all four exact-match API docs proxy routes in RouteLocator with order -10")
     void shouldRegisterAllFourApiDocsProxyRoutes() {
         List<Route> routes = routeLocator.getRoutes().collectList().block();
         assertThat(routes).isNotNull();
 
-        List<String> routeIds = routes.stream().map(Route::getId).toList();
-        assertThat(routeIds)
-                .contains(
-                        "api-docs-auth-route",
-                        "api-docs-trading-route",
-                        "api-docs-wallet-route",
-                        "api-docs-market-data-route");
+        List<Route> apiDocsRoutes =
+                routes.stream().filter(r -> API_DOCS_ROUTE_IDS.contains(r.getId())).toList();
+
+        assertThat(apiDocsRoutes)
+                .extracting(Route::getId)
+                .containsExactlyInAnyOrderElementsOf(API_DOCS_ROUTE_IDS);
+        assertThat(apiDocsRoutes).allSatisfy(route -> assertThat(route.getOrder()).isEqualTo(-10));
     }
 }
