@@ -16,6 +16,7 @@ dependencyResolutionManagement {
 
 include(
     "common",
+    "openapi-common",
     "api-gateway",
     "auth-service",
     "trading-service",
