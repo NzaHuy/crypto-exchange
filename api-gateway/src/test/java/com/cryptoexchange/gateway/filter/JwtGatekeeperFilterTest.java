@@ -9,12 +9,14 @@ import static org.mockito.Mockito.when;
 import com.cryptoexchange.common.constant.HeaderConstants;
 import com.cryptoexchange.common.enums.ErrorCode;
 import com.cryptoexchange.common.response.ApiErrorResponse;
+import com.cryptoexchange.gateway.config.GatewayApiDocsProperties;
 import com.cryptoexchange.gateway.config.GatewaySecurityProperties;
 import com.cryptoexchange.gateway.error.ErrorResponseRenderer;
 import com.cryptoexchange.gateway.security.GatewayJwtValidator;
 import com.cryptoexchange.gateway.websocket.config.GatewayJwtProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.jsonwebtoken.Jwts;
+import java.net.URI;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.PublicKey;
@@ -29,6 +31,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
@@ -56,6 +59,7 @@ class JwtGatekeeperFilterTest {
     private GatewayJwtValidator jwtValidator;
     private GatewaySecurityProperties securityProperties;
     private JwtGatekeeperFilter filter;
+    private JwtGatekeeperFilter apiDocsEnabledFilter;
     private ObjectMapper objectMapper;
 
     @BeforeAll
@@ -85,7 +89,18 @@ class JwtGatekeeperFilterTest {
                                 "/api/v1/trading/pairs/**",
                                 "/ws",
                                 "/actuator/**"));
-        filter = new JwtGatekeeperFilter(jwtValidator, securityProperties, errorResponseRenderer);
+        filter =
+                new JwtGatekeeperFilter(
+                        jwtValidator,
+                        securityProperties,
+                        new GatewayApiDocsProperties(false),
+                        errorResponseRenderer);
+        apiDocsEnabledFilter =
+                new JwtGatekeeperFilter(
+                        jwtValidator,
+                        securityProperties,
+                        new GatewayApiDocsProperties(true),
+                        errorResponseRenderer);
     }
 
     @Test
@@ -308,6 +323,111 @@ class JwtGatekeeperFilterTest {
         assertThat(capturedHeaders.getFirst(HeaderConstants.X_USER_ROLE)).isEqualTo(role);
         assertThat(capturedHeaders.getFirst(HttpHeaders.AUTHORIZATION))
                 .isEqualTo("Bearer " + validToken);
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "/docs",
+                "/docs/",
+                "/docs/scalar.js",
+                "/v3/api-docs/auth",
+                "/v3/api-docs/trading",
+                "/v3/api-docs/wallet",
+                "/v3/api-docs/market-data"
+            })
+    @DisplayName("Should reject API docs paths without token when gateway.api-docs.enabled=false")
+    void shouldRejectApiDocsPathsWhenApiDocsDisabled(String docsPath) throws Exception {
+        MockServerHttpRequest request = MockServerHttpRequest.get(docsPath).build();
+        MockServerWebExchange exchange = MockServerWebExchange.from(request);
+
+        filter.filter(exchange, chain).block();
+
+        verify(chain, never()).filter(any(ServerWebExchange.class));
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+
+        String body = exchange.getResponse().getBodyAsString().block();
+        ApiErrorResponse error = objectMapper.readValue(body, ApiErrorResponse.class);
+        assertThat(error.code()).isEqualTo(ErrorCode.UNAUTHORIZED.name());
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "/docs",
+                "/docs/",
+                "/docs/scalar.js",
+                "/v3/api-docs/auth",
+                "/v3/api-docs/trading",
+                "/v3/api-docs/wallet",
+                "/v3/api-docs/market-data"
+            })
+    @DisplayName(
+            "Should bypass exact GET API docs paths without token when gateway.api-docs.enabled=true")
+    void shouldBypassExactGetApiDocsPathsWhenEnabled(String docsPath) {
+        MockServerHttpRequest request = MockServerHttpRequest.get(docsPath).build();
+        MockServerWebExchange exchange = MockServerWebExchange.from(request);
+        when(chain.filter(any(ServerWebExchange.class))).thenReturn(Mono.empty());
+
+        apiDocsEnabledFilter.filter(exchange, chain).block();
+
+        verify(chain).filter(exchange);
+        assertThat(exchange.getResponse().getStatusCode()).isNull();
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "POST, /docs",
+        "PUT, /docs",
+        "DELETE, /docs/scalar.js",
+        "HEAD, /docs",
+        "POST, /v3/api-docs/auth",
+        "PUT, /v3/api-docs/trading",
+        "DELETE, /v3/api-docs/wallet",
+        "PATCH, /v3/api-docs/market-data",
+        "HEAD, /v3/api-docs/auth"
+    })
+    @DisplayName("Should reject non-GET requests to API docs paths without token even when enabled")
+    void shouldRejectNonGetApiDocsRequestsWhenEnabled(String method, String docsPath) {
+        MockServerHttpRequest request =
+                MockServerHttpRequest.method(HttpMethod.valueOf(method), docsPath).build();
+        MockServerWebExchange exchange = MockServerWebExchange.from(request);
+
+        apiDocsEnabledFilter.filter(exchange, chain).block();
+
+        verify(chain, never()).filter(any(ServerWebExchange.class));
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "/docs/other",
+                "/docs/scalar.js/extra",
+                "/v3/api-docs",
+                "/v3/api-docs/",
+                "/v3/api-docs/unknown",
+                "/v3/api-docs/auth/",
+                "/v3/api-docs/auth/extra",
+                "/docs/../api/v1/wallet/balances",
+                "/v3/api-docs/auth/../../api/v1/wallet/balances",
+                "/v3/api-docs/auth;x=1",
+                "/docs;x=1",
+                "/v3/api-docs//auth",
+                "/docs/./scalar.js",
+                "/docs/%73calar.js"
+            })
+    @DisplayName(
+            "Should reject non-exact subpaths, non-canonical variants, and traversal attempts on API docs even when enabled")
+    void shouldRejectNonExactAndTraversalApiDocsPathsWhenEnabled(String path) {
+        MockServerHttpRequest request =
+                MockServerHttpRequest.method(HttpMethod.GET, URI.create(path)).build();
+        MockServerWebExchange exchange = MockServerWebExchange.from(request);
+
+        apiDocsEnabledFilter.filter(exchange, chain).block();
+
+        verify(chain, never()).filter(any(ServerWebExchange.class));
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
     }
 
     private static String toPem(PublicKey key) {

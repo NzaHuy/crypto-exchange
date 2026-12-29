@@ -284,6 +284,18 @@ Spring Boot Actuator endpoints are exposed for platform health and metrics monit
 - `/actuator/prometheus` — Prometheus metrics scraping endpoint
 - `/actuator/info` — Application build and git metadata
 
+### Interactive API Documentation (Scalar UI & OpenAPI Proxy)
+
+API documentation is **disabled by default** (`API_DOCS_ENABLED=false`) so production deployments fail closed with zero registered UI controllers, proxy routes, or allowlist entries.
+
+When running locally with `API_DOCS_ENABLED=true`:
+- **Scalar UI**: `GET /docs` (self-hosted `scalar.js` at `GET /docs/scalar.js`, `GET /docs/` redirects to `/docs`), configured offline-first (`with-default-fonts: false`, `telemetry: false`, `persist-auth: true`).
+- **Exact-match `GET`-only OpenAPI spec proxy routes** (bypassing JWT verification and `userRateLimiterFilter`, stripping `Authorization` and `Cookie` headers):
+  - `GET /v3/api-docs/auth` -> `${AUTH_SERVICE_URL}/v3/api-docs/external`
+  - `GET /v3/api-docs/trading` -> `${TRADING_SERVICE_URL}/v3/api-docs/external`
+  - `GET /v3/api-docs/wallet` -> `${WALLET_SERVICE_URL}/v3/api-docs/external`
+  - `GET /v3/api-docs/market-data` -> `${MARKET_DATA_SERVICE_URL}/v3/api-docs/external`
+
 ---
 
 ## Development & Verification
@@ -291,8 +303,8 @@ Spring Boot Actuator endpoints are exposed for platform health and metrics monit
 ### Running Locally
 
 ```bash
-# Start API Gateway on port 8080
-./gradlew :api-gateway:bootRun
+# Start API Gateway on port 8080 (set API_DOCS_ENABLED=true to enable Scalar UI at /docs)
+API_DOCS_ENABLED=true ./gradlew :api-gateway:bootRun
 ```
 
 ### Running Tests & Code Quality Verification
