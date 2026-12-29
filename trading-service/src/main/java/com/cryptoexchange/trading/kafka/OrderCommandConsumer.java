@@ -57,16 +57,16 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Collectors;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.common.TopicPartition;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.event.EventListener;
 import org.springframework.kafka.annotation.KafkaListener;
-import org.springframework.kafka.core.ConsumerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.event.ListenerContainerIdleEvent;
-import org.springframework.kafka.listener.ConsumerSeekAware;
+import org.springframework.kafka.listener.ConsumerAwareRebalanceListener;
 import org.springframework.kafka.support.Acknowledgment;
 import org.springframework.stereotype.Component;
 
@@ -74,13 +74,14 @@ import org.springframework.stereotype.Component;
  * Kafka consumer coordinator for incoming trading commands.
  *
  * <p>Enforces strict Price-Time Priority by processing order commands per symbol with one consumer
- * thread per partition. Manages recovery lifecycle (RECOVERY vs ACTIVE), seeks Kafka consumer
- * partitions to snapshotOffset + 1 on startup, suppresses outgoing domain events during replay,
- * deduplicates at-least-once command deliveries, awaits broker acknowledgments before committing
- * offsets, and triggers periodic snapshots.
+ * thread per partition. Manages per-partition recovery lifecycle (RECOVERY vs ACTIVE) using the
+ * consumer group's committed offset as the authoritative recovery watermark, seeks Kafka consumer
+ * partitions to snapshotOffset + 1 on assignment, suppresses outgoing domain events and offset
+ * commits during historical replay, deduplicates at-least-once command deliveries, awaits broker
+ * acknowledgments before committing offsets, and triggers periodic snapshots.
  */
 @Component
-public class OrderCommandConsumer implements ConsumerSeekAware {
+public class OrderCommandConsumer implements ConsumerAwareRebalanceListener {
 
     private static final Logger log = LoggerFactory.getLogger(OrderCommandConsumer.class);
     private static final long SHUTDOWN_ASYNC_WAIT_SECONDS = 5L;
@@ -89,12 +90,12 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
     private final EngineReadinessIndicator readinessIndicator;
     private final KafkaTemplate<String, Object> kafkaTemplate;
     private final TradingPairRepository tradingPairRepository;
-    private final ConsumerFactory<String, OrderCommand> consumerFactory;
     private final TradingMetrics tradingMetrics;
     private final long snapshotInterval;
     private final Duration sendTimeout;
     private final int dedupCacheSize;
 
+    private final Object lifecycleLock = new Object();
     private final ConcurrentHashMap<Symbol, MatchingEngine> engines = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Symbol, Long> engineSnapshotOffsets = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Symbol, Integer> engineSnapshotPartitions =
@@ -105,27 +106,24 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
             new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Integer, AtomicLong> partitionCommandCounts =
             new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<TopicPartition, Long> partitionWatermarks =
-            new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<TopicPartition, Boolean> partitionCaughtUp =
-            new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<TopicPartition, PartitionRecoveryState>
+            partitionRecoveryStates = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Integer, PendingPublish> pendingPublishByPartition =
             new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Integer, Set<UUID>> partitionProcessedCommandIds =
             new ConcurrentHashMap<>();
     private final Set<CompletableFuture<Void>> inFlightSnapshots = ConcurrentHashMap.newKeySet();
 
+    private int inProgressAssignments;
     private volatile EngineLifecycleState state = EngineLifecycleState.RECOVERY;
     private final AtomicLong processedCommands = new AtomicLong(0L);
     private final AtomicLong lastProcessedOffset = new AtomicLong(-1L);
-    private final AtomicLong highWatermark = new AtomicLong(-1L);
 
     public OrderCommandConsumer(
             SnapshotService snapshotService,
             EngineReadinessIndicator readinessIndicator,
             KafkaTemplate<String, Object> kafkaTemplate,
             TradingPairRepository tradingPairRepository,
-            ConsumerFactory<String, OrderCommand> consumerFactory,
             TradingMetrics tradingMetrics,
             @Value("${trading.snapshot.interval-commands:10000}") long snapshotInterval,
             @Value("${trading.kafka.consumer.send-timeout:5s}") Duration sendTimeout,
@@ -136,7 +134,6 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
                 Objects.requireNonNull(readinessIndicator, "readinessIndicator must not be null");
         this.kafkaTemplate = kafkaTemplate;
         this.tradingPairRepository = tradingPairRepository;
-        this.consumerFactory = consumerFactory;
         this.tradingMetrics =
                 Objects.requireNonNull(tradingMetrics, "tradingMetrics must not be null");
         this.snapshotInterval = Math.max(1L, snapshotInterval);
@@ -163,143 +160,220 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
         return lastProcessedOffset.get();
     }
 
-    public long getHighWatermark() {
-        return highWatermark.get();
+    public Long getRecoveryWatermark(TopicPartition partition) {
+        PartitionRecoveryState recoveryState = partitionRecoveryStates.get(partition);
+        return (recoveryState != null && recoveryState.initialized())
+                ? recoveryState.recoveryWatermark()
+                : null;
     }
 
-    public void setHighWatermark(long watermark) {
-        this.highWatermark.set(watermark);
+    public boolean isPartitionActive(TopicPartition partition) {
+        PartitionRecoveryState recoveryState = partitionRecoveryStates.get(partition);
+        if (recoveryState != null) {
+            return recoveryState.caughtUp();
+        }
+        return this.state == EngineLifecycleState.ACTIVE;
     }
 
     public MatchingEngine getOrCreateEngine(Symbol symbol) {
         return engines.computeIfAbsent(
                 symbol,
                 s -> {
-                    OrderBook orderBook = new OrderBook(s);
-                    StopOrderBook stopOrderBook = new StopOrderBook(s);
-                    MatchingEngine engine =
-                            new MatchingEngine(
-                                    s,
-                                    orderBook,
-                                    stopOrderBook,
-                                    0L,
-                                    0L,
-                                    0L,
-                                    MatchingEngine.DEFAULT_SLIPPAGE_BPS,
-                                    MatchingEngine.DEFAULT_MAX_TRIGGER_CASCADE);
+                    MatchingEngine engine = createEmptyEngine(s);
                     Optional<MatchingEngineSnapshot> snapshotOpt = snapshotService.loadSnapshot(s);
-                    if (snapshotOpt.isPresent()) {
-                        MatchingEngineSnapshot snapshot = snapshotOpt.get();
-                        engine.restoreFromSnapshot(snapshot);
-                        engineSnapshotOffsets.put(s, snapshot.lastKafkaOffset());
-                        engineSnapshotPartitions.put(s, snapshot.kafkaPartition());
-                        engineLatestOffsets.put(s, snapshot.lastKafkaOffset());
-                        enginePartitions.put(s, snapshot.kafkaPartition());
-                        partitionLatestOffsets.merge(
-                                snapshot.kafkaPartition(), snapshot.lastKafkaOffset(), Math::max);
-                        log.info(
-                                "Restored engine for {} from snapshot at partition {} offset {}",
-                                s,
-                                snapshot.kafkaPartition(),
-                                snapshot.lastKafkaOffset());
-                        publishOrderBookMetrics(s, engine);
-                    }
+                    snapshotOpt.ifPresent(snapshot -> applySnapshotToEngine(s, engine, snapshot));
                     return engine;
                 });
     }
 
     @Override
     public void onPartitionsAssigned(
-            Map<TopicPartition, Long> assignments, ConsumerSeekCallback callback) {
-        log.info("Partitions assigned: {}", assignments.keySet());
-        this.state = EngineLifecycleState.RECOVERY;
-        this.readinessIndicator.setReady(false, "RECOVERY: Engine is recovering state from Kafka");
-        for (TopicPartition tp : assignments.keySet()) {
-            this.partitionWatermarks.remove(tp);
-            this.partitionCaughtUp.remove(tp);
-        }
-        this.highWatermark.set(-1L);
-
-        // Reset any existing in-memory engine state for the newly assigned partitions so a live
-        // consumer rebalance cannot double-apply replayed commands onto ahead-of-snapshot books.
-        awaitInFlightSnapshots();
-        Set<Integer> assignedPartitionIds =
-                assignments.keySet().stream()
-                        .map(TopicPartition::partition)
-                        .collect(Collectors.toSet());
-        Set<Symbol> resetSymbols = resetStateForPartitions(assignedPartitionIds);
-
-        // Preload any persisted snapshots on disk first so snapshot offsets are known even if DB
-        // is unavailable or does not yet contain all symbols.
-        Map<Symbol, MatchingEngineSnapshot> diskSnapshots = snapshotService.loadAllSnapshots();
-        for (Symbol symbol : diskSnapshots.keySet()) {
-            getOrCreateEngine(symbol);
-        }
-        for (Symbol symbol : resetSymbols) {
-            getOrCreateEngine(symbol);
+            Consumer<?, ?> consumer, Collection<TopicPartition> partitions) {
+        Objects.requireNonNull(consumer, "consumer must not be null");
+        if (partitions == null || partitions.isEmpty()) {
+            return;
         }
 
-        // Preload active symbols from repository if available
-        if (tradingPairRepository != null) {
-            try {
-                List<TradingPair> pairs =
-                        tradingPairRepository.findByStatusOrderBySymbolAsc(
-                                TradingPairStatus.TRADING);
-                for (TradingPair pair : pairs) {
-                    getOrCreateEngine(Symbol.of(pair.getSymbol()));
-                }
-            } catch (Exception e) {
-                log.warn("Could not preload trading pairs from repository: {}", e.getMessage());
+        Set<TopicPartition> assignedPartitions = Set.copyOf(partitions);
+        log.info("Partitions assigned: {}", assignedPartitions);
+
+        synchronized (lifecycleLock) {
+            inProgressAssignments++;
+            for (TopicPartition tp : assignedPartitions) {
+                partitionRecoveryStates.put(tp, PartitionRecoveryState.pending());
             }
+            recomputeGlobalReadinessLocked(
+                    "ACTIVE: Engine caught up at assignment (no pending replay)",
+                    "RECOVERY: Engine is recovering state from Kafka");
         }
 
-        boolean anyCorruptedSnapshot = snapshotService.hasAnyCorruptedSnapshot();
-        Map<TopicPartition, Long> partitionResumeOffsets = new HashMap<>();
-        for (TopicPartition partition : assignments.keySet()) {
-            long minResumeOffset = Long.MAX_VALUE;
-            boolean anySnapshotFound = false;
-            if (!anyCorruptedSnapshot) {
-                for (Map.Entry<Symbol, Long> entry : engineSnapshotOffsets.entrySet()) {
-                    Long snapshotOffset = entry.getValue();
-                    int snapshotPartition =
-                            engineSnapshotPartitions.getOrDefault(entry.getKey(), 0);
-                    if (snapshotOffset != null
-                            && snapshotOffset >= 0L
-                            && snapshotPartition == partition.partition()) {
-                        anySnapshotFound = true;
-                        minResumeOffset = Math.min(minResumeOffset, snapshotOffset + 1L);
+        try {
+            // Wait for any async snapshots to finish before resetting in-memory state so a live
+            // consumer rebalance cannot double-apply replayed commands onto ahead-of-snapshot
+            // books.
+            awaitInFlightSnapshots();
+            Set<Integer> assignedPartitionIds =
+                    assignedPartitions.stream()
+                            .map(TopicPartition::partition)
+                            .collect(Collectors.toSet());
+
+            Map<TopicPartition, Long> partitionResumeOffsets = new HashMap<>();
+            synchronized (lifecycleLock) {
+                Set<Symbol> resetSymbols = resetStateForPartitions(assignedPartitionIds);
+
+                // Restore only disk snapshots belonging to the newly assigned partitions so
+                // concurrent rebalances on sibling threads cannot interfere with each other.
+                Map<Symbol, MatchingEngineSnapshot> diskSnapshots =
+                        snapshotService.loadAllSnapshots();
+                for (Map.Entry<Symbol, MatchingEngineSnapshot> entry : diskSnapshots.entrySet()) {
+                    if (assignedPartitionIds.contains(entry.getValue().kafkaPartition())) {
+                        restoreEngineFromSnapshot(entry.getKey(), entry.getValue());
+                    }
+                }
+                for (Symbol symbol : resetSymbols) {
+                    engines.computeIfAbsent(symbol, this::createEmptyEngine);
+                }
+
+                // Preload active symbols from repository without loading snapshots owned by
+                // unassigned partitions.
+                if (tradingPairRepository != null) {
+                    try {
+                        List<TradingPair> pairs =
+                                tradingPairRepository.findByStatusOrderBySymbolAsc(
+                                        TradingPairStatus.TRADING);
+                        for (TradingPair pair : pairs) {
+                            engines.computeIfAbsent(
+                                    Symbol.of(pair.getSymbol()), this::createEmptyEngine);
+                        }
+                    } catch (Exception e) {
+                        log.warn(
+                                "Could not preload trading pairs from repository: {}",
+                                e.getMessage());
+                    }
+                }
+
+                boolean anyCorruptedSnapshot = snapshotService.hasAnyCorruptedSnapshot();
+                for (TopicPartition partition : assignedPartitions) {
+                    long minResumeOffset = Long.MAX_VALUE;
+                    boolean anySnapshotFound = false;
+                    if (!anyCorruptedSnapshot) {
+                        for (Map.Entry<Symbol, Long> entry : engineSnapshotOffsets.entrySet()) {
+                            Long snapshotOffset = entry.getValue();
+                            int snapshotPartition =
+                                    engineSnapshotPartitions.getOrDefault(entry.getKey(), 0);
+                            if (snapshotOffset != null
+                                    && snapshotOffset >= 0L
+                                    && snapshotPartition == partition.partition()) {
+                                anySnapshotFound = true;
+                                minResumeOffset = Math.min(minResumeOffset, snapshotOffset + 1L);
+                            }
+                        }
+                    }
+                    if (anySnapshotFound) {
+                        partitionResumeOffsets.put(partition, minResumeOffset);
                     }
                 }
             }
-            if (anySnapshotFound) {
-                log.info("Seeking partition {} to resume offset {}", partition, minResumeOffset);
-                callback.seek(partition.topic(), partition.partition(), minResumeOffset);
-                partitionResumeOffsets.put(partition, minResumeOffset);
-            } else {
-                log.info(
-                        "No valid snapshots for full recovery. Seeking partition {} to beginning",
-                        partition);
-                callback.seekToBeginning(partition.topic(), partition.partition());
+
+            for (TopicPartition partition : assignedPartitions) {
+                Long resumeOffset = partitionResumeOffsets.get(partition);
+                if (resumeOffset != null) {
+                    log.info("Seeking partition {} to resume offset {}", partition, resumeOffset);
+                    consumer.seek(partition, resumeOffset);
+                } else {
+                    log.info(
+                            "No valid snapshots for full recovery. Seeking partition {} to"
+                                    + " beginning",
+                            partition);
+                    consumer.seekToBeginning(List.of(partition));
+                }
+            }
+
+            initializeWatermarksOnAssignment(consumer, assignedPartitions, partitionResumeOffsets);
+        } finally {
+            synchronized (lifecycleLock) {
+                inProgressAssignments--;
+                recomputeGlobalReadinessLocked(
+                        "ACTIVE: Engine caught up at assignment (no pending replay)",
+                        "RECOVERY: Engine is recovering state from Kafka");
             }
         }
-
-        initializeWatermarksOnAssignment(assignments.keySet(), partitionResumeOffsets);
     }
 
     @Override
-    public void onPartitionsRevoked(Collection<TopicPartition> partitions) {
+    public void onPartitionsRevokedAfterCommit(
+            Consumer<?, ?> consumer, Collection<TopicPartition> partitions) {
         if (partitions == null || partitions.isEmpty()) {
             return;
         }
         log.info("Partitions revoked: {}", partitions);
-        awaitInFlightSnapshots();
-        for (TopicPartition tp : partitions) {
-            partitionWatermarks.remove(tp);
-            partitionCaughtUp.remove(tp);
+        releasePartitions(partitions, true, "RECOVERY: Partitions revoked");
+    }
+
+    @Override
+    public void onPartitionsLost(Consumer<?, ?> consumer, Collection<TopicPartition> partitions) {
+        if (partitions == null || partitions.isEmpty()) {
+            return;
         }
-        Set<Integer> revokedPartitionIds =
+        log.warn("Partitions lost (skipping snapshot flush): {}", partitions);
+        releasePartitions(partitions, false, "RECOVERY: Partitions lost");
+    }
+
+    private void releasePartitions(
+            Collection<TopicPartition> partitions, boolean flushSnapshots, String recoveryMessage) {
+        awaitInFlightSnapshots();
+        Set<Integer> partitionIds =
                 partitions.stream().map(TopicPartition::partition).collect(Collectors.toSet());
-        resetStateForPartitions(revokedPartitionIds);
+        synchronized (lifecycleLock) {
+            if (flushSnapshots) {
+                flushCleanSnapshotsForPartitions(partitionIds, false);
+            }
+            for (TopicPartition tp : partitions) {
+                partitionRecoveryStates.remove(tp);
+            }
+            resetStateForPartitions(partitionIds);
+            recomputeGlobalReadinessLocked(
+                    "ACTIVE: Remaining assigned partitions caught up", recoveryMessage);
+        }
+    }
+
+    private MatchingEngine createEmptyEngine(Symbol symbol) {
+        return new MatchingEngine(
+                symbol,
+                new OrderBook(symbol),
+                new StopOrderBook(symbol),
+                0L,
+                0L,
+                0L,
+                MatchingEngine.DEFAULT_SLIPPAGE_BPS,
+                MatchingEngine.DEFAULT_MAX_TRIGGER_CASCADE);
+    }
+
+    private void applySnapshotToEngine(
+            Symbol symbol, MatchingEngine engine, MatchingEngineSnapshot snapshot) {
+        engine.restoreFromSnapshot(snapshot);
+        engineSnapshotOffsets.put(symbol, snapshot.lastKafkaOffset());
+        engineSnapshotPartitions.put(symbol, snapshot.kafkaPartition());
+        engineLatestOffsets.put(symbol, snapshot.lastKafkaOffset());
+        enginePartitions.put(symbol, snapshot.kafkaPartition());
+        partitionLatestOffsets.merge(
+                snapshot.kafkaPartition(), snapshot.lastKafkaOffset(), Math::max);
+        log.info(
+                "Restored engine for {} from snapshot at partition {} offset {}",
+                symbol,
+                snapshot.kafkaPartition(),
+                snapshot.lastKafkaOffset());
+        publishOrderBookMetrics(symbol, engine);
+    }
+
+    private void restoreEngineFromSnapshot(Symbol symbol, MatchingEngineSnapshot snapshot) {
+        engines.computeIfAbsent(
+                symbol,
+                s -> {
+                    MatchingEngine engine = createEmptyEngine(s);
+                    applySnapshotToEngine(s, engine, snapshot);
+                    return engine;
+                });
     }
 
     private Set<Symbol> resetStateForPartitions(Set<Integer> partitionIds) {
@@ -330,39 +404,44 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
     }
 
     private void initializeWatermarksOnAssignment(
-            Set<TopicPartition> partitions, Map<TopicPartition, Long> partitionResumeOffsets) {
-        if (consumerFactory == null || partitions.isEmpty()) {
-            return;
-        }
-        try (Consumer<String, OrderCommand> metaConsumer = consumerFactory.createConsumer()) {
-            Map<TopicPartition, Long> endOffsets = metaConsumer.endOffsets(partitions);
-            Map<TopicPartition, Long> beginningOffsets =
-                    partitionResumeOffsets.size() == partitions.size()
-                            ? Map.of()
-                            : metaConsumer.beginningOffsets(partitions);
+            Consumer<?, ?> consumer,
+            Set<TopicPartition> partitions,
+            Map<TopicPartition, Long> partitionResumeOffsets) {
+        Map<TopicPartition, OffsetAndMetadata> committedOffsets = consumer.committed(partitions);
+        Map<TopicPartition, Long> endOffsets = consumer.endOffsets(partitions);
+        Map<TopicPartition, Long> beginningOffsets =
+                partitionResumeOffsets.size() == partitions.size()
+                        ? Map.of()
+                        : consumer.beginningOffsets(partitions);
 
-            long maxEnd = -1L;
+        synchronized (lifecycleLock) {
             for (TopicPartition tp : partitions) {
-                long endOffset = endOffsets.getOrDefault(tp, 0L);
+                long endOffset = endOffsets != null ? endOffsets.getOrDefault(tp, 0L) : 0L;
                 long startOffset =
                         partitionResumeOffsets.containsKey(tp)
                                 ? partitionResumeOffsets.get(tp)
-                                : beginningOffsets.getOrDefault(tp, 0L);
-                maxEnd = Math.max(maxEnd, endOffset);
-                partitionWatermarks.put(tp, endOffset);
-                partitionCaughtUp.put(tp, endOffset <= startOffset);
+                                : (beginningOffsets != null
+                                        ? beginningOffsets.getOrDefault(tp, 0L)
+                                        : 0L);
+                OffsetAndMetadata committed =
+                        committedOffsets != null ? committedOffsets.get(tp) : null;
+                long recoveryWatermark =
+                        (committed != null && committed.offset() >= 0L)
+                                ? Math.min(committed.offset(), endOffset)
+                                : startOffset;
+                boolean caughtUp = recoveryWatermark <= startOffset;
+                partitionRecoveryStates.put(
+                        tp, PartitionRecoveryState.initialized(recoveryWatermark, caughtUp));
+                log.info(
+                        "Initialized partition {} recovery state: startOffset={}, committedOffset={},"
+                                + " endOffset={}, recoveryWatermark={}, caughtUp={}",
+                        tp,
+                        startOffset,
+                        committed != null ? committed.offset() : null,
+                        endOffset,
+                        recoveryWatermark,
+                        caughtUp);
             }
-            if (maxEnd >= 0L) {
-                highWatermark.set(maxEnd);
-                log.info("Initialized recovery high watermark to offset {}", maxEnd);
-            }
-            if (allAssignedPartitionsCaughtUp()) {
-                transitionToActive("ACTIVE: Engine caught up at assignment (no pending replay)");
-            }
-        } catch (Exception e) {
-            log.warn(
-                    "Could not query initial Kafka endOffsets during assignment: {}",
-                    e.getMessage());
         }
     }
 
@@ -378,12 +457,18 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
         TopicPartition partition = new TopicPartition(record.topic(), record.partition());
         long offset = record.offset();
 
-        initializeFallbackWatermarkIfNeeded(partition, consumer);
+        // If this record is at or past the partition's recovery watermark, transition to ACTIVE
+        // before processing so its live domain events are not suppressed.
+        maybeTransitionToActiveOnLiveOffset(partition, offset);
+
+        boolean partitionActive = isPartitionActive(partition);
 
         OrderCommand command = record.value();
         if (command == null) {
             log.warn("Received null OrderCommand at offset {}", offset);
-            acknowledge(ack);
+            if (partitionActive) {
+                acknowledge(ack);
+            }
             maybeTransitionToActive(partition, offset);
             return;
         }
@@ -400,16 +485,12 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
                     command.symbol(),
                     snapshotOffset);
             this.lastProcessedOffset.set(offset);
-            acknowledge(ack);
+            if (partitionActive) {
+                acknowledge(ack);
+            }
             maybeTransitionToActive(partition, offset);
             return;
         }
-
-        // If this record is strictly past the recovery watermark, transition to ACTIVE before
-        // processing so its live domain events are not suppressed.
-        maybeTransitionToActiveOnLiveOffset(partition, offset);
-
-        boolean publishEvents = isPartitionActive(partition);
 
         PendingPublish pending = pendingPublishByPartition.get(record.partition());
         if (pending != null && pending.offset == offset) {
@@ -427,7 +508,9 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
                         offset);
                 recordProcessedCommandId(record.partition(), command.commandId());
                 this.lastProcessedOffset.set(offset);
-                acknowledge(ack);
+                if (partitionActive) {
+                    acknowledge(ack);
+                }
                 maybeTransitionToActive(partition, offset);
                 return;
             }
@@ -435,8 +518,8 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
             // Process while still in RECOVERY if this partition is still replaying; transition to
             // ACTIVE happens strictly AFTER processing so replayed commands never emit duplicate
             // events.
-            List<OutboundEvent> outboundEvents = executeCommand(command, publishEvents);
-            if (publishEvents && kafkaTemplate != null && !outboundEvents.isEmpty()) {
+            List<OutboundEvent> outboundEvents = executeCommand(command, partitionActive);
+            if (partitionActive && kafkaTemplate != null && !outboundEvents.isEmpty()) {
                 PendingPublish newPending = new PendingPublish(offset, outboundEvents);
                 pendingPublishByPartition.put(record.partition(), newPending);
                 publishPendingEvents(newPending);
@@ -455,124 +538,110 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
                         .computeIfAbsent(record.partition(), ignored -> new AtomicLong(0L))
                         .incrementAndGet();
 
+        // Only commit offsets in ACTIVE mode so a mid-replay crash never regresses Kafka's
+        // committed offset. Commit before triggering periodic snapshots so snapshotOffset remains
+        // strictly behind committedOffset.
+        if (partitionActive) {
+            acknowledge(ack);
+        }
+
         if (partitionCount % snapshotInterval == 0) {
             triggerPartitionSnapshots(record.partition(), offset);
         }
 
-        acknowledge(ack);
         maybeTransitionToActive(partition, offset);
     }
 
     @EventListener
     public void onContainerIdle(ListenerContainerIdleEvent event) {
-        if (this.state != EngineLifecycleState.RECOVERY) {
-            return;
-        }
         Consumer<?, ?> consumer = event.getConsumer();
         Collection<TopicPartition> partitions = event.getTopicPartitions();
         if (consumer == null || partitions == null || partitions.isEmpty()) {
             return;
         }
-        try {
-            Map<TopicPartition, Long> endOffsets = consumer.endOffsets(partitions);
-            for (TopicPartition tp : partitions) {
-                long endOffset = endOffsets.getOrDefault(tp, 0L);
-                long position = consumer.position(tp);
-                partitionWatermarks.putIfAbsent(tp, endOffset);
-                boolean partitionDone = position >= endOffset;
-                partitionCaughtUp.put(tp, partitionDone);
+        List<TopicPartition> recoveringPartitions = new ArrayList<>();
+        for (TopicPartition tp : partitions) {
+            PartitionRecoveryState recoveryState = partitionRecoveryStates.get(tp);
+            if (recoveryState != null && recoveryState.initialized() && !recoveryState.caughtUp()) {
+                recoveringPartitions.add(tp);
             }
-            if (allAssignedPartitionsCaughtUp()) {
-                transitionToActive("ACTIVE: Engine caught up on idle container");
+        }
+        if (recoveringPartitions.isEmpty()) {
+            return;
+        }
+        try {
+            for (TopicPartition tp : recoveringPartitions) {
+                long position = consumer.position(tp);
+                synchronized (lifecycleLock) {
+                    PartitionRecoveryState current = partitionRecoveryStates.get(tp);
+                    if (current != null
+                            && current.initialized()
+                            && !current.caughtUp()
+                            && position >= current.recoveryWatermark()) {
+                        partitionRecoveryStates.put(tp, current.markCaughtUp());
+                    }
+                }
+            }
+            synchronized (lifecycleLock) {
+                recomputeGlobalReadinessLocked(
+                        "ACTIVE: Engine caught up on idle container",
+                        "RECOVERY: Engine is recovering state from Kafka");
             }
         } catch (Exception e) {
             log.warn("Could not evaluate recovery catch-up on idle event: {}", e.getMessage());
         }
     }
 
-    private void initializeFallbackWatermarkIfNeeded(
-            TopicPartition partition, Consumer<?, ?> consumer) {
-        if (this.state != EngineLifecycleState.RECOVERY
-                || partitionWatermarks.containsKey(partition)) {
-            return;
-        }
-        if (highWatermark.get() >= 0L) {
-            partitionWatermarks.put(partition, highWatermark.get());
-            partitionCaughtUp.putIfAbsent(partition, false);
-            return;
-        }
-        if (consumer != null) {
-            try {
-                Set<TopicPartition> assignment = consumer.assignment();
-                Map<TopicPartition, Long> endOffsets = consumer.endOffsets(assignment);
-                long maxEnd = 0L;
-                for (Map.Entry<TopicPartition, Long> entry : endOffsets.entrySet()) {
-                    partitionWatermarks.putIfAbsent(entry.getKey(), entry.getValue());
-                    partitionCaughtUp.putIfAbsent(entry.getKey(), false);
-                    maxEnd = Math.max(maxEnd, entry.getValue());
-                }
-                highWatermark.set(maxEnd);
-                log.info("Initialized Kafka high watermark to offset {}", maxEnd);
-            } catch (Exception e) {
-                log.warn("Could not query consumer endOffsets: {}", e.getMessage());
-            }
-        }
-    }
-
     private void maybeTransitionToActiveOnLiveOffset(TopicPartition partition, long offset) {
-        if (this.state != EngineLifecycleState.RECOVERY) {
+        PartitionRecoveryState recoveryState = partitionRecoveryStates.get(partition);
+        if (recoveryState == null || !recoveryState.initialized() || recoveryState.caughtUp()) {
             return;
         }
-        Long watermark = partitionWatermarks.get(partition);
-        long effectiveWatermark = (watermark != null) ? watermark : highWatermark.get();
-        if (effectiveWatermark >= 0L && offset >= effectiveWatermark) {
-            if (watermark == null) {
-                transitionToActive("ACTIVE: Engine caught up before live offset " + offset);
-            } else {
-                markPartitionCaughtUp(
-                        partition, "ACTIVE: Engine caught up before live offset " + offset);
-            }
+        if (offset >= recoveryState.recoveryWatermark()) {
+            markPartitionCaughtUp(
+                    partition, "ACTIVE: Engine caught up before live offset " + offset);
         }
     }
 
     private void maybeTransitionToActive(TopicPartition partition, long processedOffset) {
-        if (this.state != EngineLifecycleState.RECOVERY) {
+        PartitionRecoveryState recoveryState = partitionRecoveryStates.get(partition);
+        if (recoveryState == null || !recoveryState.initialized() || recoveryState.caughtUp()) {
             return;
         }
-        Long watermark = partitionWatermarks.get(partition);
-        if (watermark == null) {
-            long globalWatermark = highWatermark.get();
-            if (globalWatermark >= 0L && processedOffset >= globalWatermark - 1L) {
-                transitionToActive("ACTIVE: Engine ready at offset " + processedOffset);
-            }
-            return;
-        }
-        if (processedOffset >= watermark - 1L) {
+        if (processedOffset >= recoveryState.recoveryWatermark() - 1L) {
             markPartitionCaughtUp(partition, "ACTIVE: Engine ready at offset " + processedOffset);
         }
     }
 
     private void markPartitionCaughtUp(TopicPartition partition, String activeMessage) {
-        partitionCaughtUp.put(partition, true);
-        if (allAssignedPartitionsCaughtUp()) {
-            transitionToActive(activeMessage);
+        synchronized (lifecycleLock) {
+            PartitionRecoveryState current = partitionRecoveryStates.get(partition);
+            if (current == null || !current.initialized() || current.caughtUp()) {
+                return;
+            }
+            partitionRecoveryStates.put(partition, current.markCaughtUp());
+            recomputeGlobalReadinessLocked(
+                    activeMessage, "RECOVERY: Engine is recovering state from Kafka");
         }
     }
 
-    private boolean isPartitionActive(TopicPartition partition) {
-        return this.state == EngineLifecycleState.ACTIVE
-                || Boolean.TRUE.equals(partitionCaughtUp.get(partition));
-    }
-
-    private boolean allAssignedPartitionsCaughtUp() {
-        return !partitionCaughtUp.isEmpty()
-                && partitionCaughtUp.values().stream().allMatch(Boolean::booleanValue);
-    }
-
-    private void transitionToActive(String message) {
-        this.state = EngineLifecycleState.ACTIVE;
-        this.readinessIndicator.setReady(true, message);
-        log.info("Matching engine transitioned from RECOVERY to ACTIVE ({})", message);
+    private void recomputeGlobalReadinessLocked(String activeMessage, String recoveryMessage) {
+        boolean ready =
+                inProgressAssignments == 0
+                        && !partitionRecoveryStates.isEmpty()
+                        && partitionRecoveryStates.values().stream()
+                                .allMatch(ps -> ps.initialized() && ps.caughtUp());
+        if (ready) {
+            if (this.state != EngineLifecycleState.ACTIVE || !this.readinessIndicator.isReady()) {
+                this.state = EngineLifecycleState.ACTIVE;
+                this.readinessIndicator.setReady(true, activeMessage);
+                log.info(
+                        "Matching engine transitioned from RECOVERY to ACTIVE ({})", activeMessage);
+            }
+        } else {
+            this.state = EngineLifecycleState.RECOVERY;
+            this.readinessIndicator.setReady(false, recoveryMessage);
+        }
     }
 
     private static void acknowledge(Acknowledgment ack) {
@@ -1081,18 +1150,56 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
     public void onShutdown() {
         log.info("Shutdown detected. Awaiting async snapshots and persisting latest state.");
         awaitInFlightSnapshots();
+        synchronized (lifecycleLock) {
+            Set<Integer> allPartitions = new HashSet<>(enginePartitions.values());
+            flushCleanSnapshotsForPartitions(allPartitions, true);
+        }
+    }
+
+    private void flushCleanSnapshotsForPartitions(
+            Set<Integer> partitionIds, boolean rethrowOnError) {
+        if (partitionIds.isEmpty()) {
+            return;
+        }
         for (MatchingEngine engine : engines.values()) {
-            long offsetToSave = engineLatestOffsets.getOrDefault(engine.getSymbol(), -1L);
+            Symbol symbol = engine.getSymbol();
+            Integer partition = enginePartitions.get(symbol);
+            if (partition == null || !partitionIds.contains(partition)) {
+                continue;
+            }
+            if (pendingPublishByPartition.containsKey(partition)) {
+                log.warn(
+                        "Skipping snapshot for {} on partition {} due to unpublished pending"
+                                + " events",
+                        symbol,
+                        partition);
+                continue;
+            }
+            long offsetToSave = engineLatestOffsets.getOrDefault(symbol, -1L);
             if (offsetToSave < 0L) {
                 continue;
             }
-            int partition = enginePartitions.getOrDefault(engine.getSymbol(), 0);
             long partitionOffset = partitionLatestOffsets.getOrDefault(partition, offsetToSave);
             long effectiveOffset = Math.max(offsetToSave, partitionOffset);
-            MatchingEngineSnapshot snapshot = engine.takeSnapshot(partition, effectiveOffset);
-            snapshotService.saveSnapshot(snapshot);
-            engineSnapshotOffsets.put(engine.getSymbol(), effectiveOffset);
-            engineSnapshotPartitions.put(engine.getSymbol(), partition);
+            long existingSnapshotOffset = engineSnapshotOffsets.getOrDefault(symbol, -1L);
+            if (existingSnapshotOffset >= effectiveOffset) {
+                continue;
+            }
+            try {
+                MatchingEngineSnapshot snapshot = engine.takeSnapshot(partition, effectiveOffset);
+                snapshotService.saveSnapshot(snapshot);
+                engineSnapshotOffsets.put(symbol, effectiveOffset);
+                engineSnapshotPartitions.put(symbol, partition);
+            } catch (RuntimeException ex) {
+                if (rethrowOnError) {
+                    throw ex;
+                }
+                log.warn(
+                        "Could not flush snapshot for {} on partition {} during revocation: {}",
+                        symbol,
+                        partition,
+                        ex.getMessage());
+            }
         }
     }
 
@@ -1105,6 +1212,25 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
             CompletableFuture.allOf(pending).get(SHUTDOWN_ASYNC_WAIT_SECONDS, TimeUnit.SECONDS);
         } catch (Exception e) {
             log.warn("Timed out or interrupted awaiting async snapshots: {}", e.getMessage());
+        }
+    }
+
+    private record PartitionRecoveryState(
+            long recoveryWatermark, boolean caughtUp, boolean initialized) {
+        private static final PartitionRecoveryState PENDING =
+                new PartitionRecoveryState(Long.MAX_VALUE, false, false);
+
+        private static PartitionRecoveryState pending() {
+            return PENDING;
+        }
+
+        private static PartitionRecoveryState initialized(
+                long recoveryWatermark, boolean caughtUp) {
+            return new PartitionRecoveryState(recoveryWatermark, caughtUp, true);
+        }
+
+        private PartitionRecoveryState markCaughtUp() {
+            return new PartitionRecoveryState(recoveryWatermark, true, initialized);
         }
     }
 

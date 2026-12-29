@@ -240,6 +240,7 @@ class LiquiditySeederBotIT {
     void waitForEngineReady() {
         KafkaListenerTestSupport.awaitMatchingEngineReady(
                 listenerEndpointRegistry, orderCommandConsumer, PARTITION_COUNT);
+        KafkaListenerTestSupport.awaitDbSyncReady(listenerEndpointRegistry, 2, PARTITION_COUNT);
     }
 
     @AfterEach
