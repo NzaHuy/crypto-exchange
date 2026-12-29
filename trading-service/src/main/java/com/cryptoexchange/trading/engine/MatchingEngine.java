@@ -12,6 +12,7 @@ import com.cryptoexchange.common.util.FixedPoint;
 import com.cryptoexchange.trading.orderbook.Order;
 import com.cryptoexchange.trading.orderbook.OrderBook;
 import com.cryptoexchange.trading.orderbook.OrderBookDepth;
+import com.cryptoexchange.trading.orderbook.OrderBookStats;
 import com.cryptoexchange.trading.orderbook.StopOrderBook;
 import com.cryptoexchange.trading.snapshot.MatchingEngineSnapshot;
 import com.cryptoexchange.trading.snapshot.RestingOrderDto;
@@ -232,6 +233,11 @@ public final class MatchingEngine {
      */
     public OrderBookDepth getDepth(int maxLevels) {
         return orderBook.getDepth(maxLevels);
+    }
+
+    /** Captures an immutable summary of resting depth and top-of-book prices for metrics. */
+    public OrderBookStats getOrderBookStats() {
+        return orderBook.getStats();
     }
 
     StopOrderBook getStopOrderBook() {

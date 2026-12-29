@@ -24,6 +24,7 @@ import com.cryptoexchange.trading.engine.EngineLifecycleState;
 import com.cryptoexchange.trading.engine.MatchResult;
 import com.cryptoexchange.trading.engine.MatchingEngine;
 import com.cryptoexchange.trading.health.EngineReadinessIndicator;
+import com.cryptoexchange.trading.metrics.TradingMetrics;
 import com.cryptoexchange.trading.orderbook.Order;
 import com.cryptoexchange.trading.orderbook.OrderBook;
 import com.cryptoexchange.trading.orderbook.StopOrderBook;
@@ -89,6 +90,7 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
     private final KafkaTemplate<String, Object> kafkaTemplate;
     private final TradingPairRepository tradingPairRepository;
     private final ConsumerFactory<String, OrderCommand> consumerFactory;
+    private final TradingMetrics tradingMetrics;
     private final long snapshotInterval;
     private final Duration sendTimeout;
     private final int dedupCacheSize;
@@ -124,6 +126,7 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
             KafkaTemplate<String, Object> kafkaTemplate,
             TradingPairRepository tradingPairRepository,
             ConsumerFactory<String, OrderCommand> consumerFactory,
+            TradingMetrics tradingMetrics,
             @Value("${trading.snapshot.interval-commands:10000}") long snapshotInterval,
             @Value("${trading.kafka.consumer.send-timeout:5s}") Duration sendTimeout,
             @Value("${trading.kafka.consumer.dedup-cache-size:10000}") int dedupCacheSize) {
@@ -134,6 +137,8 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
         this.kafkaTemplate = kafkaTemplate;
         this.tradingPairRepository = tradingPairRepository;
         this.consumerFactory = consumerFactory;
+        this.tradingMetrics =
+                Objects.requireNonNull(tradingMetrics, "tradingMetrics must not be null");
         this.snapshotInterval = Math.max(1L, snapshotInterval);
         this.sendTimeout =
                 (sendTimeout != null && !sendTimeout.isNegative() && !sendTimeout.isZero())
@@ -197,6 +202,7 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
                                 s,
                                 snapshot.kafkaPartition(),
                                 snapshot.lastKafkaOffset());
+                        publishOrderBookMetrics(s, engine);
                     }
                     return engine;
                 });
@@ -312,6 +318,7 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
                     enginePartitions.getOrDefault(symbol, engineSnapshotPartitions.get(symbol));
             if (ownerPartition != null && partitionIds.contains(ownerPartition)) {
                 engines.remove(symbol);
+                tradingMetrics.removeOrderBookMetrics(symbol);
                 engineSnapshotOffsets.remove(symbol);
                 engineSnapshotPartitions.remove(symbol);
                 engineLatestOffsets.remove(symbol);
@@ -623,11 +630,19 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
         if (command instanceof PlaceOrderCommand placeCmd) {
             long internalOrderId = engine.nextOrderSequence();
             Order order = toOrder(placeCmd, internalOrderId);
+            long startNanos = buildEvents ? System.nanoTime() : 0L;
             MatchResult result;
             try {
                 result = engine.processOrder(order, placeCmd.traceId());
-            } catch (IllegalArgumentException ex) {
-                if (placeCmd.type() == OrderType.STOP_LIMIT) {
+            } catch (RuntimeException ex) {
+                if (ex instanceof IllegalArgumentException
+                        && placeCmd.type() == OrderType.STOP_LIMIT) {
+                    if (buildEvents) {
+                        tradingMetrics.recordMatchingDuration(
+                                placeCmd.symbol(),
+                                TradingMetrics.MatchOutcome.REJECTED,
+                                System.nanoTime() - startNanos);
+                    }
                     log.info(
                             "Rejecting STOP_LIMIT order {} on {}: {}",
                             placeCmd.orderId(),
@@ -640,12 +655,26 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
                             buildOrderRejectedEvent(
                                     placeCmd, placeCmd.quantity(), ex.getMessage()));
                 }
+                if (buildEvents) {
+                    tradingMetrics.recordMatchingDuration(
+                            placeCmd.symbol(),
+                            TradingMetrics.MatchOutcome.ERROR,
+                            System.nanoTime() - startNanos);
+                }
                 throw ex;
             }
+
+            long elapsedNanos = buildEvents ? (System.nanoTime() - startNanos) : 0L;
+            publishOrderBookMetrics(placeCmd.symbol(), engine);
 
             if (!buildEvents) {
                 return List.of();
             }
+            tradingMetrics.recordMatchingDuration(
+                    placeCmd.symbol(),
+                    TradingMetrics.MatchOutcome.fromStatus(result.takerOrder().getStatus()),
+                    elapsedNanos);
+            tradingMetrics.recordTrades(result.trades());
             return buildPlaceOrderEvents(placeCmd, result);
         }
 
@@ -667,6 +696,9 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
                 return List.of();
             }
             Order cancelled = engine.cancelOrder(cancelCmd.orderId());
+            if (cancelled != null) {
+                publishOrderBookMetrics(cancelCmd.symbol(), engine);
+            }
             if (!buildEvents || cancelled == null) {
                 return List.of();
             }
@@ -681,6 +713,10 @@ public class OrderCommandConsumer implements ConsumerSeekAware {
         }
 
         return List.of();
+    }
+
+    private void publishOrderBookMetrics(Symbol symbol, MatchingEngine engine) {
+        tradingMetrics.updateOrderBookMetrics(symbol, engine.getOrderBookStats());
     }
 
     private static Order toOrder(PlaceOrderCommand placeCmd, long internalOrderId) {

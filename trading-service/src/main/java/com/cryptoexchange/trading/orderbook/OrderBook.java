@@ -472,6 +472,11 @@ public class OrderBook {
         return ordersById.size();
     }
 
+    /** Captures resting price-level counts and top-of-book prices as an immutable summary. */
+    public OrderBookStats getStats() {
+        return new OrderBookStats(bidLevelsCount(), askLevelsCount(), getBestBid(), getBestAsk());
+    }
+
     /**
      * Extracts an immutable L2 market depth snapshot up to maxLevels on each side.
      *

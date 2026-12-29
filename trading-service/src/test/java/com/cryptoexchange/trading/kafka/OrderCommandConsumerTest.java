@@ -2,6 +2,7 @@ package com.cryptoexchange.trading.kafka;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.within;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
@@ -35,9 +36,14 @@ import com.cryptoexchange.trading.domain.TradingPairStatus;
 import com.cryptoexchange.trading.engine.EngineLifecycleState;
 import com.cryptoexchange.trading.engine.MatchingEngine;
 import com.cryptoexchange.trading.health.EngineReadinessIndicator;
+import com.cryptoexchange.trading.metrics.TradingMetrics;
 import com.cryptoexchange.trading.repository.TradingPairRepository;
 import com.cryptoexchange.trading.snapshot.MatchingEngineSnapshot;
 import com.cryptoexchange.trading.snapshot.SnapshotService;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.Timer;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
@@ -68,6 +74,8 @@ class OrderCommandConsumerTest {
     private EngineReadinessIndicator readinessIndicator;
     private KafkaTemplate<String, Object> kafkaTemplate;
     private TradingPairRepository tradingPairRepository;
+    private SimpleMeterRegistry meterRegistry;
+    private TradingMetrics tradingMetrics;
     private OrderCommandConsumer consumer;
 
     @BeforeEach
@@ -76,6 +84,8 @@ class OrderCommandConsumerTest {
         readinessIndicator = new EngineReadinessIndicator();
         kafkaTemplate = mock(KafkaTemplate.class);
         tradingPairRepository = mock(TradingPairRepository.class);
+        meterRegistry = new SimpleMeterRegistry();
+        tradingMetrics = new TradingMetrics(Optional.of(meterRegistry));
 
         when(snapshotService.loadSnapshot(any())).thenReturn(Optional.empty());
         when(snapshotService.loadAllSnapshots()).thenReturn(Map.of());
@@ -91,6 +101,7 @@ class OrderCommandConsumerTest {
                         kafkaTemplate,
                         tradingPairRepository,
                         null,
+                        tradingMetrics,
                         5L,
                         Duration.ofSeconds(5),
                         10_000);
@@ -664,6 +675,7 @@ class OrderCommandConsumerTest {
                         null,
                         null,
                         null,
+                        tradingMetrics,
                         1000L,
                         Duration.ofSeconds(5),
                         10_000);
@@ -703,6 +715,7 @@ class OrderCommandConsumerTest {
                         kafkaTemplate,
                         tradingPairRepository,
                         factory,
+                        tradingMetrics,
                         5L,
                         Duration.ofSeconds(5),
                         10_000);
@@ -1016,6 +1029,7 @@ class OrderCommandConsumerTest {
                         kafkaTemplate,
                         tradingPairRepository,
                         localConsumerFactory,
+                        tradingMetrics,
                         5L,
                         Duration.ofSeconds(5),
                         10_000);
@@ -1651,5 +1665,230 @@ class OrderCommandConsumerTest {
                                                 && expired.remainingQuantity()
                                                                 .compareTo(new BigDecimal("1.5"))
                                                         == 0));
+    }
+
+    @Test
+    @DisplayName(
+            "ACTIVE matching records trade count, quote volume, matching duration, and updates book gauges")
+    void activeMatchingRecordsTradesVolumeDurationAndBookGauges() {
+        consumer.setState(EngineLifecycleState.ACTIVE);
+
+        UUID bidOrderId = UUID.randomUUID();
+        UUID bidUserId = UUID.randomUUID();
+        PlaceOrderCommand restingBid =
+                new PlaceOrderCommand(
+                        UUID.randomUUID(),
+                        Instant.now(),
+                        "trace-bid",
+                        bidOrderId,
+                        bidUserId,
+                        "c-bid",
+                        SYMBOL,
+                        OrderSide.BUY,
+                        OrderType.LIMIT,
+                        new BigDecimal("49990.00"),
+                        new BigDecimal("1.0"),
+                        TimeInForce.GTC,
+                        null);
+        PlaceOrderCommand restingAsk =
+                createPlaceOrder(UUID.randomUUID(), OrderSide.SELL, "50000.00", "1.0");
+
+        consumer.processCommand(restingBid, true);
+        consumer.processCommand(restingAsk, true);
+
+        Gauge buyDepth =
+                meterRegistry
+                        .find(TradingMetrics.METRIC_ORDERBOOK_DEPTH)
+                        .tag("symbol", "BTC_USDT")
+                        .tag("side", "BUY")
+                        .gauge();
+        Gauge sellDepth =
+                meterRegistry
+                        .find(TradingMetrics.METRIC_ORDERBOOK_DEPTH)
+                        .tag("symbol", "BTC_USDT")
+                        .tag("side", "SELL")
+                        .gauge();
+        Gauge spread =
+                meterRegistry
+                        .find(TradingMetrics.METRIC_ORDERBOOK_SPREAD)
+                        .tag("symbol", "BTC_USDT")
+                        .gauge();
+
+        assertThat(buyDepth).isNotNull();
+        assertThat(sellDepth).isNotNull();
+        assertThat(spread).isNotNull();
+        assertThat(buyDepth.value()).isEqualTo(1.0);
+        assertThat(sellDepth.value()).isEqualTo(1.0);
+        assertThat(spread.value()).isCloseTo(10.0, within(1e-8));
+
+        // Match against resting ask
+        PlaceOrderCommand aggressiveBuy =
+                createPlaceOrder(UUID.randomUUID(), OrderSide.BUY, "50000.00", "0.5");
+        consumer.processCommand(aggressiveBuy, true);
+
+        Counter tradesCounter =
+                meterRegistry
+                        .find(TradingMetrics.METRIC_TRADES_EXECUTED)
+                        .tag("symbol", "BTC_USDT")
+                        .tag("maker_side", "SELL")
+                        .counter();
+        Counter volumeCounter =
+                meterRegistry
+                        .find(TradingMetrics.METRIC_VOLUME)
+                        .tag("symbol", "BTC_USDT")
+                        .counter();
+        Timer filledTimer =
+                meterRegistry
+                        .find(TradingMetrics.METRIC_MATCHING_DURATION)
+                        .tag("symbol", "BTC_USDT")
+                        .tag("result", OrderStatus.FILLED.name())
+                        .timer();
+
+        assertThat(tradesCounter).isNotNull();
+        assertThat(tradesCounter.count()).isEqualTo(1.0);
+        assertThat(volumeCounter).isNotNull();
+        assertThat(volumeCounter.count()).isCloseTo(25_000.0, within(0.01));
+        assertThat(filledTimer).isNotNull();
+        assertThat(filledTimer.count()).isEqualTo(1L);
+
+        // Cancel resting bid -> buy depth drops to 0 and spread becomes NaN
+        consumer.processCommand(
+                new CancelOrderCommand(
+                        UUID.randomUUID(),
+                        Instant.now(),
+                        "trace-cancel",
+                        bidOrderId,
+                        bidUserId,
+                        SYMBOL),
+                true);
+        assertThat(buyDepth.value()).isEqualTo(0.0);
+        assertThat(spread.value()).isNaN();
+    }
+
+    @Test
+    @DisplayName(
+            "RECOVERY replay updates order book gauges but suppresses trade, volume, and duration metrics")
+    void recoveryReplayUpdatesBookGaugesButSuppressesEventMetrics() {
+        consumer.setState(EngineLifecycleState.RECOVERY);
+
+        consumer.processCommand(
+                createPlaceOrder(UUID.randomUUID(), OrderSide.SELL, "50000.00", "1.0"), false);
+        consumer.processCommand(
+                createPlaceOrder(UUID.randomUUID(), OrderSide.BUY, "50000.00", "0.4"), false);
+        consumer.processCommand(
+                createPlaceOrder(UUID.randomUUID(), OrderSide.BUY, "49995.00", "1.0"), false);
+
+        Gauge buyDepth =
+                meterRegistry
+                        .find(TradingMetrics.METRIC_ORDERBOOK_DEPTH)
+                        .tag("symbol", "BTC_USDT")
+                        .tag("side", "BUY")
+                        .gauge();
+        Gauge sellDepth =
+                meterRegistry
+                        .find(TradingMetrics.METRIC_ORDERBOOK_DEPTH)
+                        .tag("symbol", "BTC_USDT")
+                        .tag("side", "SELL")
+                        .gauge();
+        Gauge spread =
+                meterRegistry
+                        .find(TradingMetrics.METRIC_ORDERBOOK_SPREAD)
+                        .tag("symbol", "BTC_USDT")
+                        .gauge();
+
+        assertThat(buyDepth).isNotNull();
+        assertThat(sellDepth).isNotNull();
+        assertThat(spread).isNotNull();
+        assertThat(buyDepth.value()).isEqualTo(1.0);
+        assertThat(sellDepth.value()).isEqualTo(1.0);
+        assertThat(spread.value()).isCloseTo(5.0, within(1e-8));
+
+        assertThat(meterRegistry.find(TradingMetrics.METRIC_TRADES_EXECUTED).counter()).isNull();
+        assertThat(meterRegistry.find(TradingMetrics.METRIC_VOLUME).counter()).isNull();
+        assertThat(meterRegistry.find(TradingMetrics.METRIC_MATCHING_DURATION).timer()).isNull();
+    }
+
+    @Test
+    @DisplayName("STOP_LIMIT rejection records matching duration timer with REJECTED result")
+    void stopLimitRejectionRecordsMatchingDurationWithRejectedResult() {
+        consumer.setState(EngineLifecycleState.ACTIVE);
+
+        // First establish lastTradedPrice = 50000
+        consumer.processCommand(
+                createPlaceOrder(UUID.randomUUID(), OrderSide.SELL, "50000.00", "1.0"), true);
+        consumer.processCommand(
+                createPlaceOrder(UUID.randomUUID(), OrderSide.BUY, "50000.00", "1.0"), true);
+
+        // STOP_LIMIT BUY with stopPrice <= lastTradedPrice is rejected by MatchingEngine
+        PlaceOrderCommand invalidStop =
+                new PlaceOrderCommand(
+                        UUID.randomUUID(),
+                        Instant.now(),
+                        "trace-stop",
+                        UUID.randomUUID(),
+                        UUID.randomUUID(),
+                        "c-stop",
+                        SYMBOL,
+                        OrderSide.BUY,
+                        OrderType.STOP_LIMIT,
+                        new BigDecimal("50000.00"),
+                        new BigDecimal("1.0"),
+                        TimeInForce.GTC,
+                        new BigDecimal("49000.00"));
+        consumer.processCommand(invalidStop, true);
+
+        Timer rejectedTimer =
+                meterRegistry
+                        .find(TradingMetrics.METRIC_MATCHING_DURATION)
+                        .tag("symbol", "BTC_USDT")
+                        .tag("result", OrderStatus.REJECTED.name())
+                        .timer();
+        assertThat(rejectedTimer).isNotNull();
+        assertThat(rejectedTimer.count()).isEqualTo(1L);
+    }
+
+    @Test
+    @DisplayName("onPartitionsRevoked deregisters order book gauges for revoked symbols")
+    void onPartitionsRevokedDeregistersOrderBookGauges() {
+        consumer.setState(EngineLifecycleState.ACTIVE);
+        TopicPartition tp0 = new TopicPartition(KafkaTopicConstants.ORDER_COMMANDS, 0);
+
+        PlaceOrderCommand bid =
+                createPlaceOrder(UUID.randomUUID(), OrderSide.BUY, "49990.00", "1.0");
+        consumer.onMessage(
+                new ConsumerRecord<>(
+                        KafkaTopicConstants.ORDER_COMMANDS, 0, 0L, SYMBOL.value(), bid),
+                mock(Acknowledgment.class),
+                null);
+
+        assertThat(
+                        meterRegistry
+                                .find(TradingMetrics.METRIC_ORDERBOOK_SPREAD)
+                                .tag("symbol", "BTC_USDT")
+                                .gauge())
+                .isNotNull();
+
+        consumer.onPartitionsRevoked(List.of(tp0));
+
+        assertThat(
+                        meterRegistry
+                                .find(TradingMetrics.METRIC_ORDERBOOK_DEPTH)
+                                .tag("symbol", "BTC_USDT")
+                                .tag("side", "BUY")
+                                .gauge())
+                .isNull();
+        assertThat(
+                        meterRegistry
+                                .find(TradingMetrics.METRIC_ORDERBOOK_DEPTH)
+                                .tag("symbol", "BTC_USDT")
+                                .tag("side", "SELL")
+                                .gauge())
+                .isNull();
+        assertThat(
+                        meterRegistry
+                                .find(TradingMetrics.METRIC_ORDERBOOK_SPREAD)
+                                .tag("symbol", "BTC_USDT")
+                                .gauge())
+                .isNull();
     }
 }
