@@ -13,7 +13,7 @@ import com.cryptoexchange.common.enums.ErrorCode;
 import com.cryptoexchange.common.exception.ResourceNotFoundException;
 import com.cryptoexchange.common.model.Symbol;
 import com.cryptoexchange.marketdata.dto.response.TickerResponse;
-import com.cryptoexchange.marketdata.exception.MarketDataExceptionHandler;
+import com.cryptoexchange.marketdata.exception.GlobalExceptionHandler;
 import com.cryptoexchange.marketdata.exception.ServiceUnavailableException;
 import com.cryptoexchange.marketdata.service.TickerQueryService;
 import java.math.BigDecimal;
@@ -28,7 +28,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
 @WebMvcTest(controllers = TickerController.class)
-@Import(MarketDataExceptionHandler.class)
+@Import(GlobalExceptionHandler.class)
 class TickerControllerTest {
 
     @Autowired private MockMvc mockMvc;

@@ -13,6 +13,7 @@ import com.cryptoexchange.auth.dto.UserProfileResponse;
 import com.cryptoexchange.auth.exception.GlobalExceptionHandler;
 import com.cryptoexchange.auth.security.ExpiredTokenException;
 import com.cryptoexchange.auth.security.Http401AuthenticationEntryPoint;
+import com.cryptoexchange.auth.security.Http403AccessDeniedHandler;
 import com.cryptoexchange.auth.security.JwtClaims;
 import com.cryptoexchange.auth.security.JwtTokenProvider;
 import com.cryptoexchange.auth.service.AuthService;
@@ -30,7 +31,12 @@ import org.springframework.context.annotation.Import;
 import org.springframework.test.web.servlet.MockMvc;
 
 @WebMvcTest(controllers = AuthController.class)
-@Import({SecurityConfig.class, GlobalExceptionHandler.class, Http401AuthenticationEntryPoint.class})
+@Import({
+    SecurityConfig.class,
+    GlobalExceptionHandler.class,
+    Http401AuthenticationEntryPoint.class,
+    Http403AccessDeniedHandler.class
+})
 class AuthControllerGetProfileTest {
 
     @Autowired private MockMvc mockMvc;

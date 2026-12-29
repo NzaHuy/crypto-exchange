@@ -6,7 +6,7 @@ import com.cryptoexchange.common.exception.BusinessException;
 /**
  * Thrown when market data is temporarily unavailable (e.g. cold start cache warming).
  *
- * <p>Translates to HTTP 503 Service Unavailable via {@link MarketDataExceptionHandler}.
+ * <p>Translates to HTTP 503 Service Unavailable via {@link GlobalExceptionHandler}.
  */
 public class ServiceUnavailableException extends BusinessException {
 

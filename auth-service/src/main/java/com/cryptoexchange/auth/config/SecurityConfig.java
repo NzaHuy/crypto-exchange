@@ -1,6 +1,7 @@
 package com.cryptoexchange.auth.config;
 
 import com.cryptoexchange.auth.security.Http401AuthenticationEntryPoint;
+import com.cryptoexchange.auth.security.Http403AccessDeniedHandler;
 import com.cryptoexchange.auth.security.InternalAuthenticationFilter;
 import com.cryptoexchange.auth.security.JwtTokenProvider;
 import com.cryptoexchange.auth.security.SecurityConstants;
@@ -25,12 +26,15 @@ public class SecurityConfig {
 
     private final JwtTokenProvider jwtTokenProvider;
     private final Http401AuthenticationEntryPoint authenticationEntryPoint;
+    private final Http403AccessDeniedHandler accessDeniedHandler;
 
     public SecurityConfig(
             JwtTokenProvider jwtTokenProvider,
-            Http401AuthenticationEntryPoint authenticationEntryPoint) {
+            Http401AuthenticationEntryPoint authenticationEntryPoint,
+            Http403AccessDeniedHandler accessDeniedHandler) {
         this.jwtTokenProvider = jwtTokenProvider;
         this.authenticationEntryPoint = authenticationEntryPoint;
+        this.accessDeniedHandler = accessDeniedHandler;
     }
 
     @Bean
@@ -45,7 +49,10 @@ public class SecurityConfig {
                 .sessionManagement(
                         session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .exceptionHandling(
-                        exception -> exception.authenticationEntryPoint(authenticationEntryPoint))
+                        exception ->
+                                exception
+                                        .authenticationEntryPoint(authenticationEntryPoint)
+                                        .accessDeniedHandler(accessDeniedHandler))
                 .addFilterBefore(
                         new InternalAuthenticationFilter(
                                 jwtTokenProvider, authenticationEntryPoint),

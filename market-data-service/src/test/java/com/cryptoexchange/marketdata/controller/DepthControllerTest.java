@@ -14,7 +14,7 @@ import com.cryptoexchange.common.enums.ErrorCode;
 import com.cryptoexchange.common.exception.ResourceNotFoundException;
 import com.cryptoexchange.common.model.Symbol;
 import com.cryptoexchange.marketdata.dto.response.DepthResponse;
-import com.cryptoexchange.marketdata.exception.MarketDataExceptionHandler;
+import com.cryptoexchange.marketdata.exception.GlobalExceptionHandler;
 import com.cryptoexchange.marketdata.exception.ServiceUnavailableException;
 import com.cryptoexchange.marketdata.service.DepthQueryService;
 import java.util.List;
@@ -29,7 +29,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
 @WebMvcTest(controllers = DepthController.class)
-@Import(MarketDataExceptionHandler.class)
+@Import(GlobalExceptionHandler.class)
 class DepthControllerTest {
 
     @Autowired private MockMvc mockMvc;

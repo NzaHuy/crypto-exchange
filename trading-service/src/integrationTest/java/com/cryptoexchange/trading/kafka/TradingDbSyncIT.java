@@ -20,7 +20,10 @@ import com.cryptoexchange.common.event.OrderTriggeredEvent;
 import com.cryptoexchange.common.event.TradeExecutedEvent;
 import com.cryptoexchange.common.event.TradeParticipant;
 import com.cryptoexchange.common.model.Symbol;
+import com.cryptoexchange.trading.service.TradingDbProjection;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
@@ -30,13 +33,19 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.clients.producer.KafkaProducer;
+import org.apache.kafka.clients.producer.ProducerConfig;
+import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.serialization.ByteArrayDeserializer;
+import org.apache.kafka.common.serialization.ByteArraySerializer;
 import org.apache.kafka.common.serialization.StringDeserializer;
+import org.apache.kafka.common.serialization.StringSerializer;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.support.KafkaHeaders;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -68,6 +77,7 @@ class TradingDbSyncIT {
     @Autowired private KafkaTemplate<String, Object> producer;
     @Autowired private ObjectMapper objectMapper;
     @Autowired private OrderCommandConsumer commandConsumer;
+    @Autowired private MeterRegistry meterRegistry;
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
@@ -476,6 +486,138 @@ class TradingDbSyncIT {
                                 event.tradeId(),
                                 finalFill.tradeId()))
                 .isEqualTo(2);
+    }
+
+    @Test
+    void routesMalformedNonUtf8PayloadImmediatelyToDltWithHeadersAndMetric() throws Exception {
+        byte[] poisonBytes = new byte[] {(byte) 0xff, (byte) 0xfe, '{', 'b', 'a', 'd'};
+        try (KafkaProducer<String, byte[]> rawProducer =
+                new KafkaProducer<>(
+                        Map.of(
+                                ProducerConfig.BOOTSTRAP_SERVERS_CONFIG,
+                                kafka.getBootstrapServers()),
+                        new StringSerializer(),
+                        new ByteArraySerializer())) {
+            rawProducer
+                    .send(
+                            new ProducerRecord<>(
+                                    KafkaTopicConstants.ORDER_EVENTS, "BTC_USDT", poisonBytes))
+                    .get(10, TimeUnit.SECONDS);
+        }
+
+        try (KafkaConsumer<String, byte[]> deadLetters =
+                new KafkaConsumer<>(
+                        Map.of(
+                                ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG,
+                                        kafka.getBootstrapServers(),
+                                ConsumerConfig.GROUP_ID_CONFIG, "trading-db-sync-it-poison-dlt",
+                                ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest"),
+                        new StringDeserializer(),
+                        new ByteArrayDeserializer())) {
+            deadLetters.subscribe(
+                    List.of(KafkaTopicConstants.dltTopic(KafkaTopicConstants.ORDER_EVENTS)));
+            await().pollInSameThread()
+                    .atMost(Duration.ofSeconds(10))
+                    .untilAsserted(
+                            () ->
+                                    assertThat(deadLetters.poll(Duration.ofMillis(300)))
+                                            .anySatisfy(
+                                                    record -> {
+                                                        assertThat(record.key())
+                                                                .isEqualTo("BTC_USDT");
+                                                        assertThat(record.value())
+                                                                .isEqualTo(poisonBytes);
+                                                        assertThat(
+                                                                        record.headers()
+                                                                                .lastHeader(
+                                                                                        KafkaHeaders
+                                                                                                .DLT_ORIGINAL_TOPIC))
+                                                                .isNotNull();
+                                                        assertThat(
+                                                                        record.headers()
+                                                                                .lastHeader(
+                                                                                        KafkaHeaders
+                                                                                                .DLT_ORIGINAL_CONSUMER_GROUP))
+                                                                .isNotNull();
+                                                    }));
+        }
+
+        await().atMost(Duration.ofSeconds(5))
+                .untilAsserted(
+                        () -> {
+                            Counter counter =
+                                    meterRegistry
+                                            .find("kafka.dlt.published")
+                                            .tags(
+                                                    "topic", KafkaTopicConstants.ORDER_EVENTS,
+                                                    "consumer_group",
+                                                            TradingDbProjection.CONSUMER_GROUP)
+                                            .counter();
+                            assertThat(counter).isNotNull();
+                            assertThat(counter.count()).isGreaterThanOrEqualTo(1.0);
+                        });
+    }
+
+    @Test
+    void routesUnexpectedEventOnOrderEventsTopicImmediatelyToDlt() throws Exception {
+        TradeExecutedEvent misplacedTrade =
+                trade(
+                        Instant.parse("2026-01-01T00:00:05Z"),
+                        "ETH_USDT",
+                        99,
+                        "2000",
+                        "1",
+                        UUID.randomUUID(),
+                        UUID.randomUUID(),
+                        UUID.randomUUID(),
+                        UUID.randomUUID());
+        long startNanos = System.nanoTime();
+        send(KafkaTopicConstants.ORDER_EVENTS, "ETH_USDT", misplacedTrade);
+
+        try (KafkaConsumer<String, byte[]> deadLetters =
+                new KafkaConsumer<>(
+                        Map.of(
+                                ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG,
+                                        kafka.getBootstrapServers(),
+                                ConsumerConfig.GROUP_ID_CONFIG, "trading-db-sync-it-biz-dlt",
+                                ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest"),
+                        new StringDeserializer(),
+                        new ByteArrayDeserializer())) {
+            deadLetters.subscribe(
+                    List.of(KafkaTopicConstants.dltTopic(KafkaTopicConstants.ORDER_EVENTS)));
+            await().pollInSameThread()
+                    .atMost(Duration.ofSeconds(10))
+                    .untilAsserted(
+                            () ->
+                                    assertThat(deadLetters.poll(Duration.ofMillis(200)))
+                                            .anySatisfy(
+                                                    record -> {
+                                                        assertThat(record.key())
+                                                                .isEqualTo("ETH_USDT");
+                                                        assertThat(
+                                                                        objectMapper.readValue(
+                                                                                record.value(),
+                                                                                DomainEvent.class))
+                                                                .isEqualTo(misplacedTrade);
+                                                    }));
+        }
+        await().atMost(Duration.ofSeconds(5))
+                .untilAsserted(
+                        () ->
+                                assertThat(
+                                                meterRegistry
+                                                        .find("kafka.dlt.published")
+                                                        .tags(
+                                                                "topic",
+                                                                KafkaTopicConstants.ORDER_EVENTS,
+                                                                "consumer_group",
+                                                                TradingDbProjection.CONSUMER_GROUP,
+                                                                "exception",
+                                                                "IllegalArgumentException")
+                                                        .counter())
+                                        .isNotNull());
+        assertThat(Duration.ofNanos(System.nanoTime() - startNanos))
+                .isLessThan(Duration.ofSeconds(5));
     }
 
     private void awaitTradeDeadLetter(TradeExecutedEvent event) {

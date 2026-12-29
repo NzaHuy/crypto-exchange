@@ -60,6 +60,11 @@ public class GlobalErrorWebExceptionHandler implements ErrorWebExceptionHandler 
         if (ex instanceof ResponseStatusException rse) {
             HttpStatusCode status = rse.getStatusCode();
             return switch (status.value()) {
+                case 400 ->
+                        new ErrorMapping(
+                                status,
+                                ErrorCode.INVALID_INPUT,
+                                ErrorCode.INVALID_INPUT.getDefaultMessage());
                 case 404 ->
                         new ErrorMapping(
                                 status,
@@ -70,6 +75,16 @@ public class GlobalErrorWebExceptionHandler implements ErrorWebExceptionHandler 
                                 status,
                                 ErrorCode.METHOD_NOT_ALLOWED,
                                 ErrorCode.METHOD_NOT_ALLOWED.getDefaultMessage());
+                case 409 ->
+                        new ErrorMapping(
+                                status,
+                                ErrorCode.DUPLICATE_RESOURCE,
+                                ErrorCode.DUPLICATE_RESOURCE.getDefaultMessage());
+                case 415 ->
+                        new ErrorMapping(
+                                status,
+                                ErrorCode.UNSUPPORTED_MEDIA_TYPE,
+                                ErrorCode.UNSUPPORTED_MEDIA_TYPE.getDefaultMessage());
                 case 401 ->
                         new ErrorMapping(
                                 status,

@@ -11,6 +11,7 @@ import com.cryptoexchange.auth.domain.UserRole;
 import com.cryptoexchange.auth.dto.TwoFactorSetupResponse;
 import com.cryptoexchange.auth.exception.GlobalExceptionHandler;
 import com.cryptoexchange.auth.security.Http401AuthenticationEntryPoint;
+import com.cryptoexchange.auth.security.Http403AccessDeniedHandler;
 import com.cryptoexchange.auth.security.JwtClaims;
 import com.cryptoexchange.auth.security.JwtTokenProvider;
 import com.cryptoexchange.auth.service.AuthService;
@@ -30,7 +31,12 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
 @WebMvcTest(controllers = AuthController.class)
-@Import({SecurityConfig.class, GlobalExceptionHandler.class, Http401AuthenticationEntryPoint.class})
+@Import({
+    SecurityConfig.class,
+    GlobalExceptionHandler.class,
+    Http401AuthenticationEntryPoint.class,
+    Http403AccessDeniedHandler.class
+})
 @DisplayName("AuthController.setup2fa Unit Tests")
 class AuthController2faSetupTest {
 

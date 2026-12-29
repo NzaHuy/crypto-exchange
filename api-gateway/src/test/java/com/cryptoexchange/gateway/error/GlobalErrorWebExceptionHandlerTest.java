@@ -195,6 +195,25 @@ class GlobalErrorWebExceptionHandlerTest {
     }
 
     @Test
+    @DisplayName("Should handle 400, 409, and 415 ResponseStatusExceptions")
+    void shouldHandle400And409And415() throws Exception {
+        assertMappedStatus(HttpStatus.BAD_REQUEST, "INVALID_INPUT");
+        assertMappedStatus(HttpStatus.CONFLICT, "DUPLICATE_RESOURCE");
+        assertMappedStatus(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_MEDIA_TYPE");
+    }
+
+    private void assertMappedStatus(HttpStatus status, String expectedCode) throws Exception {
+        MockServerWebExchange exchange =
+                MockServerWebExchange.from(MockServerHttpRequest.post("/api/v1/orders").build());
+        handler.handle(exchange, new ResponseStatusException(status)).block();
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(status);
+        String body = exchange.getResponse().getBodyAsString().block();
+        ApiErrorResponse error = objectMapper.readValue(body, ApiErrorResponse.class);
+        assertThat(error.status()).isEqualTo(status.value());
+        assertThat(error.code()).isEqualTo(expectedCode);
+    }
+
+    @Test
     @DisplayName("Should handle 429 TooManyRequests ResponseStatusException")
     void shouldHandle429TooManyRequests() throws Exception {
         MockServerWebExchange exchange =
@@ -230,19 +249,19 @@ class GlobalErrorWebExceptionHandlerTest {
     }
 
     @Test
-    @DisplayName("Should handle unmapped status code (e.g. 400 Bad Request) as default status")
+    @DisplayName("Should handle unmapped status code (e.g. 418 I'm a teapot) as default status")
     void shouldHandleUnmappedStatusCode() throws Exception {
         MockServerWebExchange exchange =
                 MockServerWebExchange.from(
                         MockServerHttpRequest.get("/api/v1/market/ticker").build());
-        ResponseStatusException ex = new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        ResponseStatusException ex = new ResponseStatusException(HttpStatus.I_AM_A_TEAPOT);
 
         handler.handle(exchange, ex).block();
 
-        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.I_AM_A_TEAPOT);
         String body = exchange.getResponse().getBodyAsString().block();
         ApiErrorResponse error = objectMapper.readValue(body, ApiErrorResponse.class);
-        assertThat(error.status()).isEqualTo(400);
+        assertThat(error.status()).isEqualTo(418);
         assertThat(error.code()).isEqualTo("INTERNAL_SERVER_ERROR");
     }
 

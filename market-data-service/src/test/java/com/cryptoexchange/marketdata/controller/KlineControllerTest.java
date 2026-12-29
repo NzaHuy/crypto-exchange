@@ -16,7 +16,7 @@ import com.cryptoexchange.common.enums.ErrorCode;
 import com.cryptoexchange.common.exception.ResourceNotFoundException;
 import com.cryptoexchange.common.model.Symbol;
 import com.cryptoexchange.marketdata.dto.response.KlineResponse;
-import com.cryptoexchange.marketdata.exception.MarketDataExceptionHandler;
+import com.cryptoexchange.marketdata.exception.GlobalExceptionHandler;
 import com.cryptoexchange.marketdata.service.KlineQueryService;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -31,7 +31,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
 @WebMvcTest(controllers = KlineController.class)
-@Import(MarketDataExceptionHandler.class)
+@Import(GlobalExceptionHandler.class)
 class KlineControllerTest {
 
     @Autowired private MockMvc mockMvc;

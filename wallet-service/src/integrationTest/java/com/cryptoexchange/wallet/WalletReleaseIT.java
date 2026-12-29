@@ -16,6 +16,9 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.DisplayName;
@@ -244,51 +247,59 @@ class WalletReleaseIT extends AbstractWalletIT {
         AtomicInteger successCount = new AtomicInteger(0);
         AtomicInteger unexpectedStatusCount = new AtomicInteger(0);
 
-        List<CompletableFuture<Void>> futures =
-                IntStream.range(0, totalRequests)
-                        .mapToObj(
-                                i ->
-                                        CompletableFuture.runAsync(
-                                                () -> {
-                                                    try {
-                                                        UUID orderId = orderIds.get(i % 5);
-                                                        ReleaseBalanceRequest req =
-                                                                new ReleaseBalanceRequest(
-                                                                        userId,
-                                                                        orderId,
-                                                                        USDT,
-                                                                        new BigDecimal(
-                                                                                "100.00000000"));
-                                                        String payload =
-                                                                objectMapper.writeValueAsString(
-                                                                        req);
-                                                        readyLatch.countDown();
-                                                        startLatch.await();
+        try (ExecutorService executor = Executors.newFixedThreadPool(totalRequests)) {
+            List<CompletableFuture<Void>> futures =
+                    IntStream.range(0, totalRequests)
+                            .mapToObj(
+                                    i ->
+                                            CompletableFuture.runAsync(
+                                                    () -> {
+                                                        try {
+                                                            UUID orderId = orderIds.get(i % 5);
+                                                            ReleaseBalanceRequest req =
+                                                                    new ReleaseBalanceRequest(
+                                                                            userId,
+                                                                            orderId,
+                                                                            USDT,
+                                                                            new BigDecimal(
+                                                                                    "100.00000000"));
+                                                            String payload =
+                                                                    objectMapper.writeValueAsString(
+                                                                            req);
+                                                            readyLatch.countDown();
+                                                            startLatch.await();
 
-                                                        MvcResult result =
-                                                                mockMvc.perform(
-                                                                                post("/internal/v1/wallets/release")
-                                                                                        .contentType(
-                                                                                                MediaType
-                                                                                                        .APPLICATION_JSON)
-                                                                                        .content(
-                                                                                                payload))
-                                                                        .andReturn();
-                                                        if (result.getResponse().getStatus()
-                                                                == 200) {
-                                                            successCount.incrementAndGet();
-                                                        } else {
+                                                            MvcResult result =
+                                                                    mockMvc.perform(
+                                                                                    post("/internal/v1/wallets/release")
+                                                                                            .contentType(
+                                                                                                    MediaType
+                                                                                                            .APPLICATION_JSON)
+                                                                                            .content(
+                                                                                                    payload))
+                                                                            .andReturn();
+                                                            if (result.getResponse().getStatus()
+                                                                    == 200) {
+                                                                successCount.incrementAndGet();
+                                                            } else {
+                                                                unexpectedStatusCount
+                                                                        .incrementAndGet();
+                                                            }
+                                                        } catch (Exception e) {
                                                             unexpectedStatusCount.incrementAndGet();
                                                         }
-                                                    } catch (Exception e) {
-                                                        unexpectedStatusCount.incrementAndGet();
-                                                    }
-                                                }))
-                        .toList();
+                                                    },
+                                                    executor))
+                            .toList();
 
-        readyLatch.await();
-        startLatch.countDown();
-        CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new)).join();
+            try {
+                assertThat(readyLatch.await(10, TimeUnit.SECONDS)).isTrue();
+            } finally {
+                startLatch.countDown();
+            }
+            CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new))
+                    .get(30, TimeUnit.SECONDS);
+        }
 
         assertThat(unexpectedStatusCount.get()).isZero();
         assertThat(successCount.get()).isEqualTo(10);

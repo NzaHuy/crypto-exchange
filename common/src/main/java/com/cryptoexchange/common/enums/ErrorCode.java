@@ -12,6 +12,7 @@ public enum ErrorCode {
     DUPLICATE_RESOURCE(409, "Resource already exists"),
     CONCURRENT_MODIFICATION(409, "Concurrent balance modification conflict; please retry"),
     METHOD_NOT_ALLOWED(405, "HTTP method not allowed"),
+    UNSUPPORTED_MEDIA_TYPE(415, "Unsupported media type"),
     RATE_LIMIT_EXCEEDED(429, "Rate limit exceeded"),
     SERVICE_UNAVAILABLE(503, "Service is temporarily unavailable"),
 
