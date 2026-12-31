@@ -20,6 +20,7 @@ import com.cryptoexchange.trading.snapshot.MatchingEngineSnapshot;
 import com.cryptoexchange.trading.snapshot.SnapshotService;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
@@ -41,7 +42,6 @@ import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.clients.producer.ProducerRecord;
-import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
@@ -53,11 +53,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.actuate.health.Status;
 import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
 import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
-import org.springframework.kafka.core.ConsumerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.listener.AcknowledgingConsumerAwareMessageListener;
 import org.springframework.kafka.listener.ConcurrentMessageListenerContainer;
-import org.springframework.kafka.listener.ConsumerSeekAware;
 import org.springframework.kafka.listener.MessageListenerContainer;
 import org.springframework.kafka.support.Acknowledgment;
 import org.springframework.test.annotation.DirtiesContext;
@@ -85,8 +83,6 @@ class SnapshotRecoveryIT extends AbstractTradingIT {
     @Autowired private EngineReadinessIndicator readinessIndicator;
 
     @Autowired private TradingPairRepository tradingPairRepository;
-
-    @Autowired private ConsumerFactory<String, OrderCommand> consumerFactory;
 
     @Autowired
     private ConcurrentKafkaListenerContainerFactory<String, OrderCommand>
@@ -189,30 +185,70 @@ class SnapshotRecoveryIT extends AbstractTradingIT {
                             assertThat(snapshotOpt.get().bids()).hasSize(3);
                         });
 
-        // 3. Stop primary listener, send 2 post-snapshot orders while offline, then boot a fresh
-        //    recovered OrderCommandConsumer sharing the same snapshot directory & Kafka cluster.
+        // Capture the offset-2 snapshot bytes before stopping so we can verify both:
+        // (1) graceful revocation flushes a clean snapshot at offset 4, and
+        // (2) crash recovery from the older offset-2 snapshot replays committed offsets 3..4
+        //     silently while publishing live events for uncommitted offset 5.
+        Path snapshotFile = snapshotTempDir.resolve("snapshot-" + SYMBOL.value() + ".json");
+        Path snapshotBackupFile =
+                snapshotTempDir.resolve("snapshot-" + SYMBOL.value() + ".json.bak");
+        byte[] snapshotAtOffset2 = Files.readAllBytes(snapshotFile);
+
+        // 3. Send 2 post-snapshot orders and let the primary consumer process & commit them so
+        //    Kafka has committedOffset=5 while the periodic snapshot remained at offset 2.
+        UUID committedReplayOrder1 = UUID.randomUUID();
+        UUID committedReplayOrder2 = UUID.randomUUID();
+        kafkaTemplate
+                .send(
+                        KafkaTopicConstants.ORDER_COMMANDS,
+                        SYMBOL.value(),
+                        placeBuy(committedReplayOrder1, "50010", baseTime.plusSeconds(10)))
+                .get(10, TimeUnit.SECONDS);
+        kafkaTemplate
+                .send(
+                        KafkaTopicConstants.ORDER_COMMANDS,
+                        SYMBOL.value(),
+                        placeBuy(committedReplayOrder2, "50011", baseTime.plusSeconds(11)))
+                .get(10, TimeUnit.SECONDS);
+
+        await().atMost(Duration.ofSeconds(10))
+                .untilAsserted(
+                        () ->
+                                assertThat(consumer.getOrCreateEngine(SYMBOL).getOrderSequence())
+                                        .isEqualTo(5L));
+
+        // 4. Stop primary listener (verifying graceful revocation flushes snapshot to offset 4),
+        //    then restore the offset-2 snapshot to simulate a hard crash before revocation flush,
+        //    and produce an uncommitted command while offline (offset 5 >= committedOffset 5).
         for (MessageListenerContainer container :
                 listenerEndpointRegistry.getListenerContainers()) {
             container.stop();
         }
+        assertThat(snapshotService.loadSnapshot(SYMBOL))
+                .isPresent()
+                .get()
+                .extracting(MatchingEngineSnapshot::lastKafkaOffset)
+                .isEqualTo(4L);
 
-        UUID replayOrder1 = UUID.randomUUID();
-        UUID replayOrder2 = UUID.randomUUID();
+        Files.write(snapshotFile, snapshotAtOffset2);
+        Files.deleteIfExists(snapshotBackupFile);
+
+        UUID uncommittedDuringDowntimeOrderId = UUID.randomUUID();
         kafkaTemplate
                 .send(
                         KafkaTopicConstants.ORDER_COMMANDS,
                         SYMBOL.value(),
-                        placeBuy(replayOrder1, "50010", baseTime.plusSeconds(10)))
-                .get(10, TimeUnit.SECONDS);
-        kafkaTemplate
-                .send(
-                        KafkaTopicConstants.ORDER_COMMANDS,
-                        SYMBOL.value(),
-                        placeBuy(replayOrder2, "50011", baseTime.plusSeconds(11)))
+                        placeBuy(
+                                uncommittedDuringDowntimeOrderId,
+                                "50012",
+                                baseTime.plusSeconds(12)))
                 .get(10, TimeUnit.SECONDS);
 
-        // Drain existing ORDER_EVENTS before starting recovered consumer so we can assert zero
-        // duplicate events are emitted during replay.
+        // Drain existing ORDER_EVENTS before starting recovered consumer (reusing the same
+        // consumer group "matching-engine") so we verify:
+        //  (a) committed historical orders 3..4 replay silently without duplicate events
+        //  (b) uncommitted command at offset 5 (arrived during downtime) DOES emit
+        //      OrderAcceptedEvent rather than being silently swallowed.
         try (KafkaConsumer<String, String> eventConsumer =
                 createStringConsumer("it-events-verifier")) {
             eventConsumer.subscribe(Collections.singletonList(KafkaTopicConstants.ORDER_EVENTS));
@@ -225,7 +261,6 @@ class SnapshotRecoveryIT extends AbstractTradingIT {
                             recoveredReadiness,
                             kafkaTemplate,
                             tradingPairRepository,
-                            consumerFactory,
                             new TradingMetrics(Optional.empty()),
                             100L,
                             Duration.ofSeconds(5),
@@ -234,12 +269,13 @@ class SnapshotRecoveryIT extends AbstractTradingIT {
             ConcurrentMessageListenerContainer<String, OrderCommand> recoveredContainer =
                     orderCommandKafkaListenerContainerFactory.createContainer(
                             KafkaTopicConstants.ORDER_COMMANDS);
+            recoveredContainer.getContainerProperties().setGroupId("matching-engine");
             recoveredContainer
                     .getContainerProperties()
-                    .setGroupId("matching-engine-recovered-" + UUID.randomUUID());
+                    .setConsumerRebalanceListener(recoveredConsumer);
             recoveredContainer
                     .getContainerProperties()
-                    .setMessageListener(new SeekAwareListenerAdapter(recoveredConsumer));
+                    .setMessageListener(new ListenerAdapter(recoveredConsumer));
             recoveredContainer.setBeanName("recovered-test-listener");
             recoveredContainer.start();
 
@@ -252,16 +288,30 @@ class SnapshotRecoveryIT extends AbstractTradingIT {
                                     assertThat(recoveredReadiness.isReady()).isTrue();
                                     MatchingEngine restoredEngine =
                                             recoveredConsumer.getOrCreateEngine(SYMBOL);
-                                    // 3 from snapshot + 2 replayed = 5 total (NOT 7!)
-                                    assertThat(restoredEngine.getOrderSequence()).isEqualTo(5L);
-                                    assertThat(recoveredConsumer.getProcessedCommands())
-                                            .isEqualTo(2L);
+                                    // 3 from snapshot + 2 committed replayed + 1 uncommitted live =
+                                    // 6 total
+                                    assertThat(restoredEngine.getOrderSequence()).isEqualTo(6L);
                                 });
 
-                // Replayed orders must NOT emit duplicate OrderAcceptedEvents
-                List<ConsumerRecord<String, String>> eventsDuringReplay =
-                        pollForRecords(eventConsumer, Duration.ofSeconds(2));
-                assertThat(eventsDuringReplay).isEmpty();
+                // Uncommitted order produced during downtime MUST emit OrderAcceptedEvent, while
+                // committed historical orders must NOT emit duplicates
+                List<ConsumerRecord<String, String>> postRestartEvents = new ArrayList<>();
+                await().atMost(Duration.ofSeconds(10))
+                        .untilAsserted(
+                                () -> {
+                                    postRestartEvents.addAll(
+                                            pollForRecords(eventConsumer, Duration.ofMillis(500)));
+                                    assertThat(postRestartEvents)
+                                            .anyMatch(
+                                                    r ->
+                                                            r.value()
+                                                                    .contains(
+                                                                            uncommittedDuringDowntimeOrderId
+                                                                                    .toString()));
+                                });
+                assertThat(postRestartEvents)
+                        .noneMatch(r -> r.value().contains(committedReplayOrder1.toString()))
+                        .noneMatch(r -> r.value().contains(committedReplayOrder2.toString()));
 
                 // Sending a live order AFTER recovery MUST emit OrderAcceptedEvent
                 UUID liveOrderId = UUID.randomUUID();
@@ -269,7 +319,7 @@ class SnapshotRecoveryIT extends AbstractTradingIT {
                         .send(
                                 KafkaTopicConstants.ORDER_COMMANDS,
                                 SYMBOL.value(),
-                                placeBuy(liveOrderId, "50012", baseTime.plusSeconds(12)))
+                                placeBuy(liveOrderId, "50013", baseTime.plusSeconds(13)))
                         .get(10, TimeUnit.SECONDS);
 
                 List<ConsumerRecord<String, String>> liveEvents = new ArrayList<>();
@@ -287,7 +337,7 @@ class SnapshotRecoveryIT extends AbstractTradingIT {
                                                                                     .toString()));
                                 });
 
-                // 4. Send malformed JSON followed by a valid order and verify strict blocking
+                // 5. Send malformed JSON followed by a valid order and verify strict blocking
                 //    (never skips — preserves ordering)
                 long sequenceBeforeCorrupt =
                         recoveredConsumer.getOrCreateEngine(SYMBOL).getOrderSequence();
@@ -361,13 +411,12 @@ class SnapshotRecoveryIT extends AbstractTradingIT {
         return collected;
     }
 
-    private static final class SeekAwareListenerAdapter
-            implements AcknowledgingConsumerAwareMessageListener<String, OrderCommand>,
-                    ConsumerSeekAware {
+    private static final class ListenerAdapter
+            implements AcknowledgingConsumerAwareMessageListener<String, OrderCommand> {
 
         private final OrderCommandConsumer delegate;
 
-        private SeekAwareListenerAdapter(OrderCommandConsumer delegate) {
+        private ListenerAdapter(OrderCommandConsumer delegate) {
             this.delegate = delegate;
         }
 
@@ -377,12 +426,6 @@ class SnapshotRecoveryIT extends AbstractTradingIT {
                 Acknowledgment acknowledgment,
                 Consumer<?, ?> consumer) {
             delegate.onMessage(data, acknowledgment, consumer);
-        }
-
-        @Override
-        public void onPartitionsAssigned(
-                Map<TopicPartition, Long> assignments, ConsumerSeekCallback callback) {
-            delegate.onPartitionsAssigned(assignments, callback);
         }
     }
 }

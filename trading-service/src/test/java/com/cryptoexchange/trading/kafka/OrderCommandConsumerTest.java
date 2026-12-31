@@ -6,6 +6,8 @@ import static org.assertj.core.api.Assertions.within;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -53,16 +55,21 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.common.TopicPartition;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.springframework.kafka.core.ConsumerFactory;
+import org.mockito.InOrder;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.event.ListenerContainerIdleEvent;
-import org.springframework.kafka.listener.ConsumerSeekAware;
 import org.springframework.kafka.support.Acknowledgment;
 
 @SuppressWarnings("unchecked")
@@ -100,7 +107,6 @@ class OrderCommandConsumerTest {
                         readinessIndicator,
                         kafkaTemplate,
                         tradingPairRepository,
-                        null,
                         tradingMetrics,
                         5L,
                         Duration.ofSeconds(5),
@@ -126,7 +132,8 @@ class OrderCommandConsumerTest {
     }
 
     @Test
-    @DisplayName("place order in RECOVERY mode updates book but suppresses Kafka publishing")
+    @DisplayName(
+            "place order in RECOVERY mode updates book without publishing events or acking offset")
     void placeOrderInRecoveryModeSuppressesKafkaPublishing() {
         consumer.setState(EngineLifecycleState.RECOVERY);
 
@@ -139,7 +146,7 @@ class OrderCommandConsumerTest {
 
         consumer.onMessage(record, ack, null);
 
-        verify(ack).acknowledge();
+        verify(ack, never()).acknowledge();
         verifyNoInteractions(kafkaTemplate);
 
         MatchingEngine engine = consumer.getOrCreateEngine(SYMBOL);
@@ -236,30 +243,42 @@ class OrderCommandConsumerTest {
 
         consumer.onMessage(record, ack, null);
 
-        verify(ack).acknowledge();
+        verify(ack, never()).acknowledge();
         // Since offset 40 <= 50, it was skipped
         assertThat(consumer.getProcessedCommands()).isEqualTo(0L);
     }
 
     @Test
     @DisplayName(
-            "transitions from RECOVERY to ACTIVE AFTER processing final historical record without duplicate events")
-    void transitionToActiveWhenOffsetReachesHighWatermark() {
-        consumer.setState(EngineLifecycleState.RECOVERY);
-        consumer.setHighWatermark(10L); // End offset is 10, meaning last existing record is 9
+            "transitions from RECOVERY to ACTIVE AFTER processing final committed record without"
+                    + " duplicate events or offset ack regression")
+    void transitionToActiveWhenOffsetReachesRecoveryWatermark() {
+        TopicPartition tp = new TopicPartition(KafkaTopicConstants.ORDER_COMMANDS, 0);
+        Consumer<?, ?> kafkaConsumer = mock(Consumer.class);
+        when(kafkaConsumer.committed(Set.of(tp)))
+                .thenReturn(Map.of(tp, new OffsetAndMetadata(10L)));
+        when(kafkaConsumer.endOffsets(Set.of(tp))).thenReturn(Map.of(tp, 10L));
+        when(kafkaConsumer.beginningOffsets(Set.of(tp))).thenReturn(Map.of(tp, 0L));
+
+        consumer.onPartitionsAssigned(kafkaConsumer, List.of(tp));
+        assertThat(consumer.getState()).isEqualTo(EngineLifecycleState.RECOVERY);
+        assertThat(consumer.getRecoveryWatermark(tp)).isEqualTo(10L);
 
         PlaceOrderCommand command =
                 createPlaceOrder(UUID.randomUUID(), OrderSide.BUY, "50000", "1.0");
         ConsumerRecord<String, OrderCommand> record =
                 new ConsumerRecord<>(
                         KafkaTopicConstants.ORDER_COMMANDS, 0, 9L, SYMBOL.value(), command);
+        Acknowledgment ack = mock(Acknowledgment.class);
 
-        consumer.onMessage(record, null, null);
+        consumer.onMessage(record, ack, kafkaConsumer);
 
-        // Final replayed record at offset 9 must NOT publish duplicate events, then transitions to
-        // ACTIVE
+        // Final replayed record at offset 9 must NOT publish duplicate events and must NOT
+        // acknowledge (to avoid regressing Kafka's committed offset), then transitions to ACTIVE
         verifyNoInteractions(kafkaTemplate);
+        verify(ack, never()).acknowledge();
         assertThat(consumer.getState()).isEqualTo(EngineLifecycleState.ACTIVE);
+        assertThat(consumer.isPartitionActive(tp)).isTrue();
         assertThat(readinessIndicator.isReady()).isTrue();
     }
 
@@ -296,7 +315,7 @@ class OrderCommandConsumerTest {
     }
 
     @Test
-    @DisplayName("onShutdown preserves restored snapshot offset and never overwrites with -1")
+    @DisplayName("onShutdown skips redundant rewrite when no new commands arrived since snapshot")
     void onShutdownPreservesRestoredOffsetWhenNoNewCommandsArrived() {
         MatchingEngineSnapshot snapshot =
                 new MatchingEngineSnapshot(
@@ -317,7 +336,7 @@ class OrderCommandConsumerTest {
 
         consumer.onShutdown();
 
-        verify(snapshotService).saveSnapshot(argThat(saved -> saved.lastKafkaOffset() == 50L));
+        verify(snapshotService, never()).saveSnapshot(any());
     }
 
     @Test
@@ -346,17 +365,20 @@ class OrderCommandConsumerTest {
                         List.of(),
                         List.of(),
                         999L);
+        when(snapshotService.loadAllSnapshots()).thenReturn(Map.of(SYMBOL, snapshot));
         when(snapshotService.loadSnapshot(SYMBOL)).thenReturn(Optional.of(snapshot));
-        consumer.getOrCreateEngine(SYMBOL);
 
         TopicPartition tp = new TopicPartition(KafkaTopicConstants.ORDER_COMMANDS, 0);
-        ConsumerSeekAware.ConsumerSeekCallback callback =
-                mock(ConsumerSeekAware.ConsumerSeekCallback.class);
+        Consumer<?, ?> kafkaConsumer = mock(Consumer.class);
+        when(kafkaConsumer.committed(Set.of(tp)))
+                .thenReturn(Map.of(tp, new OffsetAndMetadata(200L)));
+        when(kafkaConsumer.endOffsets(Set.of(tp))).thenReturn(Map.of(tp, 200L));
 
-        consumer.onPartitionsAssigned(Map.of(tp, 0L), callback);
+        consumer.onPartitionsAssigned(kafkaConsumer, List.of(tp));
 
-        verify(callback).seek(KafkaTopicConstants.ORDER_COMMANDS, 0, 151L);
+        verify(kafkaConsumer).seek(tp, 151L);
         assertThat(consumer.getState()).isEqualTo(EngineLifecycleState.RECOVERY);
+        assertThat(consumer.getRecoveryWatermark(tp)).isEqualTo(200L);
         assertThat(readinessIndicator.isReady()).isFalse();
     }
 
@@ -364,18 +386,21 @@ class OrderCommandConsumerTest {
     @DisplayName("onPartitionsAssigned seeks to beginning when no snapshot exists")
     void onPartitionsAssignedSeeksToBeginningWhenNoSnapshot() {
         TopicPartition tp = new TopicPartition(KafkaTopicConstants.ORDER_COMMANDS, 0);
-        ConsumerSeekAware.ConsumerSeekCallback callback =
-                mock(ConsumerSeekAware.ConsumerSeekCallback.class);
+        Consumer<?, ?> kafkaConsumer = mock(Consumer.class);
+        when(kafkaConsumer.committed(Set.of(tp))).thenReturn(Map.of(tp, new OffsetAndMetadata(5L)));
+        when(kafkaConsumer.endOffsets(Set.of(tp))).thenReturn(Map.of(tp, 5L));
+        when(kafkaConsumer.beginningOffsets(Set.of(tp))).thenReturn(Map.of(tp, 0L));
 
-        consumer.onPartitionsAssigned(Map.of(tp, 0L), callback);
+        consumer.onPartitionsAssigned(kafkaConsumer, List.of(tp));
 
-        verify(callback).seekToBeginning(KafkaTopicConstants.ORDER_COMMANDS, 0);
+        verify(kafkaConsumer).seekToBeginning(List.of(tp));
         assertThat(consumer.getState()).isEqualTo(EngineLifecycleState.RECOVERY);
     }
 
     @Test
-    @DisplayName("onMessage with null command acknowledges and returns early")
+    @DisplayName("onMessage with null command acknowledges in ACTIVE mode and returns early")
     void onMessageNullCommandAcknowledgesAndReturns() {
+        consumer.setState(EngineLifecycleState.ACTIVE);
         ConsumerRecord<String, OrderCommand> record =
                 new ConsumerRecord<>(
                         KafkaTopicConstants.ORDER_COMMANDS, 0, 1L, SYMBOL.value(), null);
@@ -389,40 +414,34 @@ class OrderCommandConsumerTest {
     }
 
     @Test
-    @DisplayName("onMessage initializes high watermark from consumer end offsets")
-    void onMessageInitializesHighWatermark() {
-        consumer.setState(EngineLifecycleState.RECOVERY);
-        Consumer<?, ?> kafkaConsumer = mock(Consumer.class);
-        TopicPartition tp = new TopicPartition(KafkaTopicConstants.ORDER_COMMANDS, 0);
-        when(kafkaConsumer.assignment()).thenReturn(Set.of(tp));
-        when(kafkaConsumer.endOffsets(any())).thenReturn(Map.of(tp, 100L));
+    @DisplayName(
+            "onPartitionsAssigned fails fast when consumer metadata query throws and keeps failed"
+                    + " partition and global readiness in RECOVERY even when sibling is ACTIVE")
+    void onPartitionsAssignedFailsFastOnMetadataError() {
+        TopicPartition tp0 = new TopicPartition(KafkaTopicConstants.ORDER_COMMANDS, 0);
+        Consumer<?, ?> activeConsumer = mock(Consumer.class);
+        when(activeConsumer.committed(Set.of(tp0))).thenReturn(Map.of());
+        when(activeConsumer.endOffsets(Set.of(tp0))).thenReturn(Map.of(tp0, 0L));
+        when(activeConsumer.beginningOffsets(Set.of(tp0))).thenReturn(Map.of(tp0, 0L));
 
-        PlaceOrderCommand cmd = createPlaceOrder(UUID.randomUUID(), OrderSide.BUY, "50000", "1.0");
-        consumer.onMessage(
-                new ConsumerRecord<>(
-                        KafkaTopicConstants.ORDER_COMMANDS, 0, 5L, SYMBOL.value(), cmd),
-                null,
-                kafkaConsumer);
+        consumer.onPartitionsAssigned(activeConsumer, List.of(tp0));
+        assertThat(consumer.getState()).isEqualTo(EngineLifecycleState.ACTIVE);
+        assertThat(readinessIndicator.isReady()).isTrue();
 
-        assertThat(consumer.getHighWatermark()).isEqualTo(100L);
-    }
+        TopicPartition tp1 = new TopicPartition(KafkaTopicConstants.ORDER_COMMANDS, 1);
+        Consumer<?, ?> failingConsumer = mock(Consumer.class);
+        when(failingConsumer.committed(Set.of(tp1)))
+                .thenThrow(new RuntimeException("Broker metadata error"));
 
-    @Test
-    @DisplayName("onMessage handles consumer endOffsets exception gracefully")
-    void onMessageHandlesConsumerEndOffsetsException() {
-        consumer.setState(EngineLifecycleState.RECOVERY);
-        Consumer<?, ?> kafkaConsumer = mock(Consumer.class);
-        when(kafkaConsumer.assignment()).thenThrow(new RuntimeException("Consumer error"));
+        assertThatThrownBy(() -> consumer.onPartitionsAssigned(failingConsumer, List.of(tp1)))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("Broker metadata error");
 
-        PlaceOrderCommand cmd = createPlaceOrder(UUID.randomUUID(), OrderSide.BUY, "50000", "1.0");
-        consumer.onMessage(
-                new ConsumerRecord<>(
-                        KafkaTopicConstants.ORDER_COMMANDS, 0, 5L, SYMBOL.value(), cmd),
-                null,
-                kafkaConsumer);
-
-        assertThat(consumer.getHighWatermark()).isEqualTo(-1L);
-        assertThat(consumer.getProcessedCommands()).isEqualTo(1L);
+        assertThat(consumer.isPartitionActive(tp0)).isTrue();
+        assertThat(consumer.isPartitionActive(tp1)).isFalse();
+        assertThat(consumer.getState()).isEqualTo(EngineLifecycleState.RECOVERY);
+        assertThat(readinessIndicator.isReady()).isFalse();
+        assertThat(consumer.getRecoveryWatermark(tp1)).isNull();
     }
 
     @Test
@@ -641,10 +660,9 @@ class OrderCommandConsumerTest {
                 .thenReturn(List.of(mockPair));
 
         TopicPartition tp = new TopicPartition(KafkaTopicConstants.ORDER_COMMANDS, 0);
-        ConsumerSeekAware.ConsumerSeekCallback callback =
-                mock(ConsumerSeekAware.ConsumerSeekCallback.class);
+        Consumer<?, ?> kafkaConsumer = mock(Consumer.class);
 
-        consumer.onPartitionsAssigned(Map.of(tp, 0L), callback);
+        consumer.onPartitionsAssigned(kafkaConsumer, List.of(tp));
 
         MatchingEngine engine = consumer.getOrCreateEngine(Symbol.of("ETH_USDT"));
         assertThat(engine).isNotNull();
@@ -657,11 +675,13 @@ class OrderCommandConsumerTest {
                 .thenThrow(new RuntimeException("Database offline"));
 
         TopicPartition tp = new TopicPartition(KafkaTopicConstants.ORDER_COMMANDS, 0);
-        ConsumerSeekAware.ConsumerSeekCallback callback =
-                mock(ConsumerSeekAware.ConsumerSeekCallback.class);
+        Consumer<?, ?> kafkaConsumer = mock(Consumer.class);
+        when(kafkaConsumer.committed(Set.of(tp))).thenReturn(Map.of(tp, new OffsetAndMetadata(5L)));
+        when(kafkaConsumer.endOffsets(Set.of(tp))).thenReturn(Map.of(tp, 5L));
+        when(kafkaConsumer.beginningOffsets(Set.of(tp))).thenReturn(Map.of(tp, 0L));
 
         // Does not throw
-        consumer.onPartitionsAssigned(Map.of(tp, 0L), callback);
+        consumer.onPartitionsAssigned(kafkaConsumer, List.of(tp));
         assertThat(consumer.getState()).isEqualTo(EngineLifecycleState.RECOVERY);
     }
 
@@ -672,7 +692,6 @@ class OrderCommandConsumerTest {
                 new OrderCommandConsumer(
                         snapshotService,
                         readinessIndicator,
-                        null,
                         null,
                         null,
                         tradingMetrics,
@@ -701,41 +720,34 @@ class OrderCommandConsumerTest {
     @Test
     @DisplayName("onPartitionsAssigned transitions to ACTIVE immediately when topic is empty")
     void onPartitionsAssignedTransitionsToActiveWhenEmptyTopic() {
-        ConsumerFactory<String, OrderCommand> factory = mock(ConsumerFactory.class);
-        Consumer<String, OrderCommand> metaConsumer = mock(Consumer.class);
-        when(factory.createConsumer()).thenReturn(metaConsumer);
+        Consumer<String, OrderCommand> kafkaConsumer = mock(Consumer.class);
         TopicPartition tp = new TopicPartition(KafkaTopicConstants.ORDER_COMMANDS, 0);
-        when(metaConsumer.endOffsets(Set.of(tp))).thenReturn(Map.of(tp, 0L));
-        when(metaConsumer.beginningOffsets(Set.of(tp))).thenReturn(Map.of(tp, 0L));
+        when(kafkaConsumer.committed(Set.of(tp))).thenReturn(Map.of());
+        when(kafkaConsumer.endOffsets(Set.of(tp))).thenReturn(Map.of(tp, 0L));
+        when(kafkaConsumer.beginningOffsets(Set.of(tp))).thenReturn(Map.of(tp, 0L));
 
-        OrderCommandConsumer consumerWithFactory =
-                new OrderCommandConsumer(
-                        snapshotService,
-                        readinessIndicator,
-                        kafkaTemplate,
-                        tradingPairRepository,
-                        factory,
-                        tradingMetrics,
-                        5L,
-                        Duration.ofSeconds(5),
-                        10_000);
-        ConsumerSeekAware.ConsumerSeekCallback callback =
-                mock(ConsumerSeekAware.ConsumerSeekCallback.class);
+        consumer.onPartitionsAssigned(kafkaConsumer, List.of(tp));
 
-        consumerWithFactory.onPartitionsAssigned(Map.of(tp, 0L), callback);
-
-        verify(callback).seekToBeginning(KafkaTopicConstants.ORDER_COMMANDS, 0);
-        assertThat(consumerWithFactory.getState()).isEqualTo(EngineLifecycleState.ACTIVE);
+        verify(kafkaConsumer).seekToBeginning(List.of(tp));
+        assertThat(consumer.getState()).isEqualTo(EngineLifecycleState.ACTIVE);
+        assertThat(consumer.isPartitionActive(tp)).isTrue();
         assertThat(readinessIndicator.isReady()).isTrue();
     }
 
     @Test
-    @DisplayName("onContainerIdle transitions from RECOVERY to ACTIVE when consumer caught up")
+    @DisplayName(
+            "onContainerIdle transitions recovering partition to ACTIVE when position reaches"
+                    + " recovery watermark")
     void onContainerIdleTransitionsToActiveWhenCaughtUp() {
-        consumer.setState(EngineLifecycleState.RECOVERY);
         Consumer<?, ?> kafkaConsumer = mock(Consumer.class);
         TopicPartition tp = new TopicPartition(KafkaTopicConstants.ORDER_COMMANDS, 0);
-        when(kafkaConsumer.endOffsets(List.of(tp))).thenReturn(Map.of(tp, 5L));
+        when(kafkaConsumer.committed(Set.of(tp))).thenReturn(Map.of(tp, new OffsetAndMetadata(5L)));
+        when(kafkaConsumer.endOffsets(Set.of(tp))).thenReturn(Map.of(tp, 8L));
+        when(kafkaConsumer.beginningOffsets(Set.of(tp))).thenReturn(Map.of(tp, 0L));
+
+        consumer.onPartitionsAssigned(kafkaConsumer, List.of(tp));
+        assertThat(consumer.getState()).isEqualTo(EngineLifecycleState.RECOVERY);
+
         when(kafkaConsumer.position(tp)).thenReturn(5L);
 
         ListenerContainerIdleEvent event =
@@ -744,6 +756,7 @@ class OrderCommandConsumerTest {
         consumer.onContainerIdle(event);
 
         assertThat(consumer.getState()).isEqualTo(EngineLifecycleState.ACTIVE);
+        assertThat(consumer.isPartitionActive(tp)).isTrue();
         assertThat(readinessIndicator.isReady()).isTrue();
     }
 
@@ -790,14 +803,13 @@ class OrderCommandConsumerTest {
         TopicPartition tp0 = new TopicPartition(KafkaTopicConstants.ORDER_COMMANDS, 0);
         TopicPartition tp1 = new TopicPartition(KafkaTopicConstants.ORDER_COMMANDS, 1);
         TopicPartition tp2 = new TopicPartition(KafkaTopicConstants.ORDER_COMMANDS, 2);
-        ConsumerSeekAware.ConsumerSeekCallback callback =
-                mock(ConsumerSeekAware.ConsumerSeekCallback.class);
+        Consumer<?, ?> kafkaConsumer = mock(Consumer.class);
 
-        consumer.onPartitionsAssigned(Map.of(tp0, 0L, tp1, 0L, tp2, 0L), callback);
+        consumer.onPartitionsAssigned(kafkaConsumer, List.of(tp0, tp1, tp2));
 
-        verify(callback).seek(KafkaTopicConstants.ORDER_COMMANDS, 0, 501L);
-        verify(callback).seek(KafkaTopicConstants.ORDER_COMMANDS, 1, 13L);
-        verify(callback).seekToBeginning(KafkaTopicConstants.ORDER_COMMANDS, 2);
+        verify(kafkaConsumer).seek(tp0, 501L);
+        verify(kafkaConsumer).seek(tp1, 13L);
+        verify(kafkaConsumer).seekToBeginning(List.of(tp2));
     }
 
     @Test
@@ -879,11 +891,10 @@ class OrderCommandConsumerTest {
 
         // Rebalance happens -> onPartitionsAssigned must reset in-memory state back to disk
         TopicPartition tp = new TopicPartition(KafkaTopicConstants.ORDER_COMMANDS, 0);
-        ConsumerSeekAware.ConsumerSeekCallback callback =
-                mock(ConsumerSeekAware.ConsumerSeekCallback.class);
-        consumer.onPartitionsAssigned(Map.of(tp, 0L), callback);
+        Consumer<?, ?> kafkaConsumer = mock(Consumer.class);
+        consumer.onPartitionsAssigned(kafkaConsumer, List.of(tp));
 
-        verify(callback).seekToBeginning(KafkaTopicConstants.ORDER_COMMANDS, 0);
+        verify(kafkaConsumer).seekToBeginning(List.of(tp));
         assertThat(consumer.getOrCreateEngine(SYMBOL).getOrderSequence()).isZero();
     }
 
@@ -910,11 +921,10 @@ class OrderCommandConsumerTest {
         when(snapshotService.hasAnyCorruptedSnapshot()).thenReturn(true);
 
         TopicPartition tp = new TopicPartition(KafkaTopicConstants.ORDER_COMMANDS, 0);
-        ConsumerSeekAware.ConsumerSeekCallback callback =
-                mock(ConsumerSeekAware.ConsumerSeekCallback.class);
-        consumer.onPartitionsAssigned(Map.of(tp, 0L), callback);
+        Consumer<?, ?> kafkaConsumer = mock(Consumer.class);
+        consumer.onPartitionsAssigned(kafkaConsumer, List.of(tp));
 
-        verify(callback).seekToBeginning(KafkaTopicConstants.ORDER_COMMANDS, 0);
+        verify(kafkaConsumer).seekToBeginning(List.of(tp));
     }
 
     @Test
@@ -991,18 +1001,27 @@ class OrderCommandConsumerTest {
 
     @Test
     @DisplayName(
-            "live command strictly past watermark transitions to ACTIVE before processing and publishes events")
+            "live command strictly past recovery watermark transitions to ACTIVE before processing"
+                    + " and publishes events")
     void liveCommandPastWatermarkTransitionsBeforeProcessing() {
-        consumer.setState(EngineLifecycleState.RECOVERY);
-        consumer.setHighWatermark(10L); // Historical offsets 0..9; offset 9 went to .DLT
+        TopicPartition tp = new TopicPartition(KafkaTopicConstants.ORDER_COMMANDS, 0);
+        Consumer<?, ?> kafkaConsumer = mock(Consumer.class);
+        when(kafkaConsumer.committed(Set.of(tp)))
+                .thenReturn(Map.of(tp, new OffsetAndMetadata(10L)));
+        when(kafkaConsumer.endOffsets(Set.of(tp))).thenReturn(Map.of(tp, 12L));
+        when(kafkaConsumer.beginningOffsets(Set.of(tp))).thenReturn(Map.of(tp, 0L));
+
+        consumer.onPartitionsAssigned(kafkaConsumer, List.of(tp));
+        assertThat(consumer.getState()).isEqualTo(EngineLifecycleState.RECOVERY);
 
         PlaceOrderCommand liveCmd =
                 createPlaceOrder(UUID.randomUUID(), OrderSide.BUY, "50000", "1.0");
+        Acknowledgment ack = mock(Acknowledgment.class);
         consumer.onMessage(
                 new ConsumerRecord<>(
                         KafkaTopicConstants.ORDER_COMMANDS, 0, 10L, SYMBOL.value(), liveCmd),
-                null,
-                null);
+                ack,
+                kafkaConsumer);
 
         assertThat(consumer.getState()).isEqualTo(EngineLifecycleState.ACTIVE);
         assertThat(readinessIndicator.isReady()).isTrue();
@@ -1011,52 +1030,42 @@ class OrderCommandConsumerTest {
                         eq(KafkaTopicConstants.ORDER_EVENTS),
                         eq(SYMBOL.value()),
                         any(OrderAcceptedEvent.class));
+        verify(ack).acknowledge();
     }
 
     @Test
     @DisplayName(
-            "caught-up partition publishes live events even while another partition is still recovering")
-    @SuppressWarnings("unchecked")
+            "caught-up partition publishes live events even while another partition is still"
+                    + " recovering")
     void caughtUpPartitionPublishesLiveEventsWhileSiblingPartitionRecovers() {
         TopicPartition tp0 = new TopicPartition(KafkaTopicConstants.ORDER_COMMANDS, 0);
         TopicPartition tp1 = new TopicPartition(KafkaTopicConstants.ORDER_COMMANDS, 1);
 
-        ConsumerFactory<String, OrderCommand> localConsumerFactory = mock(ConsumerFactory.class);
-        OrderCommandConsumer multiPartitionConsumer =
-                new OrderCommandConsumer(
-                        snapshotService,
-                        readinessIndicator,
-                        kafkaTemplate,
-                        tradingPairRepository,
-                        localConsumerFactory,
-                        tradingMetrics,
-                        5L,
-                        Duration.ofSeconds(5),
-                        10_000);
-        Consumer<String, OrderCommand> metaConsumer = mock(Consumer.class);
-        when(localConsumerFactory.createConsumer()).thenReturn(metaConsumer);
-        when(metaConsumer.beginningOffsets(any())).thenReturn(Map.of(tp0, 0L, tp1, 0L));
-        when(metaConsumer.endOffsets(any())).thenReturn(Map.of(tp0, 0L, tp1, 5L));
+        Consumer<String, OrderCommand> kafkaConsumer = mock(Consumer.class);
+        when(kafkaConsumer.committed(Set.of(tp0, tp1)))
+                .thenReturn(Map.of(tp1, new OffsetAndMetadata(5L)));
+        when(kafkaConsumer.beginningOffsets(Set.of(tp0, tp1))).thenReturn(Map.of(tp0, 0L, tp1, 0L));
+        when(kafkaConsumer.endOffsets(Set.of(tp0, tp1))).thenReturn(Map.of(tp0, 0L, tp1, 5L));
 
-        ConsumerSeekAware.ConsumerSeekCallback seekCallback =
-                mock(ConsumerSeekAware.ConsumerSeekCallback.class);
-        multiPartitionConsumer.onPartitionsAssigned(Map.of(tp0, 0L, tp1, 0L), seekCallback);
+        consumer.onPartitionsAssigned(kafkaConsumer, List.of(tp0, tp1));
 
-        // Partition 0 is caught up (end=0 <= start=0), partition 1 is still replaying (end=5 >
-        // start=0)
-        assertThat(multiPartitionConsumer.getState()).isEqualTo(EngineLifecycleState.RECOVERY);
+        // Partition 0 is caught up (watermark=0 <= start=0), partition 1 is still replaying
+        // (watermark=5 > start=0)
+        assertThat(consumer.getState()).isEqualTo(EngineLifecycleState.RECOVERY);
+        assertThat(consumer.isPartitionActive(tp0)).isTrue();
+        assertThat(consumer.isPartitionActive(tp1)).isFalse();
 
         // Live command on caught-up partition 0 must publish its event even though global state is
         // RECOVERY
         PlaceOrderCommand liveCmdP0 =
                 createPlaceOrder(UUID.randomUUID(), OrderSide.BUY, "50000", "1.0");
-        multiPartitionConsumer.onMessage(
+        consumer.onMessage(
                 new ConsumerRecord<>(
                         KafkaTopicConstants.ORDER_COMMANDS, 0, 0L, SYMBOL.value(), liveCmdP0),
                 null,
-                null);
+                kafkaConsumer);
 
-        assertThat(multiPartitionConsumer.getState()).isEqualTo(EngineLifecycleState.RECOVERY);
+        assertThat(consumer.getState()).isEqualTo(EngineLifecycleState.RECOVERY);
         verify(kafkaTemplate, times(1))
                 .send(
                         eq(KafkaTopicConstants.ORDER_EVENTS),
@@ -1066,11 +1075,11 @@ class OrderCommandConsumerTest {
         // Replayed command on still-recovering partition 1 must NOT publish events
         PlaceOrderCommand replayCmdP1 =
                 createPlaceOrder(UUID.randomUUID(), OrderSide.SELL, "51000", "1.0");
-        multiPartitionConsumer.onMessage(
+        consumer.onMessage(
                 new ConsumerRecord<>(
                         KafkaTopicConstants.ORDER_COMMANDS, 1, 0L, SYMBOL.value(), replayCmdP1),
                 null,
-                null);
+                kafkaConsumer);
 
         verifyNoMoreInteractions(kafkaTemplate);
     }
@@ -1534,13 +1543,19 @@ class OrderCommandConsumerTest {
                 null);
         assertThat(consumer.getOrCreateEngine(SYMBOL).containsOrder(orderId)).isTrue();
 
-        consumer.onPartitionsRevoked(
-                List.of(new TopicPartition(KafkaTopicConstants.ORDER_COMMANDS, 0)));
+        Consumer<?, ?> kafkaConsumer = mock(Consumer.class);
+        consumer.onPartitionsRevokedAfterCommit(
+                kafkaConsumer, List.of(new TopicPartition(KafkaTopicConstants.ORDER_COMMANDS, 0)));
 
+        // Clean snapshot was flushed before clearing partition state
+        verify(snapshotService)
+                .saveSnapshot(argThat(s -> s.symbol().equals(SYMBOL) && s.lastKafkaOffset() == 1L));
         // After revocation, re-processing the same commandId on partition 0 is no longer blocked by
         // stale dedup state and engine state was cleared
         assertThat(consumer.getOrCreateEngine(SYMBOL).containsOrder(orderId)).isFalse();
-        consumer.onPartitionsRevoked(List.of());
+        assertThat(consumer.getState()).isEqualTo(EngineLifecycleState.RECOVERY);
+        assertThat(readinessIndicator.isReady()).isFalse();
+        consumer.onPartitionsRevokedAfterCommit(kafkaConsumer, List.of());
     }
 
     @Test
@@ -1868,7 +1883,7 @@ class OrderCommandConsumerTest {
                                 .gauge())
                 .isNotNull();
 
-        consumer.onPartitionsRevoked(List.of(tp0));
+        consumer.onPartitionsRevokedAfterCommit(mock(Consumer.class), List.of(tp0));
 
         assertThat(
                         meterRegistry
@@ -1890,5 +1905,317 @@ class OrderCommandConsumerTest {
                                 .tag("symbol", "BTC_USDT")
                                 .gauge())
                 .isNull();
+    }
+
+    @Test
+    @DisplayName(
+            "committedOffset < endOffset replays committed records silently without acking and"
+                    + " publishes events for uncommitted tail")
+    void committedOffsetBelowEndOffsetPreservesLiveEventsForUncommittedTail() {
+        TopicPartition tp4 = new TopicPartition(KafkaTopicConstants.ORDER_COMMANDS, 4);
+        Consumer<?, ?> kafkaConsumer = mock(Consumer.class);
+        when(kafkaConsumer.committed(Set.of(tp4)))
+                .thenReturn(Map.of(tp4, new OffsetAndMetadata(2L)));
+        when(kafkaConsumer.endOffsets(Set.of(tp4))).thenReturn(Map.of(tp4, 3L));
+        when(kafkaConsumer.beginningOffsets(Set.of(tp4))).thenReturn(Map.of(tp4, 0L));
+
+        consumer.onPartitionsAssigned(kafkaConsumer, List.of(tp4));
+        assertThat(consumer.getRecoveryWatermark(tp4)).isEqualTo(2L);
+        assertThat(consumer.isPartitionActive(tp4)).isFalse();
+        assertThat(consumer.getState()).isEqualTo(EngineLifecycleState.RECOVERY);
+
+        // Offsets 0 and 1 are committed history -> replay silently without emitting events or
+        // committing offsets backwards
+        Acknowledgment ack0 = mock(Acknowledgment.class);
+        Acknowledgment ack1 = mock(Acknowledgment.class);
+        consumer.onMessage(
+                new ConsumerRecord<>(
+                        KafkaTopicConstants.ORDER_COMMANDS,
+                        4,
+                        0L,
+                        SYMBOL.value(),
+                        createPlaceOrder(UUID.randomUUID(), OrderSide.BUY, "50000", "1.0")),
+                ack0,
+                kafkaConsumer);
+        assertThat(consumer.isPartitionActive(tp4)).isFalse();
+
+        consumer.onMessage(
+                new ConsumerRecord<>(
+                        KafkaTopicConstants.ORDER_COMMANDS,
+                        4,
+                        1L,
+                        SYMBOL.value(),
+                        createPlaceOrder(UUID.randomUUID(), OrderSide.BUY, "50001", "1.0")),
+                ack1,
+                kafkaConsumer);
+        verifyNoInteractions(kafkaTemplate);
+        verify(ack0, never()).acknowledge();
+        verify(ack1, never()).acknowledge();
+        assertThat(consumer.isPartitionActive(tp4)).isTrue();
+        assertThat(consumer.getState()).isEqualTo(EngineLifecycleState.ACTIVE);
+
+        // Offset 2 is uncommitted (>= committedOffset 2, < endOffset 3) -> MUST publish events and
+        // acknowledge
+        UUID uncommittedOrderId = UUID.randomUUID();
+        Acknowledgment ack2 = mock(Acknowledgment.class);
+        consumer.onMessage(
+                new ConsumerRecord<>(
+                        KafkaTopicConstants.ORDER_COMMANDS,
+                        4,
+                        2L,
+                        SYMBOL.value(),
+                        createPlaceOrder(uncommittedOrderId, OrderSide.SELL, "50100", "1.0")),
+                ack2,
+                kafkaConsumer);
+        verify(kafkaTemplate)
+                .send(
+                        eq(KafkaTopicConstants.ORDER_EVENTS),
+                        eq(SYMBOL.value()),
+                        argThat(
+                                e ->
+                                        e instanceof OrderAcceptedEvent ae
+                                                && ae.orderId().equals(uncommittedOrderId)));
+        verify(ack2).acknowledge();
+    }
+
+    @Test
+    @DisplayName(
+            "when no committed offset exists and snapshot exists, post-snapshot commands run in"
+                    + " ACTIVE mode to prevent silent event loss")
+    void noCommittedOffsetWithSnapshotTreatsPostSnapshotCommandsAsActive() {
+        MatchingEngineSnapshot snapshot =
+                new MatchingEngineSnapshot(
+                        MatchingEngineSnapshot.CURRENT_VERSION,
+                        SYMBOL,
+                        1000L,
+                        0,
+                        2L,
+                        3L,
+                        0L,
+                        0L,
+                        List.of(),
+                        List.of(),
+                        List.of(),
+                        List.of(),
+                        1L);
+        when(snapshotService.loadAllSnapshots()).thenReturn(Map.of(SYMBOL, snapshot));
+        when(snapshotService.loadSnapshot(SYMBOL)).thenReturn(Optional.of(snapshot));
+
+        TopicPartition tp0 = new TopicPartition(KafkaTopicConstants.ORDER_COMMANDS, 0);
+        Consumer<?, ?> kafkaConsumer = mock(Consumer.class);
+        when(kafkaConsumer.committed(Set.of(tp0))).thenReturn(Map.of());
+        when(kafkaConsumer.endOffsets(Set.of(tp0))).thenReturn(Map.of(tp0, 5L));
+
+        consumer.onPartitionsAssigned(kafkaConsumer, List.of(tp0));
+
+        verify(kafkaConsumer).seek(tp0, 3L);
+        assertThat(consumer.getRecoveryWatermark(tp0)).isEqualTo(3L);
+        assertThat(consumer.isPartitionActive(tp0)).isTrue();
+        assertThat(consumer.getState()).isEqualTo(EngineLifecycleState.ACTIVE);
+
+        UUID orderId = UUID.randomUUID();
+        Acknowledgment ack = mock(Acknowledgment.class);
+        consumer.onMessage(
+                new ConsumerRecord<>(
+                        KafkaTopicConstants.ORDER_COMMANDS,
+                        0,
+                        3L,
+                        SYMBOL.value(),
+                        createPlaceOrder(orderId, OrderSide.BUY, "50000", "1.0")),
+                ack,
+                kafkaConsumer);
+        verify(kafkaTemplate)
+                .send(
+                        eq(KafkaTopicConstants.ORDER_EVENTS),
+                        eq(SYMBOL.value()),
+                        argThat(
+                                e ->
+                                        e instanceof OrderAcceptedEvent ae
+                                                && ae.orderId().equals(orderId)));
+        verify(ack).acknowledge();
+    }
+
+    @Test
+    @DisplayName(
+            "concurrent multi-partition assignment isolates empty partition from sibling"
+                    + " initializing/recovering partition without leaking ACTIVE state")
+    void concurrentMultiPartitionAssignmentDoesNotLeakActiveState() throws Exception {
+        TopicPartition tp4 = new TopicPartition(KafkaTopicConstants.ORDER_COMMANDS, 4);
+        TopicPartition tp5 = new TopicPartition(KafkaTopicConstants.ORDER_COMMANDS, 5);
+
+        CountDownLatch tp4EnteredMetadata = new CountDownLatch(1);
+        CountDownLatch allowTp4ToFinish = new CountDownLatch(1);
+
+        Consumer<?, ?> consumer4 = mock(Consumer.class);
+        when(consumer4.committed(Set.of(tp4)))
+                .thenAnswer(
+                        invocation -> {
+                            tp4EnteredMetadata.countDown();
+                            assertThat(allowTp4ToFinish.await(5, TimeUnit.SECONDS)).isTrue();
+                            return Map.of(tp4, new OffsetAndMetadata(3L));
+                        });
+        when(consumer4.endOffsets(Set.of(tp4))).thenReturn(Map.of(tp4, 3L));
+        when(consumer4.beginningOffsets(Set.of(tp4))).thenReturn(Map.of(tp4, 0L));
+
+        Consumer<?, ?> consumer5 = mock(Consumer.class);
+        when(consumer5.committed(Set.of(tp5))).thenReturn(Map.of());
+        when(consumer5.endOffsets(Set.of(tp5))).thenReturn(Map.of(tp5, 0L));
+        when(consumer5.beginningOffsets(Set.of(tp5))).thenReturn(Map.of(tp5, 0L));
+
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<?> tp4Future =
+                    executor.submit(() -> consumer.onPartitionsAssigned(consumer4, List.of(tp4)));
+            assertThat(tp4EnteredMetadata.await(5, TimeUnit.SECONDS)).isTrue();
+
+            // Empty partition 5 finishes assignment while partition 4 is still initializing
+            consumer.onPartitionsAssigned(consumer5, List.of(tp5));
+            assertThat(consumer.isPartitionActive(tp5)).isTrue();
+            assertThat(consumer.getState()).isEqualTo(EngineLifecycleState.RECOVERY);
+            assertThat(readinessIndicator.isReady()).isFalse();
+
+            // Let partition 4 finish assignment with replay backlog (committed=3, start=0)
+            allowTp4ToFinish.countDown();
+            tp4Future.get(5, TimeUnit.SECONDS);
+
+            assertThat(consumer.isPartitionActive(tp5)).isTrue();
+            assertThat(consumer.isPartitionActive(tp4)).isFalse();
+            assertThat(consumer.getState()).isEqualTo(EngineLifecycleState.RECOVERY);
+            assertThat(readinessIndicator.isReady()).isFalse();
+
+            // Replay on partition 4 must NOT emit duplicate events
+            for (long off = 0L; off < 3L; off++) {
+                consumer.onMessage(
+                        new ConsumerRecord<>(
+                                KafkaTopicConstants.ORDER_COMMANDS,
+                                4,
+                                off,
+                                SYMBOL.value(),
+                                createPlaceOrder(
+                                        UUID.randomUUID(),
+                                        OrderSide.BUY,
+                                        String.valueOf(50000 + off),
+                                        "1.0")),
+                        mock(Acknowledgment.class),
+                        consumer4);
+            }
+            verifyNoInteractions(kafkaTemplate);
+            assertThat(consumer.isPartitionActive(tp4)).isTrue();
+            assertThat(consumer.getState()).isEqualTo(EngineLifecycleState.ACTIVE);
+            assertThat(readinessIndicator.isReady()).isTrue();
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("ACTIVE mode commits offset via ack before triggering periodic snapshot")
+    void activeModeAcknowledgesBeforeTriggeringPeriodicSnapshot() {
+        consumer.setState(EngineLifecycleState.ACTIVE);
+        Acknowledgment ack5 = mock(Acknowledgment.class);
+        for (int i = 1; i <= 5; i++) {
+            Acknowledgment ack = (i == 5) ? ack5 : mock(Acknowledgment.class);
+            consumer.onMessage(
+                    new ConsumerRecord<>(
+                            KafkaTopicConstants.ORDER_COMMANDS,
+                            0,
+                            i,
+                            SYMBOL.value(),
+                            createPlaceOrder(UUID.randomUUID(), OrderSide.BUY, "5000" + i, "1.0")),
+                    ack,
+                    null);
+        }
+
+        InOrder order = inOrder(ack5, snapshotService);
+        order.verify(ack5).acknowledge();
+        order.verify(snapshotService).saveSnapshotAsync(any());
+    }
+
+    @Test
+    @DisplayName(
+            "onPartitionsRevoked skips snapshot when pendingPublish exists and tolerates snapshot"
+                    + " I/O errors")
+    void onPartitionsRevokedSkipsDirtyPartitionAndToleratesIoError() {
+        consumer.setState(EngineLifecycleState.ACTIVE);
+        CompletableFuture<Object> failedSend =
+                CompletableFuture.failedFuture(new RuntimeException("broker down"));
+        when(kafkaTemplate.send(any(), any(), any())).thenReturn((CompletableFuture) failedSend);
+
+        assertThatThrownBy(
+                        () ->
+                                consumer.onMessage(
+                                        new ConsumerRecord<>(
+                                                KafkaTopicConstants.ORDER_COMMANDS,
+                                                0,
+                                                1L,
+                                                SYMBOL.value(),
+                                                createPlaceOrder(
+                                                        UUID.randomUUID(),
+                                                        OrderSide.BUY,
+                                                        "50000",
+                                                        "1.0")),
+                                        mock(Acknowledgment.class),
+                                        null))
+                .isInstanceOf(IllegalStateException.class);
+
+        // Partition 0 has pendingPublish -> must NOT persist dirty snapshot on shutdown or revoke
+        consumer.onShutdown();
+        verify(snapshotService, never()).saveSnapshot(any());
+
+        Consumer<?, ?> kafkaConsumer = mock(Consumer.class);
+        TopicPartition tp0 = new TopicPartition(KafkaTopicConstants.ORDER_COMMANDS, 0);
+        consumer.onPartitionsRevokedAfterCommit(kafkaConsumer, List.of(tp0));
+        verify(snapshotService, never()).saveSnapshot(any());
+
+        // Now verify snapshot I/O error during revocation is logged and does not break rebalance
+        when(kafkaTemplate.send(any(), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(null));
+        doThrow(new IllegalStateException("disk full")).when(snapshotService).saveSnapshot(any());
+        consumer.setState(EngineLifecycleState.ACTIVE);
+        consumer.onMessage(
+                new ConsumerRecord<>(
+                        KafkaTopicConstants.ORDER_COMMANDS,
+                        0,
+                        2L,
+                        SYMBOL.value(),
+                        createPlaceOrder(UUID.randomUUID(), OrderSide.BUY, "50000", "1.0")),
+                mock(Acknowledgment.class),
+                null);
+
+        consumer.onPartitionsRevokedAfterCommit(kafkaConsumer, List.of(tp0));
+        verify(snapshotService).saveSnapshot(any());
+        assertThat(consumer.getState()).isEqualTo(EngineLifecycleState.RECOVERY);
+    }
+
+    @Test
+    @DisplayName("onPartitionsLost skips snapshot flush, clears state, and marks engine not ready")
+    void onPartitionsLostSkipsSnapshotFlushAndClearsState() {
+        TopicPartition tp0 = new TopicPartition(KafkaTopicConstants.ORDER_COMMANDS, 0);
+        Consumer<?, ?> kafkaConsumer = mock(Consumer.class);
+        when(kafkaConsumer.committed(Set.of(tp0))).thenReturn(Map.of());
+        when(kafkaConsumer.endOffsets(Set.of(tp0))).thenReturn(Map.of(tp0, 0L));
+        when(kafkaConsumer.beginningOffsets(Set.of(tp0))).thenReturn(Map.of(tp0, 0L));
+
+        consumer.onPartitionsAssigned(kafkaConsumer, List.of(tp0));
+        assertThat(consumer.getState()).isEqualTo(EngineLifecycleState.ACTIVE);
+        assertThat(readinessIndicator.isReady()).isTrue();
+
+        UUID orderId = UUID.randomUUID();
+        consumer.onMessage(
+                new ConsumerRecord<>(
+                        KafkaTopicConstants.ORDER_COMMANDS,
+                        0,
+                        0L,
+                        SYMBOL.value(),
+                        createPlaceOrder(orderId, OrderSide.BUY, "50000", "1.0")),
+                mock(Acknowledgment.class),
+                kafkaConsumer);
+
+        consumer.onPartitionsLost(kafkaConsumer, List.of(tp0));
+
+        verify(snapshotService, never()).saveSnapshot(any());
+        assertThat(consumer.getOrCreateEngine(SYMBOL).containsOrder(orderId)).isFalse();
+        assertThat(consumer.getState()).isEqualTo(EngineLifecycleState.RECOVERY);
+        assertThat(readinessIndicator.isReady()).isFalse();
     }
 }
