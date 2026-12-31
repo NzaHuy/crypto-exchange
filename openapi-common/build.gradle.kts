@@ -14,8 +14,10 @@ dependencies {
 
     implementation(libs.findLibrary("springdoc-openapi-starter-webmvc-api").get())
     compileOnly(libs.findLibrary("spring-boot-starter-web").get())
+    compileOnly(libs.findLibrary("spring-boot-starter-security").get())
 
     testImplementation(libs.findLibrary("spring-boot-starter-web").get())
+    testImplementation(libs.findLibrary("spring-boot-starter-security").get())
     testImplementation(libs.findLibrary("spring-boot-starter-test").get())
     testImplementation(libs.findLibrary("spring-boot-starter-validation").get())
     testImplementation(libs.findLibrary("spring-security-test").get())

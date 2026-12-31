@@ -1,6 +1,7 @@
 package com.cryptoexchange.openapi.config;
 
 import com.cryptoexchange.openapi.customizer.ApiErrorOperationCustomizer;
+import com.cryptoexchange.openapi.customizer.ApiSuccessOperationCustomizer;
 import com.cryptoexchange.openapi.customizer.DefaultErrorResponsesOperationCustomizer;
 import com.cryptoexchange.openapi.customizer.ExternalPathNormalizerOpenApiCustomizer;
 import com.cryptoexchange.openapi.customizer.FixedPointAndValueObjectModelConverter;
@@ -42,6 +43,7 @@ public class OpenApiAutoConfiguration {
                 new IdentityHeaderStripOperationCustomizer();
         PublicEndpointOperationCustomizer publicEndpointCustomizer =
                 new PublicEndpointOperationCustomizer(bearerAuthEnabled);
+        ApiSuccessOperationCustomizer apiSuccessCustomizer = new ApiSuccessOperationCustomizer();
         ApiErrorOperationCustomizer apiErrorCustomizer = new ApiErrorOperationCustomizer();
         RateLimitedOperationCustomizer rateLimitedCustomizer = new RateLimitedOperationCustomizer();
         DefaultErrorResponsesOperationCustomizer defaultErrorsCustomizer =
@@ -53,6 +55,7 @@ public class OpenApiAutoConfiguration {
                 .pathsToExclude("/internal/**", "/error", "/actuator/**")
                 .addOperationCustomizer(identityHeaderStripper)
                 .addOperationCustomizer(publicEndpointCustomizer)
+                .addOperationCustomizer(apiSuccessCustomizer)
                 .addOperationCustomizer(apiErrorCustomizer)
                 .addOperationCustomizer(rateLimitedCustomizer)
                 .addOperationCustomizer(defaultErrorsCustomizer)
@@ -85,6 +88,7 @@ public class OpenApiAutoConfiguration {
     public GroupedOpenApi internalOpenApi(OpenApiProperties properties) {
         IdentityHeaderStripOperationCustomizer identityHeaderStripper =
                 new IdentityHeaderStripOperationCustomizer();
+        ApiSuccessOperationCustomizer apiSuccessCustomizer = new ApiSuccessOperationCustomizer();
         ApiErrorOperationCustomizer apiErrorCustomizer = new ApiErrorOperationCustomizer();
         DefaultErrorResponsesOperationCustomizer defaultErrorsCustomizer =
                 new DefaultErrorResponsesOperationCustomizer(false);
@@ -94,6 +98,7 @@ public class OpenApiAutoConfiguration {
                 .group("internal")
                 .pathsToMatch("/internal/**")
                 .addOperationCustomizer(identityHeaderStripper)
+                .addOperationCustomizer(apiSuccessCustomizer)
                 .addOperationCustomizer(apiErrorCustomizer)
                 .addOperationCustomizer(defaultErrorsCustomizer)
                 .addOpenApiCustomizer(
