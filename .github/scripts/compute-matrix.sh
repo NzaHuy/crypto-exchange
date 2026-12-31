@@ -14,7 +14,7 @@ EMPTY_JSON="{}"
 FILTER_JSON="${FILTER_OUTPUTS:-$EMPTY_JSON}"
 
 # Dynamically discover all services containing a Dockerfile
-mapfile -t ALL_SERVICES < <(find . -maxdepth 2 -name Dockerfile -exec dirname {} \; | sed 's|^\./||' | sort)
+mapfile -t ALL_SERVICES < <(find . -mindepth 2 -maxdepth 2 -name Dockerfile -exec dirname {} \; | sed 's|^\./||' | sort)
 SERVICES=()
 
 if [ "$BUILD_ALL_FLAG" = "true" ] || [ "$SHARED" = "true" ]; then

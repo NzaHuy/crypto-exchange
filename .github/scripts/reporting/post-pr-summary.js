@@ -14,15 +14,16 @@ async function postPrSummary({
   context,
   core,
   needs = {},
+  hasCode = true,
   rootDir = '.',
   sarifPath = null,
   stepSummaryPath = null,
   dockerVerifyEnabled = true,
   logger = console,
 }) {
-  const modules = discoverModules({ rootDir, logger });
-  const stats = collectTestStatistics({ rootDir, modules, logger });
-  const coverageReports = collectCoverageReports({ rootDir, modules, logger });
+  const modules = hasCode ? discoverModules({ rootDir, logger }) : [];
+  const stats = hasCode ? collectTestStatistics({ rootDir, modules, logger }) : null;
+  const coverageReports = hasCode ? collectCoverageReports({ rootDir, modules, logger }) : [];
   const gitleaksReport = readGitleaksReport({ sarifPath, logger });
 
   const fullSha = context.payload?.pull_request?.head?.sha || context.sha || '';
