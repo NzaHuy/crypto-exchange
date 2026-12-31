@@ -1,1 +1,2 @@
 com.cryptoexchange.openapi.config.OpenApiAutoConfiguration
+com.cryptoexchange.openapi.config.OpenApiSecurityAutoConfiguration
