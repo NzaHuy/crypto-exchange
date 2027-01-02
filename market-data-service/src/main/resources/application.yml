@@ -39,6 +39,23 @@ spring:
 server:
   port: 8084
 
+springdoc:
+  api-docs:
+    enabled: ${API_DOCS_ENABLED:false}
+  swagger-ui:
+    enabled: false
+
+openapi:
+  title: Market Data Service API
+  description: >-
+    Public real-time and historical cryptocurrency market data endpoints exposing 24-hour rolling
+    tickers, recent public trades, historical OHLCV candlesticks (Klines), and Level-2 order book
+    depth snapshots.
+  version: v1
+  gateway-prefix: /api/v1/market
+  security:
+    bearer-auth-enabled: false
+
 management:
   endpoints:
     web:

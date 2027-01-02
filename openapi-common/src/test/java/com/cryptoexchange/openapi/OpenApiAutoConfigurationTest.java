@@ -13,11 +13,15 @@ import org.springframework.boot.SpringApplication;
 import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.StandardEnvironment;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 class OpenApiAutoConfigurationTest {
 
@@ -133,6 +137,36 @@ class OpenApiAutoConfigurationTest {
                                     .isFalse();
                             assertThat(root.has("security")).isFalse();
                         });
+    }
+
+    @Test
+    void returns404ForMissingGroupEvenWithCatchAllControllerAdvice() {
+        OpenApiTestSupport.contextRunner(
+                        MinimalFixtureConfig.class, CatchAllAdviceFixtureConfig.class)
+                .withPropertyValues(
+                        "springdoc.api-docs.enabled=true",
+                        "openapi.title=Sample Service API",
+                        "openapi.gateway-prefix=/api/v1/sample")
+                .run(
+                        context -> {
+                            assertThat(context).hasNotFailed();
+                            MockMvc mockMvc = MockMvcBuilders.webAppContextSetup(context).build();
+                            mockMvc.perform(get("/v3/api-docs/internal"))
+                                    .andExpect(status().isNotFound());
+                        });
+    }
+
+    @Configuration
+    static class CatchAllAdviceFixtureConfig {
+
+        @RestControllerAdvice
+        static class CatchAllExceptionHandler {
+
+            @ExceptionHandler(Exception.class)
+            ResponseEntity<String> handleAny(Exception ex) {
+                return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("500");
+            }
+        }
     }
 
     @Configuration

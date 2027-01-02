@@ -2,6 +2,7 @@ package com.cryptoexchange.marketdata.dto.response;
 
 import com.cryptoexchange.common.enums.CandleInterval;
 import com.fasterxml.jackson.annotation.JsonValue;
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
@@ -26,6 +27,16 @@ import java.util.Objects;
  * @param quoteVolume total quote asset volume traded
  * @param tradeCount number of executed trades in the bucket
  */
+@Schema(
+        type = "array",
+        description =
+                "Binance-compatible 12-element heterogeneous OHLCV candlestick array: [openTime,"
+                        + " open, high, low, close, volume, closeTime, quoteVolume, tradeCount,"
+                        + " \"0\", \"0\", \"0\"]. Prices and volumes are decimal strings.",
+        example =
+                "[1735689600000, \"65000.00\", \"65250.00\", \"64900.00\", \"65100.50\","
+                        + " \"12.34500000\", 1735689659999, \"803665.67\", 42, \"0\", \"0\","
+                        + " \"0\"]")
 public record KlineResponse(
         long openTime,
         BigDecimal open,

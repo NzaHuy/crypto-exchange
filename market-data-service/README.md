@@ -315,6 +315,7 @@ Candle and depth updates are published to `marketdata.ticks` by a dedicated work
 | `SPRING_DATA_REDIS_PORT` | Port for Redis cache | `6379` |
 | `POSTGRES_HOST` | Hostname for TimescaleDB | `localhost` |
 | `POSTGRES_PORT` | Port for TimescaleDB | `5432` |
+| `API_DOCS_ENABLED` | Enable public External OpenAPI spec at `/v3/api-docs/external` (disabled fail-closed by default) | `false` |
 
 ---
 
@@ -418,7 +419,8 @@ docker compose up -d timescaledb redis
 
 ### 2. Run Market Data Service
 ```bash
-./gradlew :market-data-service:bootRun
+# Set API_DOCS_ENABLED=true locally to expose /v3/api-docs/external for API Gateway Scalar UI
+API_DOCS_ENABLED=true ./gradlew :market-data-service:bootRun
 ```
 Upon startup, the service connects to Binance Public Combined Streams (`wss://stream.binance.com:9443`) and begins caching tickers, klines, and depth snapshots in Redis.
 
@@ -429,6 +431,9 @@ curl -s http://localhost:8084/ticker/BTC_USDT | jq .
 
 # Query all configured trading pair tickers
 curl -s http://localhost:8084/ticker | jq .
+
+# Fetch public External OpenAPI spec (requires API_DOCS_ENABLED=true)
+curl -s http://localhost:8084/v3/api-docs/external | jq '.paths | keys'
 
 # Check Prometheus metrics
 curl -s http://localhost:8084/actuator/prometheus | grep marketdata

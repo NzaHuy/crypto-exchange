@@ -7,9 +7,11 @@ import com.cryptoexchange.common.model.Asset;
 import com.cryptoexchange.common.model.Symbol;
 import com.cryptoexchange.common.response.ApiResponse;
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.annotation.JsonValue;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.math.BigDecimal;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -61,6 +63,18 @@ class SchemaMappingContractTest {
                             assertThat(interval.path("enum"))
                                     .extracting(JsonNode::asText)
                                     .containsExactly("1m", "5m", "15m", "1h", "4h", "1d");
+
+                            // @JsonValue heterogeneous array preserves class-level @Schema metadata
+                            JsonNode tuple = props.path("tuple");
+                            assertThat(tuple.path("type").asText()).isEqualTo("array");
+                            assertThat(tuple.path("title").asText()).isEqualTo("SampleTuple");
+                            assertThat(tuple.path("description").asText())
+                                    .isEqualTo("Heterogeneous tuple serialized via @JsonValue");
+                            assertThat(tuple.path("example").isArray()).isTrue();
+                            assertThat(tuple.path("example")).hasSize(2);
+                            assertThat(tuple.path("example").get(0).asLong())
+                                    .isEqualTo(1735689600L);
+                            assertThat(tuple.path("example").get(1).asText()).isEqualTo("65000.00");
                         });
     }
 
@@ -83,5 +97,18 @@ class SchemaMappingContractTest {
             BigDecimal rawNumber,
             Symbol symbol,
             Asset asset,
-            CandleInterval interval) {}
+            CandleInterval interval,
+            SampleTuple tuple) {}
+
+    @Schema(
+            title = "SampleTuple",
+            description = "Heterogeneous tuple serialized via @JsonValue",
+            example = "[1735689600, \"65000.00\"]")
+    record SampleTuple(long timestamp, String price) {
+
+        @JsonValue
+        public List<Object> toArray() {
+            return List.of(timestamp, price);
+        }
+    }
 }

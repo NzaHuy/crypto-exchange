@@ -2,6 +2,7 @@ package com.cryptoexchange.marketdata.dto.response;
 
 import com.cryptoexchange.marketdata.cache.dto.RedisTickerCacheDto;
 import com.fasterxml.jackson.annotation.JsonFormat;
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.math.BigDecimal;
 import java.util.Objects;
 
@@ -24,18 +25,40 @@ import java.util.Objects;
  * @param bestAsk best resting ask price
  * @param timestamp snapshot epoch milliseconds
  */
+@Schema(description = "24-hour rolling market ticker statistics for a trading pair.")
 public record TickerResponse(
-        String symbol,
-        @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal lastPrice,
-        @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal priceChange,
-        @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal priceChangePercent,
-        @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal highPrice,
-        @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal lowPrice,
-        @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal volume,
-        @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal quoteVolume,
-        @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal bestBid,
-        @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal bestAsk,
-        long timestamp) {
+        @Schema(description = "Canonical trading pair symbol", example = "BTC_USDT") String symbol,
+        @Schema(description = "Last executed trade price", example = "65000.50")
+                @JsonFormat(shape = JsonFormat.Shape.STRING)
+                BigDecimal lastPrice,
+        @Schema(description = "24-hour absolute price change", example = "1500.00")
+                @JsonFormat(shape = JsonFormat.Shape.STRING)
+                BigDecimal priceChange,
+        @Schema(description = "24-hour percentage price change", example = "2.36")
+                @JsonFormat(shape = JsonFormat.Shape.STRING)
+                BigDecimal priceChangePercent,
+        @Schema(description = "24-hour highest trade price", example = "66000.00")
+                @JsonFormat(shape = JsonFormat.Shape.STRING)
+                BigDecimal highPrice,
+        @Schema(description = "24-hour lowest trade price", example = "63200.00")
+                @JsonFormat(shape = JsonFormat.Shape.STRING)
+                BigDecimal lowPrice,
+        @Schema(description = "24-hour total traded base asset volume", example = "12345.67890000")
+                @JsonFormat(shape = JsonFormat.Shape.STRING)
+                BigDecimal volume,
+        @Schema(description = "24-hour total traded quote asset volume", example = "802469135.80")
+                @JsonFormat(shape = JsonFormat.Shape.STRING)
+                BigDecimal quoteVolume,
+        @Schema(description = "Best resting bid price", example = "65000.00")
+                @JsonFormat(shape = JsonFormat.Shape.STRING)
+                BigDecimal bestBid,
+        @Schema(description = "Best resting ask price", example = "65000.50")
+                @JsonFormat(shape = JsonFormat.Shape.STRING)
+                BigDecimal bestAsk,
+        @Schema(
+                        description = "Snapshot timestamp in UTC epoch milliseconds",
+                        example = "1735689600000")
+                long timestamp) {
 
     public TickerResponse {
         Objects.requireNonNull(symbol, "symbol must not be null");

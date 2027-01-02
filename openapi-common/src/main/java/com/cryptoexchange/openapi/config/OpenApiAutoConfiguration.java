@@ -6,6 +6,7 @@ import com.cryptoexchange.openapi.customizer.DefaultErrorResponsesOperationCusto
 import com.cryptoexchange.openapi.customizer.ExternalPathNormalizerOpenApiCustomizer;
 import com.cryptoexchange.openapi.customizer.FixedPointAndValueObjectModelConverter;
 import com.cryptoexchange.openapi.customizer.IdentityHeaderStripOperationCustomizer;
+import com.cryptoexchange.openapi.customizer.OpenApiResourceNotFoundAdvice;
 import com.cryptoexchange.openapi.customizer.PublicEndpointOperationCustomizer;
 import com.cryptoexchange.openapi.customizer.RateLimitedOperationCustomizer;
 import com.cryptoexchange.openapi.customizer.SharedComponentsOpenApiCustomizer;
@@ -32,6 +33,11 @@ public class OpenApiAutoConfiguration {
     @Bean
     public FixedPointAndValueObjectModelConverter fixedPointAndValueObjectModelConverter() {
         return new FixedPointAndValueObjectModelConverter();
+    }
+
+    @Bean
+    public OpenApiResourceNotFoundAdvice openApiResourceNotFoundAdvice() {
+        return new OpenApiResourceNotFoundAdvice();
     }
 
     @Bean

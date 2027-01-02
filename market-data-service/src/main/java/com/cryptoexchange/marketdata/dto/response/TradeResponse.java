@@ -3,6 +3,7 @@ package com.cryptoexchange.marketdata.dto.response;
 import com.cryptoexchange.common.enums.OrderSide;
 import com.cryptoexchange.common.model.Symbol;
 import com.fasterxml.jackson.annotation.JsonFormat;
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Objects;
@@ -25,16 +26,32 @@ import java.util.UUID;
  * @param makerSide liquidity provider side (BUY or SELL)
  * @param isBuyerMaker true if maker order was a BUY order
  */
+@Schema(description = "Public anonymized executed trade tick.")
 public record TradeResponse(
-        UUID id,
-        long sequence,
-        Symbol symbol,
-        @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal price,
-        @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal quantity,
-        @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal quoteQuantity,
-        Instant executedAt,
-        OrderSide makerSide,
-        boolean isBuyerMaker) {
+        @Schema(
+                        description = "Unique trade identifier",
+                        example = "01942c5c-6b3e-7000-8000-000000000001")
+                UUID id,
+        @Schema(description = "Monotonic matching sequence number", example = "10042")
+                long sequence,
+        @Schema(description = "Canonical trading pair symbol", example = "BTC_USDT") Symbol symbol,
+        @Schema(description = "Matched execution price", example = "65000.50")
+                @JsonFormat(shape = JsonFormat.Shape.STRING)
+                BigDecimal price,
+        @Schema(description = "Matched base asset quantity", example = "0.25000000")
+                @JsonFormat(shape = JsonFormat.Shape.STRING)
+                BigDecimal quantity,
+        @Schema(
+                        description = "Total quote asset volume (price * quantity)",
+                        example = "16250.12500000")
+                @JsonFormat(shape = JsonFormat.Shape.STRING)
+                BigDecimal quoteQuantity,
+        @Schema(description = "Execution timestamp in UTC", example = "2025-01-01T00:00:00Z")
+                Instant executedAt,
+        @Schema(description = "Liquidity provider (maker) side", example = "BUY")
+                OrderSide makerSide,
+        @Schema(description = "True if the maker order was a BUY order", example = "true")
+                boolean isBuyerMaker) {
 
     public TradeResponse {
         Objects.requireNonNull(id, "id must not be null");

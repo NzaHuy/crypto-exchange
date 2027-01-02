@@ -4,6 +4,8 @@ import com.cryptoexchange.common.enums.CandleInterval;
 import com.cryptoexchange.common.model.Asset;
 import com.cryptoexchange.common.model.Symbol;
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.annotation.JsonValue;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JavaType;
 import io.swagger.v3.core.converter.AnnotatedType;
 import io.swagger.v3.core.converter.ModelConverter;
@@ -12,6 +14,7 @@ import io.swagger.v3.core.util.Json;
 import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.media.StringSchema;
 import java.lang.annotation.Annotation;
+import java.lang.reflect.Method;
 import java.lang.reflect.Type;
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -64,7 +67,46 @@ public class FixedPointAndValueObjectModelConverter implements ModelConverter {
             applyOverrides(schema, type.getCtxAnnotations());
             return schema;
         }
-        return chain.hasNext() ? chain.next().resolve(type, context, chain) : null;
+        Schema<?> resolved = chain.hasNext() ? chain.next().resolve(type, context, chain) : null;
+        if (resolved != null && rawClass != null && hasJsonValueMethod(rawClass)) {
+            applyJsonValueClassSchema(resolved, rawClass);
+        }
+        return resolved;
+    }
+
+    private static boolean hasJsonValueMethod(Class<?> rawClass) {
+        for (Method method : rawClass.getMethods()) {
+            JsonValue jsonValue = method.getAnnotation(JsonValue.class);
+            if (jsonValue != null && jsonValue.value()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void applyJsonValueClassSchema(Schema<?> schema, Class<?> rawClass) {
+        SchemaAnnotationOverrides.Overrides overrides =
+                SchemaAnnotationOverrides.extract(rawClass.getAnnotations());
+        if (overrides.title() != null && schema.getTitle() == null) {
+            schema.setTitle(overrides.title());
+        }
+        if (overrides.description() != null && schema.getDescription() == null) {
+            schema.setDescription(overrides.description());
+        }
+        if (overrides.example() != null && schema.getExample() == null) {
+            schema.setExample(parseStructuredExample(schema, overrides.example()));
+        }
+    }
+
+    private static Object parseStructuredExample(Schema<?> schema, String rawExample) {
+        if ("array".equals(schema.getType()) || "object".equals(schema.getType())) {
+            try {
+                return Json.mapper().readValue(rawExample, Object.class);
+            } catch (JsonProcessingException ignored) {
+                return rawExample;
+            }
+        }
+        return rawExample;
     }
 
     private static void copyResolvedMetadata(Schema<?> resolved, StringSchema target) {

@@ -1,5 +1,7 @@
 package com.cryptoexchange.marketdata.dto.response;
 
+import io.swagger.v3.oas.annotations.media.ArraySchema;
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
@@ -15,7 +17,19 @@ import java.util.Objects;
  * @param asks resting sell price levels ordered ascending by price
  * @param lastUpdateId monotonically increasing sequence identifier for WebSocket synchronization
  */
-public record DepthResponse(List<List<String>> bids, List<List<String>> asks, long lastUpdateId) {
+@Schema(
+        description =
+                "Level-2 order book depth snapshot containing resting bids and asks as"
+                        + " [price, quantity] decimal string pairs.")
+public record DepthResponse(
+        List<List<String>> bids,
+        List<List<String>> asks,
+        @Schema(
+                        description =
+                                "Monotonically increasing sequence identifier for stream"
+                                        + " synchronization",
+                        example = "1029384756")
+                long lastUpdateId) {
 
     public DepthResponse {
         Objects.requireNonNull(bids, "bids must not be null");
@@ -25,11 +39,29 @@ public record DepthResponse(List<List<String>> bids, List<List<String>> asks, lo
     }
 
     @Override
+    @ArraySchema(
+            arraySchema =
+                    @Schema(
+                            description =
+                                    "Resting buy price levels ordered descending by price as"
+                                            + " [price, quantity] decimal string pairs",
+                            example =
+                                    "[[\"65000.00\", \"1.25000000\"], [\"64999.50\","
+                                            + " \"0.50000000\"]]"))
     public List<List<String>> bids() {
         return Collections.unmodifiableList(bids);
     }
 
     @Override
+    @ArraySchema(
+            arraySchema =
+                    @Schema(
+                            description =
+                                    "Resting sell price levels ordered ascending by price as"
+                                            + " [price, quantity] decimal string pairs",
+                            example =
+                                    "[[\"65000.50\", \"0.75000000\"], [\"65001.00\","
+                                            + " \"2.10000000\"]]"))
     public List<List<String>> asks() {
         return Collections.unmodifiableList(asks);
     }
